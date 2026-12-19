@@ -32,7 +32,7 @@ Hail을 제대로 이해하려면 `VariantDataset (VDS)`를 따로 배워야 한
 
 이 차이는 production-scale 사례에서 훨씬 선명해진다. gnomAD v4.0은 exome callset 생성 과정에서 VDS를 사용했고, 955,213 samples 규모의 전체 데이터를 18 TB로 유지할 수 있었지만 전통적 project VCF였다면 897 TB가 필요했을 것이라고 설명한다. 이 수치는 VDS가 압축 포맷이 아니라 cohort-scale 분석 표현이라는 사실을 매우 직관적으로 보여 준다. 또한 gnomAD v4.1은 VDS 덕분에 all callable sites에서 allele number를 유지할 수 있었고, 변이가 없는 위치까지 포함한 AN 자원을 제공할 수 있었다. 학생은 여기서 `저장 구조가 곧 과학적 질문의 범위를 바꾼다`는 중요한 교훈을 배워야 한다.
 
-Figure 8-1은 VCF의 dense 표현과 VDS의 sparse, split 표현을 교육용으로 단순화해 비교한 것이다. VCF는 모든 샘플과 모든 위치를 펼쳐 저장하지만, VDS는 참조 블록과 변이 블록을 분리하고 실제 변이가 있는 곳만 저장한다. 같은 데이터를 담아도 정보량은 더 크고 크기는 더 작아지는 이 대비를 시각적으로 기억하면, 이후 cohort-scale 분석에서 왜 저장 구조가 질문의 범위를 바꾸는지 쉽게 떠올릴 수 있다.
+Figure 8-1은 VCF의 dense 표현과 VDS의 sparse, split 표현을 교육용으로 단순화해 비교한다. VCF는 모든 샘플과 모든 위치를 펼쳐 저장하지만, VDS는 참조 블록과 변이 블록을 분리하고 실제 변이가 있는 곳만 저장한다. 같은 데이터를 담아도 정보량은 더 크고 크기는 더 작아지는 이 대비를 시각적으로 기억하면, 이후 cohort-scale 분석에서 왜 저장 구조가 질문의 범위를 바꾸는지 쉽게 떠올릴 수 있다.
 
 ![Figure 8-1. VCF(dense) vs VDS(sparse, split) 표현](../images/ch8_fig1_vds_vs_vcf.svg)
 
@@ -48,7 +48,7 @@ EMR이 필요한 이유는 이 분석 흐름의 각 단계가 더 큰 데이터�
 
 2026년 현재 EMR에는 `EMR on EC2`, `EMR on EKS`, `EMR Serverless` 세 가지 큰 방식이 있다. `EMR on EC2`는 전통적인 형태로, 클러스터 구성을 가장 명시적으로 제어할 수 있고 Spark와 HDFS 문화에 익숙한 팀에게 잘 맞는다. `EMR on EKS`는 이미 Kubernetes 중심의 플랫폼을 운영하는 조직에서 유리하다. 반면 `EMR Serverless`는 클러스터를 직접 관리하고 싶지 않은 팀에게 매력적이지만, 장시간 실행과 큰 executor 조정이 필요한 일부 유전체 워크로드에서는 사전 검토가 더 필요하다. 따라서 선택은 조직이 이미 어떤 플랫폼을 갖고 있는지에 따라 달라진다.
 
-Table 1은 교육용으로 세 실행 형태를 비교한 것이다. 세 형태는 운영 철학이 다르다. `EMR on EC2`는 클러스터 제어권을, `EMR on EKS`는 플랫폼 통합을, `EMR Serverless`는 운영 단순화를 앞세운다. Hail을 처음 배울 때는 보통 `EMR on EC2`로 이해를 시작하는 것이 가장 직관적이다. 하지만 연구실이나 기관이 이미 Kubernetes를 운영 중이라면 `EMR on EKS`가 더 자연스러울 수 있다. 기술 선택은 분석 규모만으로 결정되지 않으며, 조직이 이미 쓰고 있는 운영 방식과도 깊게 얽혀 있다.
+Table 1은 교육용으로 세 실행 형태를 비교한다. 세 형태는 운영 철학이 다르다. `EMR on EC2`는 클러스터 제어권을, `EMR on EKS`는 플랫폼 통합을, `EMR Serverless`는 운영 단순화를 앞세운다. Hail을 처음 배울 때는 보통 `EMR on EC2`로 이해를 시작하는 것이 가장 직관적이다. 하지만 연구실이나 기관이 이미 Kubernetes를 운영 중이라면 `EMR on EKS`가 더 자연스러울 수 있다. 기술 선택은 분석 규모만으로 결정되지 않으며, 조직이 이미 쓰고 있는 운영 방식과도 깊게 얽혀 있다.
 
 Table 1. EMR의 세 가지 실행 형태
 

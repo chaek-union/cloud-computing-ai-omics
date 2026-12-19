@@ -28,7 +28,7 @@ SageMaker의 화면과 실행 단위는 역할이 분리되어 있다. 노트북
 
 여기에 최근의 UI 변화가 겹친다. AWS 문서에 따르면 2023년 11월 30일 이전의 SageMaker Studio 경험은 `SageMaker Studio Classic`으로 이름이 바뀌었고, 기존 workload 유지용으로만 남아 있으며 신규 온보딩은 중단되었다. 이후의 `SageMaker Studio`는 최신 ML workflow용 웹 경험이고, 2024년 12월 3일 preview로 공개된 `SageMaker Unified Studio`는 데이터, SQL, AI, ML 도구를 한 프로젝트 안에서 함께 다루는 상위 통합 환경이다. 즉 오늘날 학생이 새로 배우는 기준점은 `Studio Classic`이 아니라 `Studio`와 `Unified Studio`라고 이해하는 편이 맞다 (AWS 2026b; AWS 2026c; AWS 2026d).
 
-Table 1은 오믹스 분석에 필요한 주요 실행 모드를 정리한 것이다. 어떤 작업이 대화형 탐색에 맞고 어떤 작업이 배치 실행에 맞는가를 구분하는 일이 중요하다.
+Table 1에 오믹스 분석에 필요한 주요 실행 모드를 정리했다. 어떤 작업이 대화형 탐색에 맞고 어떤 작업이 배치 실행에 맞는가를 구분하는 일이 중요하다.
 
 Table 1. SageMaker의 주요 실행 모드
 
@@ -54,7 +54,7 @@ Table 1. SageMaker의 주요 실행 모드
 
 이 예제가 중요한 이유는 대규모 유전체 분석에서 머신러닝 전처리가 곧 데이터 질의 문제라는 사실을 잘 보여 주기 때문이다. PCA를 하려면 결국 샘플 x 변이 행렬 또는 요약 feature matrix가 필요하다. 그런데 그 행렬을 만들기 전 단계에서 이미 cohort filtering, annotation selection, population label 정리, missingness 처리 같은 일이 발생한다. 즉 오믹스 머신러닝은 질의 가능한 저장 계층과 상호작용형 분석 계층을 연결하는 일이다.
 
-Table 2는 이 패턴을 학습용으로 요약한 것이다. 이 구조는 1000 Genomes에만 해당하지 않는다. 암 코호트, rare disease cohort, single-cell feature matrix, proteomics abundance table에도 거의 그대로 확장된다.
+Table 2에 이 패턴을 학습용으로 요약했다. 이 구조는 1000 Genomes에만 해당하지 않는다. 암 코호트, rare disease cohort, single-cell feature matrix, proteomics abundance table에도 거의 그대로 확장된다.
 
 Table 2. 오믹스 ML에서 자주 쓰는 연결 패턴
 
