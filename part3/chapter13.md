@@ -55,7 +55,7 @@ Figure 13-1은 기존의 파일 중심 접근과 chunk 기반 원격 접근의 �
 
 single-cell 분야에서는 이 흐름을 `AnnData + Zarr`라는 조합으로 가장 쉽게 설명할 수 있다. `AnnData`는 세포 x 유전자 행렬과 `obs`, `var`, `obsm`, `layers`를 함께 다루는 데이터 모델이고, `h5ad`와 `Zarr`는 이를 저장하는 서로 다른 backend라고 보는 편이 가장 자연스럽다. 작은 분석이나 로컬 notebook 실습에서는 `h5ad`가 여전히 편리하다. 그러나 반복 공유, 웹 시각화, remote access, larger-than-memory 분석이 중요해질수록 Zarr backend의 장점이 커진다. AnnData 문서도 `write_zarr()`를 공식 API로 제공하고, zarr v3와 remote access를 중요한 발전 방향으로 다루고 있다.
 
-Vitessce 예제는 이 변화를 학생들에게 직관적으로 보여 준다. 흐름은 `h5ad`를 읽고, 시각화에 필요한 embedding과 feature matrix를 정리한 뒤, `write_zarr()`로 Zarr store를 만들고, 이를 S3에 올려 웹 기반 인터랙티브 뷰어에서 공유하는 방식이다. 즉 single-cell 데이터는 더 이상 개인용 분석 파일에만 머무르지 않고, 객체 스토리지 위에 놓인 배포형 자산이 된다. 이때 Zarr는 단순한 분석 포맷이 아니라 협업과 공유를 위한 배치 전략이 된다. 학생은 여기서 `AnnData = 데이터 모델`, `h5ad/Zarr = 저장 backend`, `Vitessce = 공유/시각화 계층`이라는 추상화 수준을 함께 배워야 혼란이 줄어든다.
+Vitessce 예제는 이 변화를 학생들에게 직관적으로 보여 준다. 흐름은 `h5ad`를 읽고, 시각화에 필요한 embedding과 feature matrix를 정리한 뒤, `write_zarr()`로 Zarr store를 만들고, 이를 S3에 올려 웹 기반 인터랙티브 뷰어에서 공유하는 방식이다. 즉 single-cell 데이터는 더 이상 개인용 분석 파일에만 머무르지 않고, 객체 스토리지 위에 놓인 배포형 데이터가 된다. 이때 Zarr는 단순한 분석 포맷이 아니라 협업과 공유를 위한 배치 전략이 된다. 학생은 여기서 `AnnData = 데이터 모델`, `h5ad/Zarr = 저장 backend`, `Vitessce = 공유/시각화 계층`이라는 추상화 수준을 함께 배워야 혼란이 줄어든다.
 
 ## Part C. 공간·이미징으로의 확장
 
@@ -75,7 +75,7 @@ single-cell만으로는 충분하지 않다는 사실도 함께 배워야 한다
 
 ## CELLxGENE Census와 TileDB-SOMA - 왜 더 큰 플랫폼은 다른 길을 택했는가
 
-여기서 Zarr만이 유일한 길이라고 가르치면 오히려 부정확해진다. CZ CELLxGENE Discover와 Census는 대규모 single-cell 데이터 접근을 위해 TileDB-SOMA를 사용한다. 이 선택은 Zarr가 틀렸다는 뜻이 아니라, tens of millions of cells 규모의 larger-than-memory 질의, cross-language API, 버전된 데이터 스냅샷, 더 엄격한 스키마 관리가 필요한 플랫폼에서는 상위 계층이 달라질 수 있음을 보여 준다. 교육적으로는 `AnnData + Zarr`를 연구자 친화적이고 scverse 중심의 경로로, `TileDB-SOMA`를 더 큰 규모의 플랫폼형 질의 계층으로 설명하는 편이 좋다. 즉 둘은 경쟁 관계라기보다 서로 다른 문제 규모에 대응하는 선택지에 가깝다.
+여기서 Zarr만이 유일한 길이라고 가르치면 오히려 부정확해진다. CZ CELLxGENE Discover와 Census는 대규모 single-cell 데이터 접근을 위해 TileDB-SOMA를 사용한다. 이 선택은 Zarr가 틀렸다는 뜻이 아니라, tens of millions of cells 규모의 larger-than-memory 질의, cross-language API, 버전된 데이터 스냅샷, 더 엄격한 스키마 관리가 필요한 플랫폼에서는 상위 계층이 달라질 수 있음을 뜻한다. 교육적으로는 `AnnData + Zarr`를 연구자 친화적이고 scverse 중심의 방식으로, `TileDB-SOMA`를 더 큰 규모의 플랫폼형 질의 계층으로 설명하는 편이 좋다. 즉 둘은 경쟁 관계라기보다 서로 다른 문제 규모에 대응하는 선택지에 가깝다.
 
 또한 CELLxGENE 플랫폼과 Census object를 구분하는 것도 중요하다. 개별 source dataset은 여전히 `h5ad`로 유통될 수 있지만, corpus-wide query 계층은 `TileDB-SOMA`로 제공된다. 학생이 이 점을 이해하면 "클라우드 네이티브 single-cell"이 늘 하나의 형식만을 뜻하지 않는다는 사실을 자연스럽게 받아들일 수 있다. 결국 핵심은 특정 확장자에 대한 충성도가 아니라, 어떤 규모와 어떤 질의 패턴에 어떤 데이터 모델이 맞는지를 판단하는 능력이다.
 
@@ -83,17 +83,17 @@ single-cell만으로는 충분하지 않다는 사실도 함께 배워야 한다
 
 AWS 관점에서 핵심은 결국 같다. 데이터를 S3에 두고, 필요한 부분만 읽고, 계산은 데이터 가까이에서 병렬로 수행하고, 결과는 notebook이나 웹 인터페이스로 다시 연결하는 것이다. AWS의 Zarr 사례는 geospatial 데이터를 예로 들지만, 원리는 single-cell과 spatial omics에도 거의 그대로 적용된다. Dask, ECS/Fargate, SageMaker notebook, S3 VPC endpoint 같은 조합은 대규모 배열 데이터를 클라우드에서 직접 처리하는 전형적인 패턴을 보여 준다. 중요한 것은 `더 큰 인스턴스를 사는 것`이 아니라, 파일이 아니라 chunk를 계산 단위로 바꾸는 것이다.
 
-실제 산업 사례도 비슷한 방향을 보여 준다. Sonrai는 scRNA-seq cluster annotation을 `HealthOmics + S3 + SageMaker + Bedrock` 구조로 자동화했고, One BioSciences는 tens of thousands of RNA profiles를 다루기 위해 `EC2 + S3 + MWAA + Athena + Lambda`와 GPU 자원을 조합했다. 여기서 중요한 점은 AI가 raw omics 전체를 대체한다는 환상이 아니라, annotation과 interpretation 같은 후반부 병목을 줄이는 해석 계층으로 작동한다는 사실이다. 이 장에서 Bedrock은 "모든 분석을 해 주는 엔진"이 아니라, 잘 구조화된 데이터와 워크플로 위에서 마지막 해석 단계를 보조하는 계층으로 이해하는 편이 정확하다. 결국 클라우드 네이티브 omics는 저장, 계산, 시각화, 해석이 느슨하게 연결된 하나의 플랫폼 구조로 보아야 한다.
+실제 산업 사례도 비슷한 구조를 보여 준다. Sonrai는 scRNA-seq cluster annotation을 `HealthOmics + S3 + SageMaker + Bedrock` 구조로 자동화했고, One BioSciences는 tens of thousands of RNA profiles를 다루기 위해 `EC2 + S3 + MWAA + Athena + Lambda`와 GPU 자원을 조합했다. 여기서 중요한 점은 AI가 raw omics 전체를 대체한다는 환상이 아니라, annotation과 interpretation 같은 후반부 병목을 줄이는 해석 계층이라는 사실이다. 이 장에서 Bedrock은 "모든 분석을 해 주는 엔진"이 아니라, 잘 구조화된 데이터와 워크플로 위에서 마지막 해석 단계를 보조하는 계층으로 이해하는 편이 정확하다. 결국 클라우드 네이티브 omics는 저장, 계산, 시각화, 해석이 느슨하게 연결된 하나의 플랫폼 구조로 보아야 한다.
 
 ## 한계와 주의점 - small objects, sharding, evolving APIs
 
-물론 Zarr와 클라우드 네이티브 접근에는 한계도 있다. chunk를 너무 잘게 쪼개면 small object가 급격히 늘고, request cost와 listing 비용이 커질 수 있다. zarr v3의 sharding은 이런 문제를 줄이기 위한 방향이지만, 실제 구현 세부는 계속 진화 중이다. AnnData 문서 기준 일부 기능은 아직 실험적 성격이 있으므로, 교과서에서는 세부 API보다 원리와 설계 감각을 남기는 편이 더 오래간다. 또한 같은 S3에 데이터를 올렸다고 해서 자동으로 빠르고 경제적인 구조가 되는 것은 아니다.
+물론 Zarr와 클라우드 네이티브 접근에는 한계도 있다. chunk를 너무 잘게 쪼개면 small object가 급격히 늘고, request cost와 listing 비용이 커질 수 있다. zarr v3의 sharding은 이런 문제를 줄이기 위한 방법이지만, 실제 구현 세부는 계속 진화 중이다. AnnData 문서 기준 일부 기능은 아직 실험적 성격이 있으므로, 교과서에서는 세부 API보다 원리와 설계 감각을 남기는 편이 더 오래간다. 또한 같은 S3에 데이터를 올렸다고 해서 자동으로 빠르고 경제적인 구조가 되는 것은 아니다.
 
 운영 감각도 함께 가르쳐야 한다. compute와 S3를 같은 region에 두는지, private VPC에서 S3 endpoint를 사용하는지, 고동시성 접근에서 `503 Slow Down` 같은 신호를 어떻게 모니터링하는지 같은 문제는 클라우드에서도 여전히 중요하다. Sonrai나 One BioSciences 같은 고객 사례의 시간 단축 수치는 학술 벤치마크가 아니라 사례 보고라는 점도 함께 적어야 한다. `h5ad`를 버리자는 것이 아니라, 클라우드 시대의 single-cell과 spatial omics에서는 `전체 파일 중심 사고`에서 `부분 접근 중심 사고`, 나아가 `로컬 분석`에서 `재현 가능한 플랫폼 분석`으로 넘어가야 한다는 점이다.
 
 ## 핵심 개념 정리
 
-- single-cell과 spatial omics의 핵심 병목은 큰 파일 자체보다 희소 행렬, 좌표, 이미지, 반복 질의와 통합 계산에 있다.
+- single-cell과 spatial omics의 주된 병목은 큰 파일 자체보다 희소 행렬, 좌표, 이미지, 반복 질의와 통합 계산에 있다.
 - `AnnData = 데이터 모델`, `h5ad/Zarr = 저장 backend`, `OME-Zarr = 이미징/공간오믹스 표준화`, `TileDB-SOMA = 플랫폼형 질의 계층`으로 구분하면 이해가 쉬워진다.
 - Zarr의 핵심은 파일 확장자가 아니라 chunk 기반 원격 접근과 병렬 계산이라는 접근 패턴이다.
 - 클라우드 네이티브 분석은 더 큰 서버를 사는 일이 아니라, 필요한 부분만 읽고 데이터 가까이에서 계산하는 구조를 만드는 일이다.

@@ -24,7 +24,7 @@
 
 AWS는 이를 줄이기 위해 `AbortIncompleteMultipartUpload` lifecycle rule을 제공한다. 교육용으로는 `7일 뒤 미완료 업로드 자동 중단` 같은 정책을 기본값처럼 가르치는 것이 좋다. 완성되지 않은 파일도 비용을 만든다는 점이 핵심이다. 따라서 업로드 실패가 잦거나, 샘플 반입 파이프라인이 길거나, 외부 기관이 데이터를 자주 전달하는 환경일수록 이 규칙은 사실상 필수다. 비용 최적화는 화려한 절약 기술보다 먼저 이런 기본 hygiene에서 시작한다.
 
-실제 현장에서 이 문제가 얼마나 자주 발생하는지는 외부 엔지니어링 문서에서도 확인할 수 있다. AWS Storage Blog의 ["Discovering and deleting incomplete multipart uploads to lower Amazon S3 costs"](https://aws.amazon.com/blogs/storage/discovering-and-deleting-incomplete-multipart-uploads-to-lower-amazon-s3-costs/)는 ListMultipartUploads API로 잔존 part를 찾아내고 lifecycle로 정리하는 절차를 설명한다. Corey Quinn은 Last Week in AWS에서 ["Quieting Noisy Multipart Upload Costs"](https://www.lastweekinaws.com/blog/quieting-noisy-multipart-upload-costs/) 같은 글로 이 문제를 "S3 청구서에서 가장 많이 간과되는 항목"이라고 반복해서 지적한다. 또 AWS Config 관리형 규칙 [`s3-lifecycle-policy-check`](https://docs.aws.amazon.com/config/latest/developerguide/s3-lifecycle-policy-check.html)나 [`s3-version-lifecycle-policy-check`](https://docs.aws.amazon.com/config/latest/developerguide/s3-version-lifecycle-policy-check.html)는 이런 정책이 버킷에 실제로 설정되어 있는지를 계정 차원에서 감시할 수 있게 해 준다. 유전체 연구실이 수십 수백 TB를 다루기 시작하면, 이 작은 규칙 하나가 매달 눈에 띄는 청구서 차이를 만든다.
+실제 현장에서 이 문제가 얼마나 자주 발생하는지는 외부 엔지니어링 문서에서도 확인할 수 있다. AWS Storage Blog의 ["Discovering and deleting incomplete multipart uploads to lower Amazon S3 costs"](https://aws.amazon.com/blogs/storage/discovering-and-deleting-incomplete-multipart-uploads-to-lower-amazon-s3-costs/)는 ListMultipartUploads API로 잔존 part를 찾아내고 lifecycle로 정리하는 절차를 설명한다. Corey Quinn은 Last Week in AWS에서 ["Quieting Noisy Multipart Upload Costs"](https://www.lastweekinaws.com/blog/quieting-noisy-multipart-upload-costs/) 같은 글로 이 문제를 "S3 청구서에서 가장 많이 간과되는 항목"이라고 반복해서 지적한다. 또 AWS Config 관리형 규칙 [`s3-lifecycle-policy-check`](https://docs.aws.amazon.com/config/latest/developerguide/s3-lifecycle-policy-check.html)나 [`s3-version-lifecycle-policy-check`](https://docs.aws.amazon.com/config/latest/developerguide/s3-version-lifecycle-policy-check.html)는 이런 정책이 버킷에 실제로 설정되어 있는지를 계정 차원에서 감시할 수 있게 해 준다. 유전체 연구실이 수십 수백 TB를 다루기 시작하면, 이 작은 규칙 하나가 매달 눈에 띄는 청구서 차이를 낸다.
 
 ## Small object, random access, request cost
 
@@ -54,13 +54,13 @@ compute 비용은 보통 가장 눈에 잘 띄기 때문에, 사람들은 종종
 
 로그는 작아 보여서 종종 무시되지만, 장기 운영에서는 결코 작은 비용이 아니다. CloudWatch Logs는 기본적으로 로그를 무기한 보관할 수 있으므로, retention을 설정하지 않으면 Batch, EMR, HealthOmics, Lambda, Step Functions에서 나온 로그가 계속 쌓인다. 개별 로그 이벤트는 작더라도, 대량 샘플 처리와 긴 기간이 겹치면 누적 비용은 무시하기 어려워진다. 게다가 Logs Insights로 반복 스캔하는 비용까지 더해지면, "로그는 작으니 괜찮다"는 말은 더 이상 맞지 않는다. 로그도 data lifecycle의 일부로 봐야 한다.
 
-해결 방향은 비교적 단순하다. workflow 성격에 따라 7일, 30일, 90일 같은 retention 정책을 명시하고, 장기 보관이 정말 필요한 로그만 따로 남기는 것이다. 학생에게는 이것을 단순 절약 기술보다 `운영 규율`로 가르치는 편이 좋다. 좋은 운영은 문제가 생겼을 때 필요한 로그는 충분히 남기되, 의미 없는 로그를 영구 보관하지 않는다. 결국 로그도 intermediate data와 다르지 않다. 무엇을 얼마나 오래 남길지 미리 정하지 않으면, 조용히 비용을 만들어 낸다.
+해결 방법은 비교적 단순하다. workflow 성격에 따라 7일, 30일, 90일 같은 retention 정책을 명시하고, 장기 보관이 정말 필요한 로그만 따로 남기는 것이다. 학생에게는 이것을 단순 절약 기술보다 `운영 규율`로 가르치는 편이 좋다. 좋은 운영은 문제가 생겼을 때 필요한 로그는 충분히 남기되, 의미 없는 로그를 영구 보관하지 않는다. 결국 로그도 intermediate data와 다르지 않다. 무엇을 얼마나 오래 남길지 미리 정하지 않으면, 조용히 비용을 만들어 낸다.
 
 ## 1,000 WGS, ~1PB 환경을 비용 구조로 읽는 법
 
 교육용으로 1,000명 WGS, 약 1PB 규모의 프로젝트를 생각해 보자. 여기서 비용은 하나의 큰 항목이 지배하는 경우보다, storage growth와 request frequency, inefficient compute usage, data movement가 상호작용하며 생겨난다. raw FASTQ를 오래 남기면 storage cost가 생기고, 이를 작은 shard로 계속 읽으면 request cost가 커지고, 분석을 위해 다른 리전의 compute를 쓰면 transfer cost가 붙고, 병목과 맞지 않는 인스턴스를 쓰면 compute cost가 늘어난다. 즉 청구서는 기술 요소의 목록이 아니라, 운영 설계의 결과물이다. 비용은 곧 시스템이 어디에서 비효율적인지를 드러내는 지표다.
 
-이 예제에서 학생에게 남겨야 할 핵심 메시지는 세 가지다. 첫째, `Data size is not the real problem — data lifecycle is.` 둘째, `Compute is controllable — storage and transfer are where costs silently accumulate.` 셋째, `The biggest costs often come from things you did not explicitly plan.` 이 세 문장은 단순한 슬로건이 아니라, 실제 운영 경험을 요약한 원칙이다. 학생이 이 원칙을 이해하면, 아직 자기 프로젝트가 1PB가 아니더라도 큰 규모를 설계할 감각을 미리 배울 수 있다.
+이 예제에서 학생에게 남겨야 할 요점은 세 가지다. 첫째, `Data size is not the real problem — data lifecycle is.` 둘째, `Compute is controllable — storage and transfer are where costs silently accumulate.` 셋째, `The biggest costs often come from things you did not explicitly plan.` 이 세 문장은 단순한 슬로건이 아니라, 실제 운영 경험을 요약한 원칙이다. 학생이 이 원칙을 이해하면, 아직 자기 프로젝트가 1PB가 아니더라도 큰 규모를 설계할 감각을 미리 배울 수 있다.
 
 ## 비용 누수 진단표와 해결 플레이북
 
@@ -82,7 +82,7 @@ Table 1. 비용 누수 신호와 첫 조치
 ## 핵심 개념 정리
 
 - 오믹스 프로젝트의 비용은 데이터 크기 자체보다 데이터 생애주기와 접근 패턴에 더 크게 좌우된다.
-- incomplete multipart upload, small object 요청, intermediate data, transfer, 로그는 대표적인 숨은 비용 축이다.
+- incomplete multipart upload, small object 요청, intermediate data, transfer, 로그는 대표적인 숨은 비용 항목이다.
 - compute 비용은 눈에 잘 띄지만 동시에 가장 통제하기 쉬운 항목이다.
 - 비용 최적화는 절약 기술보다 `미리 설계한 lifecycle과 retention 규칙`에서 출발한다.
 

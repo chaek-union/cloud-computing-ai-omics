@@ -20,9 +20,9 @@
 
 ## AI가 먼저가 아니라 데이터 정돈이 먼저
 
-Bedrock을 유전체 질의에 쓰고 싶다고 할 때 초보자가 가장 자주 하는 오해는 "VCF를 AI에게 주면 해석해 준다"는 기대다. 그러나 실제 사례는 정반대 방향을 보여 준다. AWS의 `Accelerating genomics variant interpretation with AWS HealthOmics and Amazon Bedrock AgentCore` 글은 먼저 raw VCF를 업로드하고, 그다음 HealthOmics VEP annotation을 수행하고, 결과를 구조화된 테이블로 바꾸고, 마지막에 Athena query와 자연어 인터페이스를 연결하는 구조를 제시한다. 즉 생성형 AI는 원시 유전체 파일을 직접 읽어 임상적 답을 꺼내는 엔진이 아니라, 이미 구조화된 질의 가능한 데이터 위에 얹히는 해석 계층에 가깝다.
+Bedrock을 유전체 질의에 쓰고 싶다고 할 때 초보자가 가장 자주 하는 오해는 "VCF를 AI에게 주면 해석해 준다"는 기대다. 그러나 실제 사례는 정반대 순서를 보여 준다. AWS의 `Accelerating genomics variant interpretation with AWS HealthOmics and Amazon Bedrock AgentCore` 글은 먼저 raw VCF를 업로드하고, 그다음 HealthOmics VEP annotation을 수행하고, 결과를 구조화된 테이블로 바꾸고, 마지막에 Athena query와 자연어 인터페이스를 연결하는 구조를 제시한다. 즉 생성형 AI는 원시 유전체 파일을 직접 읽어 임상적 답을 꺼내는 엔진이 아니라, 이미 구조화된 질의 가능한 데이터 위에 놓이는 해석 계층에 가깝다.
 
-이 점은 교육적으로 매우 중요하다. 학생이 "AI가 유전체를 이해한다"는 식으로 접근하면, annotation과 provenance의 중요성을 놓치기 쉽다. 반대로 `AI가 답하기 전에 데이터가 먼저 질의 가능한 형태가 되어야 한다`는 원칙을 익히면, 자연어 인터페이스의 한계와 장점이 함께 드러난다. 자연어 질의는 접근성을 높여 주지만, 구조화된 테이블과 명시적인 해석 규칙이 없으면 그럴듯한 환각 위험이 커질 수 있다. 따라서 Bedrock 장의 핵심 메시지는 AI보다도 `정돈된 데이터 계층`에 있다.
+이 점은 교육적으로 매우 중요하다. 학생이 "AI가 유전체를 이해한다"는 식으로 접근하면, annotation과 provenance의 중요성을 놓치기 쉽다. 반대로 `AI가 답하기 전에 데이터가 먼저 질의 가능한 형태가 되어야 한다`는 원칙을 익히면, 자연어 인터페이스의 한계와 장점이 함께 드러난다. 자연어 질의는 접근성을 높여 주지만, 구조화된 테이블과 명시적인 해석 규칙이 없으면 그럴듯한 환각 위험이 커질 수 있다. 따라서 Bedrock 장의 요점은 AI보다도 `정돈된 데이터 계층`에 있다.
 
 ## HealthOmics, S3 Tables, Athena와 연결한 유전체 질의 구조
 
@@ -34,7 +34,7 @@ Table 1. Bedrock 기반 유전체 질의의 계층 구조
 
 | 계층 | 대표 구성요소 | 역할 |
 |---|---|---|
-| 원시 데이터 | VCF, sample metadata | 입력 자산 |
+| 원시 데이터 | VCF, sample metadata | 입력 데이터 |
 | 구조화 단계 | HealthOmics annotation, VEP, ClinVar | 해석 가능한 필드 생성 |
 | 테이블 계층 | S3 Tables, Glue catalog, Athena | 재현 가능한 질의 수행 |
 | 자연어 계층 | Bedrock, Claude, AgentCore | 질문을 구조화된 질의와 설명으로 연결 |
