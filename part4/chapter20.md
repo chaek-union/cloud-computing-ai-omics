@@ -22,7 +22,7 @@
 
 대형 FASTQ, BAM, CRAM 업로드의 기본 방식은 S3 multipart upload다. 이 방식 자체는 효율적이지만, 업로드가 중간에 실패하거나 파이프라인이 멈추면 완성되지 않은 part가 S3에 남을 수 있다. 문제는 사용자가 파일이 "아직 없다"고 느껴도, 저장 비용은 이미 발생하고 있다는 점이다. 이 때문에 incomplete multipart upload는 대규모 오믹스 프로젝트에서 대표적인 `보이지 않는 비용`이 된다. 파일이 눈에 잘 보이지 않아도 바이트는 이미 남아 있기 때문이다.
 
-AWS는 이를 줄이기 위해 `AbortIncompleteMultipartUpload` lifecycle rule을 제공한다. 교육용으로는 `7일 뒤 미완료 업로드 자동 중단` 같은 정책을 기본값처럼 가르치는 것이 좋다. 완성되지 않은 파일도 비용을 만든다는 점이 핵심이다. 따라서 업로드 실패가 잦거나, 샘플 반입 파이프라인이 길거나, 외부 기관이 데이터를 자주 전달하는 환경일수록 이 규칙은 사실상 필수다. 비용 최적화는 이런 기본 hygiene에서 시작한다.
+AWS는 이를 줄이기 위해 `AbortIncompleteMultipartUpload` lifecycle rule을 제공한다. 교육용으로는 `7일 뒤 미완료 업로드 자동 중단` 같은 정책을 기본값처럼 가르치는 것이 좋다. 완성되지 않은 파일도 비용을 만들기 때문이다. 따라서 업로드 실패가 잦거나, 샘플 반입 파이프라인이 길거나, 외부 기관이 데이터를 자주 전달하는 환경일수록 이 규칙은 사실상 필수다. 비용 최적화는 이런 기본 hygiene에서 시작한다.
 
 실제 현장에서 이 문제가 얼마나 자주 발생하는지는 외부 엔지니어링 문서에서도 확인할 수 있다. AWS Storage Blog의 ["Discovering and deleting incomplete multipart uploads to lower Amazon S3 costs"](https://aws.amazon.com/blogs/storage/discovering-and-deleting-incomplete-multipart-uploads-to-lower-amazon-s3-costs/)는 ListMultipartUploads API로 잔존 part를 찾아내고 lifecycle로 정리하는 절차를 설명한다. Corey Quinn은 Last Week in AWS에서 ["Quieting Noisy Multipart Upload Costs"](https://www.lastweekinaws.com/blog/quieting-noisy-multipart-upload-costs/) 같은 글로 이 문제를 "S3 청구서에서 가장 많이 간과되는 항목"이라고 반복해서 지적한다. 또 AWS Config 관리형 규칙 [`s3-lifecycle-policy-check`](https://docs.aws.amazon.com/config/latest/developerguide/s3-lifecycle-policy-check.html)나 [`s3-version-lifecycle-policy-check`](https://docs.aws.amazon.com/config/latest/developerguide/s3-version-lifecycle-policy-check.html)는 이런 정책이 버킷에 실제로 설정되어 있는지를 계정 차원에서 감시할 수 있게 해 준다. 유전체 연구실이 수십 수백 TB를 다루기 시작하면, 이 작은 규칙 하나가 매달 눈에 띄는 청구서 차이를 낸다.
 
@@ -36,13 +36,13 @@ S3 비용은 저장 단가만으로 결정되지 않는다. 유전체 분석에�
 
 compute 비용은 보통 가장 눈에 잘 띄지만, 동시에 가장 통제하기 쉬운 비용이기도 하다. 낭비의 주된 원인은 `병목과 맞지 않는 인스턴스 선택`, `불필요하게 큰 자원`, `Spot 미사용`, `과도한 shard로 인한 orchestration overhead`다. 예를 들어 실제 병목이 디스크 I/O인데 CPU 코어만 늘리거나, 메모리 사용량은 낮은데 `r` 계열을 쓰면 비용은 금방 새어 나간다. 즉 compute는 잘못 배치해서 문제가 되는 경우가 많다.
 
-해결의 핵심은 right-sizing이다. 인스턴스를 `m -> c/r/i/f`처럼 병목에 따라 점진적으로 맞추는 습관이 중요하다. 샘플 단위 병렬화가 가능하면 작은 인스턴스를 많이 쓰는 편이 나을 수 있고, Spot이 잘 맞는 작업이라면 On-Demand만 고집할 이유가 없다. 또한 workflow의 resume, retry, call caching, checkpoint가 잘 설계되어 있으면 더 공격적으로 저렴한 자원을 활용할 수 있다. 학생은 여기서 비용 최적화가 곧 성능 최적화와 다르지 않다는 사실을 배우게 된다.
+compute 낭비는 right-sizing으로 줄인다. 인스턴스를 `m -> c/r/i/f`처럼 병목에 따라 점진적으로 맞추는 습관이 중요하다. 샘플 단위 병렬화가 가능하면 작은 인스턴스를 많이 쓰는 편이 나을 수 있고, Spot이 잘 맞는 작업이라면 On-Demand만 고집할 이유가 없다. 또한 workflow의 resume, retry, call caching, checkpoint가 잘 설계되어 있으면 더 공격적으로 저렴한 자원을 활용할 수 있다. 학생은 여기서 비용 최적화가 곧 성능 최적화와 다르지 않다는 사실을 배우게 된다.
 
 ## Intermediate data explosion과 lifecycle 설계
 
 유전체 분석에서 intermediate data는 자주 과소평가된다. sorted BAM, recalibrated BAM, temporary shard, feature matrix, 중간 summary table은 최종 결과보다 더 큰 저장량을 차지할 수 있다. 청구서를 키우는 것은 종종 분석 중간의 잠깐 존재하는 대형 파일들이다. 문제는 이 intermediate가 분석이 끝난 뒤에도 아무 규칙 없이 남아 있는 경우가 많다는 점이다. 이때 storage cost는 조용히, 그러나 꾸준히 누적된다.
 
-따라서 lifecycle 설계는 필수다. 어떤 intermediate는 7일 뒤 지워도 되지만, 어떤 것은 재현성을 위해 한 달 보관해야 할 수 있다. 어떤 결과는 바로 Parquet나 요약 테이블로 변환한 뒤 원본 intermediate를 없애도 되지만, 어떤 단계는 재분석을 위해 더 오래 남겨야 할 수 있다. 핵심은 `분석이 끝난 뒤 중간 산물이 어떻게 처리될지`를 미리 정하는 것이다. 생애주기 규칙이 없는 data lake는 쉽게 data swamp가 되고, 비용은 그 늪의 가장 빠른 신호로 나타난다.
+따라서 lifecycle 설계는 필수다. 어떤 intermediate는 7일 뒤 지워도 되지만, 어떤 것은 재현성을 위해 한 달 보관해야 할 수 있다. 어떤 결과는 바로 Parquet나 요약 테이블로 변환한 뒤 원본 intermediate를 없애도 되지만, 어떤 단계는 재분석을 위해 더 오래 남겨야 할 수 있다. 그래서 `분석이 끝난 뒤 중간 산물이 어떻게 처리될지`를 미리 정해 두어야 한다. 생애주기 규칙이 없는 data lake는 쉽게 data swamp가 되고, 비용은 그 늪의 가장 빠른 신호로 나타난다.
 
 ## Egress, cross-AZ, cross-region data movement
 

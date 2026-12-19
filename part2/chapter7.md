@@ -88,13 +88,13 @@ Table 3. 짧은 독립 작업 shard 설계의 실전 원칙
 
 이 구분은 Ansible 공식 문서에도 어느 정도 드러난다. `amazon.aws.ec2_instance` 모듈은 EC2 인스턴스 생성과 관리를 지원하지만 Spot instance 생성 자체는 지원하지 않고, 이를 위해 별도의 `amazon.aws.ec2_spot_instance` 모듈을 사용하도록 안내한다 (Ansible Community Documentation 2026a; 2026b). 현대적인 Ansible workflow에서도 Spot은 AWS 계층을 직접 존중하면서 다뤄야 한다. 즉 Ansible은 준비와 부트스트랩에, Fleet/Batch는 실제 확장과 운영에 쓰는 역할 분리가 자연스럽다.
 
-소규모 연구실의 일회성 대량 실행이라면, 여전히 `Ansible + Spot` 조합이 가장 빠른 해법일 수 있다. 중요한 것은 이를 보편적 기본값으로 일반화하지 않는 것이다. 반복적으로 돌아오는 대형 실행, 장기간 유지할 재현 가능한 운영, 여러 사람이 함께 쓰는 큐 환경에서는 상위 오케스트레이션 계층의 가치가 훨씬 커진다.
+소규모 연구실의 일회성 대량 실행이라면, 여전히 `Ansible + Spot` 조합이 가장 빠른 해법일 수 있다. 다만 이 판단은 일회성 실행에만 해당한다. 반복적으로 돌아오는 대형 실행, 장기간 유지할 재현 가능한 운영, 여러 사람이 함께 쓰는 큐 환경에서는 상위 오케스트레이션 계층의 가치가 훨씬 커진다.
 
 ## 추천 아키텍처 - 2026년 기준 실전 선택표
 
 2026년 기준으로 가장 현실적인 구조는 세 층으로 정리할 수 있다. 첫째, `Ansible = provisioning과 bootstrap`. 둘째, `AWS Batch 또는 EC2 Fleet = 실제 확장과 interruption-aware orchestration`. 셋째, `S3 + manifest + logs = durable state와 observability`. 이 세 층을 분리하면 인프라 준비와 실행 제어와 상태 보존이 뒤섞이지 않는다. 대규모 병렬 작업 운영에서는 `중단되어도 이어서 갈 수 있는 계산 구조`를 만들어야 한다.
 
-가장 일반적인 권장안은 `AWS Batch array jobs + Spot-backed managed compute environment`다. 반복적이고 재현 가능한 대규모 운영에 잘 맞고, child job 단위 재시도와 timeout, 로그 추적을 서비스 수준에서 다루기 쉽기 때문이다. 자체 스케줄러를 유지하면서 인스턴스 수준 제어를 더 세밀하게 하고 싶다면 `EC2 Fleet/Spot Fleet + 자체 오케스트레이션`이 맞을 수 있다. 반면 학습 비용을 최소화하고 빠르게 한 번 돌려야 하는 연구라면 `Ansible + Spot`도 여전히 실용적이다. 중요한 것은 가능성과 권장을 구분하는 것이다.
+가장 일반적인 권장안은 `AWS Batch array jobs + Spot-backed managed compute environment`다. 반복적이고 재현 가능한 대규모 운영에 잘 맞고, child job 단위 재시도와 timeout, 로그 추적을 서비스 수준에서 다루기 쉽기 때문이다. 자체 스케줄러를 유지하면서 인스턴스 수준 제어를 더 세밀하게 하고 싶다면 `EC2 Fleet/Spot Fleet + 자체 오케스트레이션`이 맞을 수 있다. 반면 학습 비용을 최소화하고 빠르게 한 번 돌려야 하는 연구라면 `Ansible + Spot`도 여전히 실용적이다. 가능한 선택과 권장하는 선택은 구분해야 한다.
 
 Table 4. 2026년 기준 대규모 병렬 작업 운영 선택표
 

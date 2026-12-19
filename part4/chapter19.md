@@ -24,7 +24,7 @@
 
 Takeda 사례는 관리형 서비스가 대규모 오믹스 운영에서 어떤 차이를 내는지 보여 주는 대표 예다. AWS 소개에 따르면 Takeda는 on-prem Slurm 기반 RNA-seq 운영을 HealthOmics로 옮기면서 20,000 samples를 2일 만에 처리하고, 일일 10,000 samples 규모의 throughput과 70% 이상의 비용 절감 효과를 얻었다고 설명한다. 같은 소개에는 immutable run log, scientist self-service, tag 기반 데이터 관리처럼 운영과 재현성의 개선이 함께 언급된다. 즉 클라우드는 더 예측 가능하게 운영되는 분석 시스템을 만들기 위한 수단이 된다.
 
-ImmunoScape 사례는 startup형 패턴을 보여 준다. 이 회사는 Nextflow와 AWS Batch를 중심으로 필요할 때만 확장하는 구조를 택했고, 샘플이 들어올 때만 인프라를 키우는 방식으로 운영했다. 이 구조의 핵심은 `spiky workload`다. 항상 큰 클러스터를 사 두는 것보다, 분석 수요가 몰릴 때만 확장하는 것이 더 합리적인 경우가 많다. Goldfinch와 Loka가 보여 준 구조적 변이 분석 사례도 비슷한 교훈을 준다. 많은 파일과 높은 I/O가 필요한 파이프라인에서 `Cromwell + AWS Batch + FSx for Lustre` 같은 조합은 단순히 S3만으로 운영할 때보다 훨씬 더 적절할 수 있다. 즉 산업계 사례는 `어떤 병목에 어떤 조합이 맞았는가`를 보여 주는 교육 재료다.
+ImmunoScape 사례는 startup형 패턴을 보여 준다. 이 회사는 Nextflow와 AWS Batch를 중심으로 필요할 때만 확장하는 구조를 택했고, 샘플이 들어올 때만 인프라를 키우는 방식으로 운영했다. 이 구조는 `spiky workload`를 전제로 한다. 항상 큰 클러스터를 사 두는 것보다, 분석 수요가 몰릴 때만 확장하는 것이 더 합리적인 경우가 많다. Goldfinch와 Loka가 보여 준 구조적 변이 분석 사례도 비슷한 교훈을 준다. 많은 파일과 높은 I/O가 필요한 파이프라인에서 `Cromwell + AWS Batch + FSx for Lustre` 같은 조합은 단순히 S3만으로 운영할 때보다 훨씬 더 적절할 수 있다. 즉 산업계 사례는 `어떤 병목에 어떤 조합이 맞았는가`를 보여 주는 교육 재료다.
 
 Table 1. 산업계 사례에서 보이는 대표 운영 모델
 
