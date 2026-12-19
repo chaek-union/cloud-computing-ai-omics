@@ -22,7 +22,7 @@
 
 SRA 데이터를 AWS에서 다루는 가장 클라우드 네이티브한 방식은 direct S3 access이다. NCBI 문서는 `s3://sra-pub-run-odp/`, `s3://sra-pub-src-2/`, `s3://sra-pub-sars-cov2/` 같은 공개 버킷을 예시로 들며, `aws s3 ls s3://sra-pub-run-odp/ --no-sign-request`와 같은 명령으로 일부 데이터를 계정 없이도 조회할 수 있다고 설명한다. 이 예시는 교육적으로 매우 중요하다. 공개 SRA 데이터의 상당 부분은 적어도 탐색 단계에서 매우 직접적으로 접근할 수 있기 때문이다. 즉 공용 데이터에 대해서는 AWS가 때로 공개 연구 인프라의 일부가 된다.
 
-직접 접근 방식의 장점은 데이터를 다른 저장소로 다시 옮기지 않아도 된다는 데 있다. 예를 들어 EC2, AWS Batch, EMR, HealthOmics 같은 계산 계층이 같은 클라우드 안에서 public SRA bucket을 바로 읽는다면, 중간 복사본과 불필요한 저장 비용을 줄일 수 있다. NCBI 문서는 S3 URL을 통한 접근이 자유롭고, S3 URL의 경우 inter-region data transfer fee가 없다고 설명한다. 물론 사용자가 자기 결과를 저장하거나 별도 계산 자원을 운영하는 비용은 여전히 발생할 수 있다. 하지만 공용 원본에 접근하는 출발점은 훨씬 가벼워졌다 (NCBI 2024b).
+직접 접근 방식에서는 데이터를 다른 저장소로 다시 옮기지 않아도 된다. 예를 들어 EC2, AWS Batch, EMR, HealthOmics 같은 계산 계층이 같은 클라우드 안에서 public SRA bucket을 바로 읽는다면, 중간 복사본과 불필요한 저장 비용을 줄일 수 있다. NCBI 문서는 S3 URL을 통한 접근이 자유롭고, S3 URL의 경우 inter-region data transfer fee가 없다고 설명한다. 물론 사용자가 자기 결과를 저장하거나 별도 계산 자원을 운영하는 비용은 여전히 발생할 수 있다. 하지만 공용 원본에 접근하는 출발점은 훨씬 가벼워졌다 (NCBI 2024b).
 
 ## SRA Toolkit - format conversion과 표준 접근 경로
 
