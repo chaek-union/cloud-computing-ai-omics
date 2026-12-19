@@ -81,7 +81,7 @@ CZ CELLxGENE Discover와 Census는 대규모 single-cell 데이터 접근을 위
 
 ## AWS에서의 실전 운영 - S3, Batch, ECS/Fargate, SageMaker, Bedrock
 
-AWS에서도 방식은 같다. 데이터를 S3에 두고, 필요한 부분만 읽고, 계산은 데이터 가까이에서 병렬로 수행하고, 결과는 notebook이나 웹 인터페이스로 다시 연결한다. AWS의 Zarr 사례는 geospatial 데이터를 예로 들지만, 원리는 single-cell과 spatial omics에도 거의 그대로 적용된다. Dask, ECS/Fargate, SageMaker notebook, S3 VPC endpoint 같은 조합은 대규모 배열 데이터를 클라우드에서 직접 처리하는 전형적인 패턴을 보여 준다. 이 패턴에서 계산 단위는 chunk다.
+AWS에서도 방식은 같다. 데이터를 S3에 두고, 필요한 부분만 읽고, 계산은 데이터 가까이에서 병렬로 수행하고, 결과는 notebook이나 웹 인터페이스에서 확인한다. AWS의 Zarr 사례는 geospatial 데이터를 예로 들지만, 원리는 single-cell과 spatial omics에도 거의 그대로 적용된다. Dask, ECS/Fargate, SageMaker notebook, S3 VPC endpoint 같은 조합은 대규모 배열 데이터를 클라우드에서 직접 처리하는 전형적인 패턴을 보여 준다. 이 패턴에서 계산 단위는 chunk다.
 
 실제 산업 사례도 비슷한 구조를 보여 준다. Sonrai는 scRNA-seq cluster annotation을 `HealthOmics + S3 + SageMaker + Bedrock` 구조로 자동화했고, One BioSciences는 tens of thousands of RNA profiles를 다루기 위해 `EC2 + S3 + MWAA + Athena + Lambda`와 GPU 자원을 조합했다. 여기서 AI는 annotation과 interpretation 같은 후반부 병목을 줄이는 해석 계층이다. 이 장에서는 Bedrock을 잘 구조화된 데이터와 워크플로 위에서 마지막 해석 단계를 보조하는 계층으로 본다. 결국 클라우드 네이티브 omics는 저장, 계산, 시각화, 해석이 느슨하게 연결된 하나의 플랫폼 구조로 보아야 한다.
 

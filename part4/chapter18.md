@@ -16,7 +16,7 @@
 
 오믹스 분야에서 생성형 AI를 이야기할 때 가장 먼저 해야 할 일은 도구의 역할을 구분하는 것이다. Bedrock은 AWS 안에서 foundation model을 호출하고 관리하는 운영 계층이다. Claude는 그 위에서 호출되는 개별 모델 계열이고, AgentCore 같은 구성은 이런 모델이 도구 사용, 질의 orchestration, 애플리케이션 로직과 연결되게 만드는 상위 구조다. 모델, 운영 계층, 응용 계층이 분리되어 있을수록 시스템이 더 이해 가능하고 검증 가능해진다.
 
-이 구분이 중요한 이유는 유전체 분석에서 신뢰가 구조에서 오기 때문이다. Bedrock은 모델 접근 권한, IAM, 리전, 운영 정책을 AWS 계정 안으로 가져온다. Claude 모델은 자연어 이해와 요약, 질의 변환, 보고서 초안 생성에 강점을 보일 수 있다. 그러나 최종적인 답의 품질은 그 아래 어떤 annotation pipeline, 어떤 ClinVar나 VEP 버전, 어떤 Athena table, 어떤 provenance를 깔아 두었는지에 달려 있다. 따라서 이 장에서는 `Bedrock = 모델 운영 계층`, `Claude = 모델`, `AgentCore = 구조화된 질의 응용 계층`이라는 구도를 구분해 두는 것이 중요하다.
+이 구분이 중요한 이유는 유전체 분석에서 신뢰가 구조에서 오기 때문이다. Bedrock은 모델 접근 권한, IAM, 리전, 운영 정책을 AWS 계정 안에서 관리하게 해 준다. Claude 모델은 자연어 이해와 요약, 질의 변환, 보고서 초안 생성에 강점을 보일 수 있다. 그러나 최종적인 답의 품질은 그 아래 어떤 annotation pipeline, 어떤 ClinVar나 VEP 버전, 어떤 Athena table, 어떤 provenance를 깔아 두었는지에 달려 있다. 따라서 이 장에서는 `Bedrock = 모델 운영 계층`, `Claude = 모델`, `AgentCore = 구조화된 질의 응용 계층`이라는 구도를 구분해 두는 것이 중요하다.
 
 ## AI 질의에 앞선 데이터 정돈
 
@@ -37,7 +37,7 @@ Table 1. Bedrock 기반 유전체 질의의 계층 구조
 | 원시 데이터 | VCF, sample metadata | 입력 데이터 |
 | 구조화 단계 | HealthOmics annotation, VEP, ClinVar | 해석 가능한 필드 생성 |
 | 테이블 계층 | S3 Tables, Glue catalog, Athena | 재현 가능한 질의 수행 |
-| 자연어 계층 | Bedrock, Claude, AgentCore | 질문을 구조화된 질의와 설명으로 연결 |
+| 자연어 계층 | Bedrock, Claude, AgentCore | 질문을 구조화된 질의와 설명으로 변환 |
 
 Figure 18-1은 이 전체 계층을 한 장으로 묶어 보여 준다. 아래에서 위로 올라갈수록 데이터는 점점 더 구조화되고, 사용자 인터페이스는 점점 더 자연스러워진다. 그러나 가장 중요한 점은, 자연어 답변이 아무리 매끄러워도 그 아래 calling·annotation·table 계층이 없으면 답의 근거가 사라진다는 사실이다.
 

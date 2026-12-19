@@ -82,7 +82,7 @@ Table 3. 짧은 독립 작업 shard 설계의 실전 원칙
 | 실패 처리 | retry와 timeout을 분리 | stuck process와 일시적 실패는 성격이 다름 |
 | 작업 분배 | array index 기반 seed/range/param 분배 | 재실행 범위 제한 가능 |
 
-## Ansible은 어디에 남는가 - provisioning과 bootstrap
+## Ansible은 어디에 여전히 쓰이는가 - provisioning과 bootstrap
 
 오늘날 Ansible은 VPC, IAM, launch template, AMI bootstrap, 공통 패키지 설치, 진단 스크립트 배포 같은 provisioning 층에서 여전히 강하다. 즉 `서버 환경을 준비하는 문제`에서는 Ansible이 매우 유용하고, `수천 개의 짧은 잡을 장애 복구와 함께 운영하는 문제`에서는 Batch나 Fleet가 더 적합한 경우가 많다.
 

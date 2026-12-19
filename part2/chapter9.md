@@ -26,7 +26,7 @@ Figure 9-1은 HealthOmics의 세 계층을 가장 단순한 형태로 정리한 
 
 HealthOmics의 Storage 계층은 단순 S3 버킷과는 조금 다른 운영 철학을 가진다. Sequence store는 `FASTQ`, `uBAM`, `BAM`, `CRAM` 같은 데이터를 read set 단위로 관리하며, ingest 과정에서 provenance와 ETag 같은 운영 메타데이터를 남긴다. 또한 read set 태그와 S3 tag propagation을 활용해 샘플 단위 운영 규칙을 설계할 수 있다. 학생에게는 이를 `연구 데이터 운영 단위`로 설명할 수 있다. 즉 HealthOmics는 데이터의 상태와 출처를 함께 관리하려는 계층이다.
 
-이 점은 시퀀싱 센터 데이터 handoff를 설명할 때 특히 유용하다. 시퀀싱 회사에서 파일이 도착하면, 연구실은 이를 sequence store나 S3를 통해 명시적 운영 계층으로 등록할 수 있다. 이후 각 샘플은 read set으로 식별되고, 메타데이터 JSON이나 manifest와 연결되며, 워크플로 입력으로 넘겨진다. 또한 활성 read set은 S3 URI로 접근할 수 있으므로, IGV, HTSlib/samtools, Nextflow, CWL/WDL과 직접 연결되는 흐름도 만들 수 있다. 즉 sequence store는 `시퀀싱 데이터가 분석 가능한 연구 데이터로 넘어오는 관문`이다.
+이 점은 시퀀싱 센터 데이터 handoff를 설명할 때 특히 유용하다. 시퀀싱 회사에서 파일이 도착하면, 연구실은 이를 sequence store나 S3를 통해 관리 대상 데이터로 등록할 수 있다. 이후 각 샘플은 read set으로 식별되고, 메타데이터 JSON이나 manifest와 연결되며, 워크플로 입력으로 넘겨진다. 또한 활성 read set은 S3 URI로 접근할 수 있으므로, IGV, HTSlib/samtools, Nextflow, CWL/WDL과 직접 연결되는 흐름도 만들 수 있다. 즉 sequence store는 `시퀀싱 데이터가 분석 가능한 연구 데이터로 넘어오는 관문`이다.
 
 ## Nextflow, Ready2Run, private workflow 연결 방식
 
@@ -53,13 +53,13 @@ Ready2Run workflows는 또 다른 시작 방법을 제공한다. 이는 third-pa
 - HealthOmics는 `Storage + Workflows (+ 일부 Analytics)`라는 세 층으로 이해하는 것이 가장 쉽다.
 - 관리형 서비스는 운영 부담을 줄여 주지만, 컨테이너, 입력 구조, 권한, 참조 데이터 관리를 대신 설계해 주지는 않는다.
 - Sequence store와 read set은 provenance와 운영 메타데이터를 포함한 연구 데이터 계층이다.
-- 시퀀싱 데이터 handoff에서는 metadata와 workflow orchestration의 연결이 중요하다.
+- 시퀀싱 데이터 handoff에서는 metadata를 workflow orchestration에 넘기는 설계가 중요하다.
 
 ## 복습 질문
 
 1. HealthOmics가 EC2나 Batch 중심 직접 운영과 다른 점은 무엇인가?
 2. Nextflow를 HealthOmics에 올릴 때 관리형이 숨겨 주는 복잡성과 여전히 사용자가 이해해야 하는 복잡성은 각각 무엇인가?
-3. 시퀀싱 회사에서 도착한 데이터를 자동 전처리로 연결하려면 어떤 메타데이터와 운영 규칙이 필요한가?
+3. 시퀀싱 회사에서 도착한 데이터를 자동으로 전처리하려면 어떤 메타데이터와 운영 규칙이 필요한가?
 
 ## Further Reading
 

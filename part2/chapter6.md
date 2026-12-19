@@ -56,7 +56,7 @@ Batch에서는 실패도 운영 수준에서 다룰 수 있다. 재시도 정책
 
 ## Lambda로 만드는 작은 자동화
 
-오믹스 분석에서 Lambda의 가장 좋은 역할은 작은 접착제(glue)다. 즉 Lambda는 S3 업로드 감지, 메타데이터 검사, manifest 생성, HealthOmics나 Batch 실행 시작, 상태 알림 같은 짧은 이벤트 기반 작업에 적합하다. 장시간 계산은 Batch, EMR, HealthOmics 같은 계층에 맡기고, Lambda는 흐름을 연결하는 쪽에 두는 편이 설계가 더 단순해진다.
+오믹스 분석에서 Lambda의 가장 좋은 역할은 작은 접착제(glue)다. 즉 Lambda는 S3 업로드 감지, 메타데이터 검사, manifest 생성, HealthOmics나 Batch 실행 시작, 상태 알림 같은 짧은 이벤트 기반 작업에 적합하다. 장시간 계산은 Batch, EMR, HealthOmics 같은 계층에 맡기고, Lambda는 이벤트를 받아 다음 단계를 시작하는 데 쓰는 편이 설계가 더 단순해진다.
 
 예를 들어 시퀀싱 센터가 FASTQ를 S3에 올리면, Lambda가 업로드 이벤트를 받아 파일명과 샘플 메타데이터를 검증하고, 필요한 manifest를 만들고, 그다음 Step Functions나 HealthOmics, Batch를 호출하는 흐름을 생각할 수 있다. 이 구조에서 Lambda는 계산을 시작시키고 상태를 이어 주는 손잡이가 된다. 오믹스 분석 파이프라인이 커질수록 기계가 다음 단계를 준비하게 만드는 이런 작은 자동화는 체감상 매우 큰 차이를 낸다.
 
@@ -88,7 +88,7 @@ Table 2. 대규모 배치 실행 계층의 선택 기준
 
 - 자동화의 주된 병목은 환경 일관성, 실패 복구, 결과 수집, 재실행 범위 관리에 있다.
 - Spot은 짧고 독립적이며 재실행 가능한 workload에 특히 강하다.
-- Ansible은 구성 관리와 bootstrap에, AWS Batch는 잡 큐와 스케일링에, Lambda는 이벤트 기반 연결에 가장 잘 맞는다.
+- Ansible은 구성 관리와 bootstrap에, AWS Batch는 잡 큐와 스케일링에, Lambda는 이벤트 기반 자동화에 가장 잘 맞는다.
 - Batch, EKS, ParallelCluster는 서로 다른 운영 전제를 가진 실행 계층이다.
 
 ## 복습 질문
