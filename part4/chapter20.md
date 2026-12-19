@@ -20,7 +20,7 @@
 
 ## Incomplete multipart upload와 보이지 않는 유령 바이트
 
-대형 FASTQ, BAM, CRAM 업로드의 기본 방식은 S3 multipart upload다. 이 방식 자체는 효율적이지만, 업로드가 중간에 실패하거나 파이프라인이 멈추면 완성되지 않은 part가 S3에 남을 수 있다. 문제는 사용자가 파일이 "아직 없다"고 느껴도, 저장 비용은 이미 발생하고 있다는 점이다. 이 때문에 incomplete multipart upload는 대규모 오믹스 프로젝트에서 대표적인 `보이지 않는 비용`이 된다. 파일이 눈에 잘 보이지 않아도 바이트는 이미 남아 있기 때문이다.
+대형 FASTQ, BAM, CRAM 업로드의 기본 방식은 S3 multipart upload다. 이 방식 자체는 효율적이지만, 업로드가 중간에 실패하거나 파이프라인이 멈추면 완성되지 않은 part가 S3에 남을 수 있다. 사용자는 파일이 "아직 없다"고 느껴도, 저장 비용은 이미 발생하고 있다. 이 때문에 incomplete multipart upload는 대규모 오믹스 프로젝트에서 대표적인 `보이지 않는 비용`이 된다. 파일이 눈에 잘 보이지 않아도 바이트는 이미 남아 있기 때문이다.
 
 AWS는 이를 줄이기 위해 `AbortIncompleteMultipartUpload` lifecycle rule을 제공한다. 교육용으로는 `7일 뒤 미완료 업로드 자동 중단` 같은 정책을 기본값처럼 가르치는 것이 좋다. 완성되지 않은 파일도 비용을 만들기 때문이다. 따라서 업로드 실패가 잦거나, 샘플 반입 파이프라인이 길거나, 외부 기관이 데이터를 자주 전달하는 환경일수록 이 규칙은 사실상 필수다. 비용 최적화는 이런 기본 hygiene에서 시작한다.
 
@@ -40,7 +40,7 @@ compute 낭비는 right-sizing으로 줄인다. 인스턴스를 `m -> c/r/i/f`�
 
 ## Intermediate data explosion과 lifecycle 설계
 
-유전체 분석에서 intermediate data는 자주 과소평가된다. sorted BAM, recalibrated BAM, temporary shard, feature matrix, 중간 summary table은 최종 결과보다 더 큰 저장량을 차지할 수 있다. 청구서를 키우는 것은 종종 분석 중간의 잠깐 존재하는 대형 파일들이다. 문제는 이 intermediate가 분석이 끝난 뒤에도 아무 규칙 없이 남아 있는 경우가 많다는 점이다. 이때 storage cost는 조용히, 그러나 꾸준히 누적된다.
+유전체 분석에서 intermediate data는 자주 과소평가된다. sorted BAM, recalibrated BAM, temporary shard, feature matrix, 중간 summary table은 최종 결과보다 더 큰 저장량을 차지할 수 있다. 청구서를 키우는 것은 종종 분석 중간의 잠깐 존재하는 대형 파일들이다. 그런데 이 intermediate는 분석이 끝난 뒤에도 아무 규칙 없이 남아 있는 경우가 많다. 이때 storage cost는 조용히, 그러나 꾸준히 누적된다.
 
 따라서 lifecycle 설계는 필수다. 어떤 intermediate는 7일 뒤 지워도 되지만, 어떤 것은 재현성을 위해 한 달 보관해야 할 수 있다. 어떤 결과는 바로 Parquet나 요약 테이블로 변환한 뒤 원본 intermediate를 없애도 되지만, 어떤 단계는 재분석을 위해 더 오래 남겨야 할 수 있다. 그래서 `분석이 끝난 뒤 중간 산물이 어떻게 처리될지`를 미리 정해 두어야 한다. 생애주기 규칙이 없는 data lake는 쉽게 data swamp가 되고, 비용은 그 늪의 가장 빠른 신호로 나타난다.
 

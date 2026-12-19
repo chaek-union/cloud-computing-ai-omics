@@ -71,7 +71,7 @@ Table 2. 오믹스 ML에서 자주 쓰는 연결 패턴
 
 연구 현장에서는 분류, 회귀, 차원 축소, 임베딩 생성, 이상치 탐지 같은 비교적 실용적인 작업이 매우 중요하다. 예를 들어 환자 샘플의 subtype 분류, 발현 signature 기반 score 예측, variant burden을 이용한 population clustering, single-cell embedding 계산은 모두 SageMaker가 잘 맞는 작업이다. 특히 입력이 이미 S3에 있고, 전처리 결과를 notebook으로 확인한 뒤 학습 작업으로 넘기고 싶을 때 SageMaker의 관리형 실행 모델이 강점을 보인다.
 
-그 위에 더 큰 확장으로 foundation model 계열이 있다. AWS Machine Learning 블로그의 2024년 글은 AWS HealthOmics sequence store를 오믹스 데이터 저장 계층으로 사용하고, SageMaker Training을 이용해 HyenaDNA 계열 genomic language model을 pre-train하는 예제를 제시한다. 여기서 중요한 메시지는 "오믹스 ML의 최신 확장도 결국 S3 또는 HealthOmics에 정리된 데이터 위에서 관리형 학습 작업을 돌리는 구조"라는 점이다. 즉 foundation model이 등장해도 데이터 계층과 학습 계층의 분리는 여전히 유지된다 (Ariyawansa and Handley 2024).
+그 위에 더 큰 확장으로 foundation model 계열이 있다. AWS Machine Learning 블로그의 2024년 글은 AWS HealthOmics sequence store를 오믹스 데이터 저장 계층으로 사용하고, SageMaker Training을 이용해 HyenaDNA 계열 genomic language model을 pre-train하는 예제를 제시한다. 오믹스 ML의 최신 확장도 결국 S3 또는 HealthOmics에 정리된 데이터 위에서 관리형 학습 작업을 돌리는 구조다. 즉 foundation model이 등장해도 데이터 계층과 학습 계층의 분리는 여전히 유지된다 (Ariyawansa and Handley 2024).
 
 대부분의 연구실과 바이오텍 팀은 먼저 작은 supervised task, embedding 생성, notebook 기반 탐색에서 가치를 얻는다. 학생에게는 이 순서를 알려 주는 편이 중요하다. 먼저 `작은 문제를 안정적으로 푸는 SageMaker 사용법`을 익히고, 그다음에야 분산 학습과 대형 모델로 확장하는 것이 바람직하다. 특히 single-cell과 spatial omics의 데이터 접근 계층은 따로 복잡하므로, 그 부분은 [13장](chapter13.md)에서 다루는 chunked storage와 remote access 개념과 함께 보는 편이 정확하다.
 
