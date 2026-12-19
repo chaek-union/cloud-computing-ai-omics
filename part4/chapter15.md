@@ -14,7 +14,7 @@
 
 ## 통합 워크플로를 하나의 이야기로 보기
 
-이 책의 앞 장들은 개별 서비스와 개별 개념을 설명했지만, 실제 연구실 운영은 늘 통합 워크플로의 형태로 나타난다. 시퀀싱 회사에서 FASTQ나 CRAM이 도착하고, 이를 등록하고, 전처리와 정렬과 변이 호출을 돌리고, annotation을 붙이고, cohort 수준으로 질의하고, 마지막에 해석과 보고를 수행하는 과정은 하나의 긴 파이프라인이다. 학생에게는 이 흐름을 `데이터가 어떻게 상태를 바꾸며 이동하는가`로 보여 주면 이해하기 쉽다. 같은 AWS라도 어떤 단계는 data lake에 가깝고, 어떤 단계는 lakehouse에, 어떤 단계는 warehouse에 가깝다. 따라서 통합 예제 장에서는 데이터의 생애주기를 먼저 본다.
+이 책의 앞 장들은 개별 서비스와 개별 개념을 설명했지만, 실제 연구실 운영은 늘 통합 워크플로의 형태로 나타난다. 시퀀싱 회사에서 FASTQ나 CRAM이 도착하고, 이를 등록하고, 전처리와 정렬과 변이 호출을 돌리고, annotation을 붙이고, cohort 수준으로 질의하고, 마지막에 해석과 보고를 수행하는 과정은 하나의 긴 파이프라인이다. 학생에게는 이 흐름을 `데이터가 어떻게 상태를 바꾸며 이동하는가`로 보여 주면 이해하기 쉽다. 같은 AWS 안에서도 어떤 단계는 data lake에, 어떤 단계는 lakehouse에, 어떤 단계는 warehouse에 해당한다. 따라서 통합 예제 장에서는 데이터의 생애주기를 먼저 본다.
 
 가장 단순한 실전 예제는 다음과 같이 그릴 수 있다. vendor 또는 시퀀싱 센터가 데이터를 S3나 HealthOmics sequence store로 전달한다. 연구실은 이를 sample metadata와 연결하고, Nextflow 또는 HealthOmics workflow를 돌려 정렬과 variant calling을 수행한다. 결과 VCF와 annotation table은 Athena나 Spark에서 질의 가능한 구조로 정리되고, 마지막에는 Bedrock이나 dashboard 계층을 통해 사람이 해석하고 공유한다. 이 흐름은 원시 파일이 점점 더 구조화된 연구 데이터로 변해 가는 과정이다.
 
@@ -37,7 +37,7 @@ Table 1. 통합 예제에서 단계별로 남겨야 할 산출물
 
 ## Data lake, lakehouse, warehouse가 한 파이프라인 안에서 만나는 방식
 
-omics 연구에서 data warehouse, data lake, lakehouse는 서로 다른 데이터 상태를 가리킨다. 원시 FASTQ, BAM, CRAM, raw image는 보통 data lake 계층에 가깝다. 이 단계에서는 원본을 보존하고 유연하게 저장하며, 나중 분석을 위해 데이터를 남겨 둔다. 반면 annotation이 붙은 variant table, cohort filtering table, count matrix summary, quality summary 같은 반복 질의용 데이터는 lakehouse 계층에 더 가깝다. 여기서는 Parquet, S3 Tables, Glue catalog, Athena 같은 구조가 중요해진다. 마지막으로 임상 리포트용 요약 표, 운영 대시보드, PI용 cohort summary는 warehouse에 가까운 계층으로 볼 수 있다.
+omics 연구에서 data warehouse, data lake, lakehouse는 서로 다른 데이터 상태를 가리킨다. 원시 FASTQ, BAM, CRAM, raw image는 보통 data lake 계층에 속한다. 이 단계에서는 원본을 보존하고 유연하게 저장하며, 나중 분석을 위해 데이터를 남겨 둔다. 반면 annotation이 붙은 variant table, cohort filtering table, count matrix summary, quality summary 같은 반복 질의용 데이터는 lakehouse 계층에 속한다. 여기서는 Parquet, S3 Tables, Glue catalog, Athena 같은 구조가 중요해진다. 마지막으로 임상 리포트용 요약 표, 운영 대시보드, PI용 cohort summary는 warehouse 계층으로 볼 수 있다.
 
 이 구분은 실제 설계 도구다. 원시 FASTQ를 바로 Athena로 질의하려 하거나, 임상 리포트를 만들 데이터를 raw data zone에 그대로 두면 운영이 금방 복잡해진다. 반대로 반복 질의가 필요한 annotation 결과를 계속 VCF와 TSV 상태로만 남겨 두면, cohort 분석과 dashboard 작성이 매우 비효율적이 된다. 따라서 통합 예제에서는 `원시 데이터는 lake에, 반복 질의 데이터는 lakehouse에, 요약과 보고는 warehouse에`라는 큰 원칙을 정리해 두는 것이 좋다. 학생은 이를 통해 데이터 계층을 먼저 나누는 사고를 배우게 된다.
 

@@ -16,7 +16,7 @@
 
 ## SageMaker를 오믹스 분석에서 어디에 놓아야 하는가
 
-오믹스 분석에서 정렬, 변이 호출, 발현 정량, QC처럼 원시 데이터를 분석 가능한 형태로 바꾸는 과정에는 Nextflow, WDL, CWL, AWS Batch, HealthOmics 같은 워크플로 계층이 잘 맞는다. 반면 SageMaker는 이렇게 정리된 표, feature matrix, embedding, label, 이미지 타일, sequence representation 위에 탐색, 모델 학습, 추론, 실험 관리, 배포를 더하는 계층에 더 가깝다.
+오믹스 분석에서 정렬, 변이 호출, 발현 정량, QC처럼 원시 데이터를 분석 가능한 형태로 바꾸는 과정에는 Nextflow, WDL, CWL, AWS Batch, HealthOmics 같은 워크플로 계층이 잘 맞는다. 반면 SageMaker는 이렇게 정리된 표, feature matrix, embedding, label, 이미지 타일, sequence representation 위에 탐색, 모델 학습, 추론, 실험 관리, 배포를 더하는 계층이다.
 
 서비스 이름의 변화도 여기서 정리하고 넘어갈 필요가 있다. AWS 공식 문서에 따르면 2024년 12월 3일 기존 `Amazon SageMaker`는 `Amazon SageMaker AI`로 이름이 바뀌었고, 같은 날 "next generation of Amazon SageMaker"가 데이터, 분석, AI를 아우르는 상위 플랫폼으로 발표되었다. 따라서 오늘 문서를 읽을 때 `SageMaker`라는 이름은 두 층의 의미를 가진다. 하나는 모델을 만들고 학습하고 배포하는 `SageMaker AI`이고, 다른 하나는 Unified Studio, Lakehouse, Governance 등을 포함한 더 큰 통합 플랫폼이다. 학생이 이 날짜와 구조를 알고 있으면 문서 이름이 섞여 보여도 훨씬 덜 혼란스럽다 (AWS 2024a; AWS 2026a).
 
@@ -52,7 +52,7 @@ Table 1. SageMaker의 주요 실행 모드
 
 이 장의 두 번째 주요 패턴은 `HealthOmics + Athena + SageMaker` 조합이다. AWS Industries 블로그는 2025년 1월 29일, 1000 Genomes 데이터를 사용해 population variation을 분석하는 흐름을 제시했다. 이 예제는 대규모 변이 데이터를 어떻게 tertiary analysis용 구조로 정리하는지 보여 준다. 글의 흐름은 대략 이렇다. 원본 변이 데이터를 AWS에서 관리 가능한 저장 계층으로 가져오고, 필요한 cohort를 Athena로 질의해 좁힌 다음, SageMaker Studio에서 PCA와 시각화를 수행한다 (Tzouvanas 2025).
 
-이 예제가 중요한 이유는 대규모 유전체 분석에서 머신러닝 전처리가 곧 데이터 질의 문제라는 사실을 잘 보여 주기 때문이다. PCA를 하려면 결국 샘플 x 변이 행렬 또는 요약 feature matrix가 필요하다. 그런데 그 행렬을 만들기 전 단계에서 이미 cohort filtering, annotation selection, population label 정리, missingness 처리 같은 일이 발생한다. 즉 오믹스 머신러닝은 질의 가능한 저장 계층과 상호작용형 분석 계층을 연결하는 일에 가깝다.
+이 예제가 중요한 이유는 대규모 유전체 분석에서 머신러닝 전처리가 곧 데이터 질의 문제라는 사실을 잘 보여 주기 때문이다. PCA를 하려면 결국 샘플 x 변이 행렬 또는 요약 feature matrix가 필요하다. 그런데 그 행렬을 만들기 전 단계에서 이미 cohort filtering, annotation selection, population label 정리, missingness 처리 같은 일이 발생한다. 즉 오믹스 머신러닝은 질의 가능한 저장 계층과 상호작용형 분석 계층을 연결하는 일이다.
 
 Table 2는 이 패턴을 학습용으로 요약한 것이다. 이 구조는 1000 Genomes에만 해당하지 않는다. 암 코호트, rare disease cohort, single-cell feature matrix, proteomics abundance table에도 거의 그대로 확장된다.
 
@@ -81,7 +81,7 @@ SageMaker에서는 Notebook, Training Job, Endpoint의 비용 구조가 다르�
 
 오믹스 분석에서는 데이터 위치도 중요하다. Training Job과 입력 S3 버킷, HealthOmics sequence store, Athena query result가 같은 리전 안에 있어야 운영이 단순하고 전송 비용 위험도 줄어든다. 또한 재현성 있는 학습을 원하면 notebook 코드의 버전, 데이터 snapshot, 파라미터, 컨테이너 이미지를 분리해 관리형 job으로 승격시켜야 한다. 이 원칙은 작은 random forest에서 대형 genomic language model에 이르기까지 모두 같다.
 
-SageMaker는 S3와 HealthOmics에 정리된 데이터, Batch와 Nextflow가 만든 결과, Athena가 좁혀 준 cohort를 바탕으로, 탐색에서 학습과 배포까지 이어지는 관리형 ML 계층을 제공한다. 따라서 오믹스에서 SageMaker를 잘 쓴다는 것은 데이터 파이프라인과 모델 파이프라인의 역할을 나누고 그 사이를 안정적으로 연결하는 일에 가깝다.
+SageMaker는 S3와 HealthOmics에 정리된 데이터, Batch와 Nextflow가 만든 결과, Athena가 좁혀 준 cohort를 바탕으로, 탐색에서 학습과 배포까지 이어지는 관리형 ML 계층을 제공한다. 따라서 오믹스에서 SageMaker를 잘 쓴다는 것은 데이터 파이프라인과 모델 파이프라인의 역할을 나누고 그 사이를 안정적으로 연결하는 일이다.
 
 ## 핵심 개념 정리
 
