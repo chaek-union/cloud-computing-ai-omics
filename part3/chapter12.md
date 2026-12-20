@@ -18,7 +18,7 @@
 
 오믹스 분석에서 정렬, 변이 호출, 발현 정량, QC처럼 원시 데이터를 분석 가능한 형태로 바꾸는 과정에는 Nextflow, WDL, CWL, AWS Batch, HealthOmics 같은 워크플로 계층이 잘 맞는다. 반면 SageMaker는 이렇게 정리된 표, feature matrix, embedding, label, 이미지 타일, sequence representation 위에 탐색, 모델 학습, 추론, 실험 관리, 배포를 더하는 계층이다.
 
-서비스 이름의 변화도 여기서 정리하고 넘어갈 필요가 있다. AWS 공식 문서에 따르면 2024년 12월 3일 기존 `Amazon SageMaker`는 `Amazon SageMaker AI`로 이름이 바뀌었고, 같은 날 "next generation of Amazon SageMaker"가 데이터, 분석, AI를 아우르는 상위 플랫폼으로 발표되었다. 따라서 오늘 문서를 읽을 때 `SageMaker`라는 이름은 두 층의 의미를 가진다. 하나는 모델을 만들고 학습하고 배포하는 `SageMaker AI`이고, 다른 하나는 Unified Studio, Lakehouse, Governance 등을 포함한 더 큰 통합 플랫폼이다. 학생이 이 날짜와 구조를 알고 있으면 문서 이름이 섞여 보여도 훨씬 덜 혼란스럽다 (AWS 2024a; AWS 2026a).
+AWS 공식 문서에 따르면 2024년 12월 3일 기존 `Amazon SageMaker`는 `Amazon SageMaker AI`로 이름이 바뀌었고, 같은 날 "next generation of Amazon SageMaker"가 데이터, 분석, AI를 아우르는 상위 플랫폼으로 발표되었다. 따라서 오늘 문서를 읽을 때 `SageMaker`라는 이름은 두 층의 의미를 가진다. 하나는 모델을 만들고 학습하고 배포하는 `SageMaker AI`이고, 다른 하나는 Unified Studio, Lakehouse, Governance 등을 포함한 더 큰 통합 플랫폼이다. 학생이 이 날짜와 구조를 알고 있으면 문서 이름이 섞여 보여도 훨씬 덜 혼란스럽다 (AWS 2024a; AWS 2026a).
 
 오믹스 관점에서 보면 이 구조는 오히려 자연스럽다. 데이터 저장과 대규모 워크플로 실행은 S3, HealthOmics, Batch, Athena 같은 계층에 맡기고, 그 결과를 가지고 분류, 회귀, 군집화, 차원 축소, 임베딩 생성, foundation model 학습과 추론을 수행하는 계층으로 SageMaker를 두면 된다. 노트북은 진입점이고, SageMaker는 데이터와 계산과 모델 운영을 하나의 관리형 흐름으로 묶어 준다.
 
