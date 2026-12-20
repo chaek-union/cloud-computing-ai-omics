@@ -46,7 +46,7 @@ Table 1. SageMaker의 주요 실행 모드
 
 오믹스 머신러닝의 첫 번째 실제 패턴은 "무거운 생물정보학 계산은 워크플로 엔진이 처리하고, 결과 해석과 모델링은 SageMaker가 맡는다"는 구조다. AWS HPC 블로그의 2022년 예제는 이를 매우 교육적으로 보여 준다. 이 글에서 저자들은 Amazon Genomics CLI(AGC)가 AWS Batch 기반 실행 환경을 자동 구성해 `fetchngs`로 SRA 데이터를 FASTQ로 바꾸고, 이어서 Sarek 파이프라인으로 variant calling을 수행한 다음, 최종 VCF 결과를 SageMaker notebook으로 넘겨 상호작용형 분석과 시각화를 진행한다. 이 흐름에서 머신러닝은 생물정보학 파이프라인 이후에 이어지는 "3차 분석 계층"이다 (Nocaj et al. 2022).
 
-이 패턴의 장점은 두 가지다. 첫째, 파이프라인 단계와 모델링 단계를 분리함으로써 각 단계에 가장 적합한 실행 환경을 선택할 수 있다. 정렬과 변이 호출은 대개 workflow engine, container, batch queue가 더 잘 맞는다. 반면 결과를 정리해 분류 모델을 실험하고 시각화하는 일은 노트북 환경이 더 자연스럽다. 둘째, 입력과 출력을 S3에 두면 두 계층이 느슨하게 연결된다. 즉 파이프라인이 끝난 뒤 생성된 VCF, TSV, parquet, summary table을 SageMaker가 그대로 읽어 이어서 탐색하고 학습할 수 있다. SageMaker는 BWA와 GATK가 만든 결과를 feature table로 정리하고, 유전자별 패턴을 시각화하고, 예측 모델이나 군집 모델을 훈련하는 데 매우 적합하다. 좋은 오믹스 시스템은 이 두 세계를 `workflow for transformation`과 `SageMaker for learning and interpretation`으로 분업시킨다.
+이 패턴은 두 가지 면에서 유리하다. 첫째, 파이프라인 단계와 모델링 단계를 분리함으로써 각 단계에 가장 적합한 실행 환경을 선택할 수 있다. 정렬과 변이 호출은 대개 workflow engine, container, batch queue가 더 잘 맞는다. 반면 결과를 정리해 분류 모델을 실험하고 시각화하는 일은 노트북 환경이 더 자연스럽다. 둘째, 입력과 출력을 S3에 두면 두 계층이 느슨하게 연결된다. 즉 파이프라인이 끝난 뒤 생성된 VCF, TSV, parquet, summary table을 SageMaker가 그대로 읽어 이어서 탐색하고 학습할 수 있다. SageMaker는 BWA와 GATK가 만든 결과를 feature table로 정리하고, 유전자별 패턴을 시각화하고, 예측 모델이나 군집 모델을 훈련하는 데 매우 적합하다. 좋은 오믹스 시스템은 이 두 세계를 `workflow for transformation`과 `SageMaker for learning and interpretation`으로 분업시킨다.
 
 ## 1000 Genomes 예제로 보는 tertiary analysis
 

@@ -60,7 +60,7 @@ CloudWatch Logs는 기본적으로 로그를 무기한 보관할 수 있으므�
 
 교육용으로 1,000명 WGS, 약 1PB 규모의 프로젝트를 생각해 보자. 여기서 비용은 storage growth와 request frequency, inefficient compute usage, data movement가 상호작용하며 생겨난다. raw FASTQ를 오래 남기면 storage cost가 생기고, 이를 작은 shard로 계속 읽으면 request cost가 커지고, 분석을 위해 다른 리전의 compute를 쓰면 transfer cost가 붙고, 병목과 맞지 않는 인스턴스를 쓰면 compute cost가 늘어난다. 즉 청구서는 운영 설계의 결과물이다. 비용은 곧 시스템이 어디에서 비효율적인지를 드러내는 지표다.
 
-이 예제에서 학생에게 남겨야 할 요점은 세 가지다. 첫째, `Data lifecycle is the real problem.` 둘째, `Compute is controllable — storage and transfer are where costs silently accumulate.` 셋째, `The biggest costs often come from things you did not explicitly plan.` 이 세 문장은 실제 운영 경험을 요약한 원칙이다. 학생이 이 원칙을 이해하면, 아직 자기 프로젝트가 1PB가 아니더라도 큰 규모를 설계할 감각을 미리 배울 수 있다.
+이 예제에서 학생은 세 가지를 가져가면 된다. 첫째, `Data lifecycle is the real problem.` 둘째, `Compute is controllable — storage and transfer are where costs silently accumulate.` 셋째, `The biggest costs often come from things you did not explicitly plan.` 이 세 문장은 실제 운영 경험을 요약한 원칙이다. 학생이 이 원칙을 이해하면, 아직 자기 프로젝트가 1PB가 아니더라도 큰 규모를 설계할 감각을 미리 배울 수 있다.
 
 ## 비용 누수 진단표와 해결 플레이북
 
