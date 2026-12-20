@@ -16,7 +16,7 @@
 
 오믹스 분야에서 생성형 AI를 이야기할 때는 먼저 도구의 역할부터 구분해야 한다. Bedrock은 AWS 안에서 foundation model을 호출하고 관리하는 운영 계층이다. Claude는 그 위에서 호출되는 개별 모델 계열이고, AgentCore 같은 구성은 이런 모델이 도구 사용, 질의 orchestration, 애플리케이션 로직과 연결되게 만드는 상위 구조다. 모델, 운영 계층, 응용 계층이 분리되어 있을수록 시스템이 더 이해 가능하고 검증 가능해진다.
 
-유전체 분석에서 신뢰는 구조에서 온다. Bedrock은 모델 접근 권한, IAM, 리전, 운영 정책을 AWS 계정 안에서 관리하게 해 준다. Claude 모델은 자연어 이해와 요약, 질의 변환, 보고서 초안 생성에 강점을 보일 수 있다. 그러나 최종적인 답의 품질은 그 아래 어떤 annotation pipeline, 어떤 ClinVar나 VEP 버전, 어떤 Athena table, 어떤 provenance를 깔아 두었는지에 달려 있다. 따라서 이 장에서는 `Bedrock = 모델 운영 계층`, `Claude = 모델`, `AgentCore = 구조화된 질의 응용 계층`이라는 구도를 먼저 구분해 둔다.
+유전체 분석에서 신뢰는 구조에서 온다. Bedrock은 모델 접근 권한, IAM, 리전, 운영 정책을 AWS 계정 안에서 관리하게 해 준다. Claude 모델은 자연어 이해와 요약, 질의 변환, 보고서 초안 생성에 쓸 수 있다. 그러나 최종적인 답의 품질은 그 아래 어떤 annotation pipeline, 어떤 ClinVar나 VEP 버전, 어떤 Athena table, 어떤 provenance를 깔아 두었는지에 달려 있다. 따라서 이 장에서는 `Bedrock = 모델 운영 계층`, `Claude = 모델`, `AgentCore = 구조화된 질의 응용 계층`이라는 구도를 먼저 구분해 둔다.
 
 ## AI 질의에 앞선 데이터 정돈
 
@@ -47,7 +47,7 @@ Figure 18-1은 이 전체 계층을 한 장으로 묶어 보여 준다. 아래�
 
 이 구조는 실제 연구 질문에서 더 잘 드러난다. cohort query에서는 `이 코호트에서 BRCA1 pathogenic variant를 가진 샘플은 몇 명인가`, `특정 phenotype group에서 shared pathogenic variant frequency는 얼마인가`, `어떤 ancestry group에서 이 변이가 더 흔한가` 같은 질문이 대표적이다. pharmacogenomics에서는 `이 환자 집단에서 약물 반응과 관련된 유전자 변이는 어떤가` 같은 질문으로 확장될 수 있다. variant interpretation에서도 `이 변이의 ClinVar 상태, 예측 결과, 관련 annotation은 무엇인가`처럼 사람이 여러 화면과 파일을 오가며 찾던 정보를 더 빠르게 묶어 줄 수 있다. 이런 답은 구조화된 테이블과 규칙 기반 annotation에서 나와야 한다.
 
-또한 Bedrock의 역할은 variant interpretation에만 국한되지 않는다. Sonrai 사례처럼 scRNA-seq cluster annotation과 텍스트 보고서 생성을 보조하는 해석 계층으로도 쓸 수 있다. 여기서도 AI는 전처리와 구조화가 끝난 뒤의 interpretation layer를 보조한다. 학생이 이 공통점을 보게 해야 한다. 유전체든 single-cell이든, AI가 강한 지점은 `질문-응답과 설명 계층`이다.
+또한 Bedrock의 역할은 variant interpretation에만 국한되지 않는다. Sonrai 사례처럼 scRNA-seq cluster annotation과 텍스트 보고서 생성을 보조하는 해석 계층으로도 쓸 수 있다. 여기서도 AI는 전처리와 구조화가 끝난 뒤의 interpretation layer를 보조한다. 학생이 이 공통점을 보게 해야 한다. 유전체든 single-cell이든, AI는 `질문-응답과 설명 계층`을 맡는다.
 
 ## 안전성, provenance, human-in-the-loop
 

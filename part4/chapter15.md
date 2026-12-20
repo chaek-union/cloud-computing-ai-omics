@@ -57,7 +57,7 @@ Table 2. 통합 오믹스 워크플로에서의 데이터 계층
 
 ## 테이블화와 cohort query - Athena가 들어오는 지점
 
-변이 해석으로 가기 전에 대체로 필요한 단계가 구조화된 테이블화다. VCF는 여전히 기본 형식이지만, cohort 질의나 운영 요약, phenotype과의 결합, frequency 비교 같은 작업에는 컬럼형 테이블과 SQL 계층이 훨씬 편리한 경우가 많다. Athena는 바로 이 지점에서 강점을 가진다. annotation이 끝난 variant table이나 sample-level QC table, phenotype metadata를 Glue catalog와 연결해 두면, 연구자는 복잡한 파서 없이도 반복 질의를 수행할 수 있다. 이 과정이 바로 lakehouse 사고의 실전적 구현이다.
+변이 해석으로 가기 전에 대체로 필요한 단계가 구조화된 테이블화다. VCF는 여전히 기본 형식이지만, cohort 질의나 운영 요약, phenotype과의 결합, frequency 비교 같은 작업에는 컬럼형 테이블과 SQL 계층이 훨씬 편리한 경우가 많다. Athena는 바로 이런 작업을 위한 도구다. annotation이 끝난 variant table이나 sample-level QC table, phenotype metadata를 Glue catalog와 연결해 두면, 연구자는 복잡한 파서 없이도 반복 질의를 수행할 수 있다. 이 과정이 바로 lakehouse 사고의 실전적 구현이다.
 
 학생에게는 이 단계가 왜 중요한지 구체적 질문으로 보여 주는 것이 좋다. 예를 들어 `BRCA1과 BRCA2의 pathogenic variant를 가진 샘플은 몇 명인가`, `이 phenotype group에서 rare damaging variant burden은 어떤가`, `특정 ancestry group에서 allele frequency가 다른가` 같은 질문은 Athena와 구조화된 테이블이 있을 때 훨씬 자연스럽다. 반대로 모든 것을 VCF 원본 위에서만 해결하려 하면, 분석은 가능하더라도 반복성과 협업성이 크게 떨어진다. 즉 변이 해석은 질의 가능한 테이블을 만드는 일에서 시작한다.
 
