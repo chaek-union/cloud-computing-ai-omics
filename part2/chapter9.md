@@ -16,7 +16,7 @@
 
 유전체 분석을 AWS에서 운영할 때는 운영 복잡성에 가장 먼저 부딪힌다. 컨테이너를 어디에 둘지, 참조 유전체를 어떻게 배포할지, 샘플별 입력 manifest를 어떻게 만들지, 재시도와 로그를 어떻게 관리할지, 결과를 어떤 경로로 남길지 같은 문제가 빠르게 쌓인다. EC2와 Batch만으로도 필요한 시스템을 충분히 만들 수 있지만, 그만큼 사용자가 직접 이해하고 관리해야 하는 요소도 많다. AWS HealthOmics는 바로 이런 복잡성을 일부 흡수하기 위해 등장한 purpose-built omics 서비스다. 학생에게는 이를 `오믹스 workflow를 위한 관리형 실행·저장 계층`으로 설명한다.
 
-HealthOmics를 설명할 때는 보통 `Storage`, `Workflows`, `Analytics` 세 계층으로 구분하면 이해가 쉽다. 다만 현재 `Analytics`의 일부 기능은 신규 고객에게 제한되어 있다. Storage는 read set과 reference를 다루는 데이터 운영 계층, Workflows는 WDL, Nextflow, CWL 기반의 실행 계층, Analytics는 구조화된 해석과 질의를 위한 계층으로 이해하면 된다. HealthOmics는 복잡성을 줄여 주지만, 컨테이너, 입력 구조, 권한, 참조 데이터 관리 같은 기본 문제는 사용자가 여전히 다뤄야 한다.
+HealthOmics를 설명할 때는 보통 `Storage`, `Workflows`, `Analytics` 세 계층으로 구분하면 이해가 쉽다. 다만 현재 `Analytics`의 일부 기능은 신규 고객에게 제한되어 있다. Storage는 read set과 reference를 다루는 데이터 운영 계층, Workflows는 WDL, Nextflow, CWL 기반의 실행 계층, Analytics는 구조화된 해석과 질의를 위한 계층으로 이해하면 된다. HealthOmics는 복잡성을 줄여 주지만 컨테이너, 입력 구조, 권한, 참조 데이터 관리 같은 기본 문제는 여전히 사용자가 다룬다.
 
 Figure 9-1에 HealthOmics의 세 계층을 가장 단순한 형태로 그렸다. Storage는 시퀀싱 원시와 중간 산물을 표준화된 read set으로 보관하고, Workflows는 Nextflow/WDL/CWL 정의를 실제로 실행하고, Analytics는 annotation과 질의 가능한 테이블을 만드는 계층이다. 이 서비스의 세 계층은 서로 분리되어 있다. 한 층에서 받은 데이터를 다음 층에서 자연스럽게 넘기는 흐름이 전체 운영을 단순하게 만든다.
 
@@ -32,7 +32,7 @@ HealthOmics의 Storage 계층은 단순 S3 버킷과는 조금 다른 운영 철
 
 HealthOmics Workflows 계층은 표준 workflow 언어를 관리형 환경에서 실행할 수 있게 해 준다. 공식 문서는 WDL, Nextflow, CWL을 지원하며, Nextflow는 특정 버전군과 DSL1/DSL2에 대한 지원 규칙을 제공한다. Nextflow를 이미 아는 연구실은 더 적은 운영 부담으로 같은 파이프라인을 돌릴 수 있다. 즉 관리형 서비스는 workflow 언어의 실행 계층을 단순화한다.
 
-그러나 관리형이라고 해서 workflow 정의를 이해하지 않아도 되는 것은 아니다. HealthOmics의 Nextflow 문서는 `publishDir`, `errorStrategy`, `maxRetries`, `omicsRetryOn5xx`, `time` directive 같은 구체적 동작을 명시적으로 다룬다. 학생은 관리형 서비스가 숨겨 주는 복잡성과 숨겨 주지 못하는 복잡성을 구분해 배워야 한다. 컨테이너가 ECR에 어떻게 올라가 있는지, 입력 manifest가 어떤 구조인지, 어떤 step이 재시도 가능한지, 결과가 어디에 남는지 같은 질문은 여전히 사용자가 이해해야 한다.
+그러나 관리형이라고 해서 workflow 정의를 이해하지 않아도 되는 것은 아니다. HealthOmics의 Nextflow 문서는 `publishDir`, `errorStrategy`, `maxRetries`, `omicsRetryOn5xx`, `time` directive 같은 구체적 동작을 명시적으로 다룬다. 학생은 관리형 서비스가 숨겨 주는 복잡성과 숨겨 주지 못하는 복잡성을 구분해 배운다. 컨테이너가 ECR에 어떻게 올라가 있는지, 입력 manifest가 어떤 구조인지, 어떤 step이 재시도 가능한지, 결과가 어디에 남는지 같은 질문은 여전히 사용자가 답한다.
 
 Ready2Run workflows는 또 다른 시작 방법을 제공한다. 이는 third-party나 사전 구성된 workflow를 바로 사용할 수 있게 해 주는 형태로, 결과 해석과 실험 운영에 집중하고 싶은 팀에 적합하다. 반면 private workflow는 연구실이 직접 관리하는 Nextflow pipeline을 HealthOmics에 올리는 방식이다. 따라서 교육용으로는 `Ready2Run = 빠른 시작`, `private workflow = 더 큰 유연성`이라는 대비가 유용하다. 둘 중 어느 쪽을 쓸지는 연구실의 기술 역량과 반복 사용 패턴에 맞추어 고른다.
 
@@ -44,7 +44,7 @@ Ready2Run workflows는 또 다른 시작 방법을 제공한다. 이는 third-pa
 
 ## 시퀀싱 회사 데이터 납품에서 자동 전처리까지
 
-이 장에서 가장 실용적인 질문은 "AWS를 쓰면 시퀀싱 회사에서 나온 데이터를 바로 전처리할 수 있는가?"이다. 답은 가능하지만, 먼저 데이터가 어디로 들어오는지, sample metadata가 어떤 형식인지, 어떤 pipeline이 어떤 참조 유전체와 컨테이너를 쓰는지, 실패 시 누가 어떻게 재실행할지까지 정해야 한다. HealthOmics는 이 구조를 구현하는 데 필요한 많은 부분을 제공하지만, 운영 규칙 그 자체를 대신 설계해 주지는 않는다. 따라서 학생은 서비스 사용법과 함께 `연구실의 데이터 계약`도 같이 배워야 한다.
+이 장에서 가장 실용적인 질문은 "AWS를 쓰면 시퀀싱 회사에서 나온 데이터를 바로 전처리할 수 있는가?"이다. 답은 가능하지만 그 전에 데이터가 어디로 들어오는지, sample metadata가 어떤 형식인지, 어떤 pipeline이 어떤 참조 유전체와 컨테이너를 쓰는지, 실패 시 누가 어떻게 재실행할지까지 정해 둔다. HealthOmics는 이 구조를 구현하는 데 필요한 많은 부분을 제공하지만, 운영 규칙 그 자체를 대신 설계해 주지는 않는다. 따라서 학생은 서비스 사용법과 함께 `연구실의 데이터 계약`도 같이 배운다.
 
 여기서 data lake, lakehouse, warehouse 사고방식도 적용된다. sequence store나 S3에 원본 read set이 들어오는 단계는 data lake에 해당한다. workflow 결과가 Parquet나 annotation table처럼 반복 질의 가능한 구조로 변환되는 순간부터 lakehouse 사고가 시작된다. cohort dashboard나 임상 요약 리포트가 만들어지는 단계는 warehouse에 해당한다. 즉 HealthOmics 장은 데이터가 원본에서 구조화된 분석 데이터로 이동하는 과정도 보여 준다. 이 관계를 이해하면 뒤에서 나올 Athena, Bedrock, 통합 예제 장이 훨씬 자연스럽게 이어진다.
 

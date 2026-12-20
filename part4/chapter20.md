@@ -14,9 +14,9 @@
 
 ## 비용을 좌우하는 데이터 생애주기
 
-대규모 오믹스 프로젝트의 비용 구조는 같은 1PB라도 무엇을 얼마나 오래, 어떤 방식으로 읽고, 얼마나 자주 옮기고, 중간 산물을 어떻게 남겨 두느냐, 곧 데이터 생애주기(data lifecycle)에 따라 크게 달라질 수 있다. 학생은 이 장에서 비용이 만들어지는 메커니즘을 보는 법을 먼저 배워야 한다. 그렇게 해야 숨은 비용이 갑자기 튀는 이유를 이해할 수 있다.
+대규모 오믹스 프로젝트의 비용 구조는 같은 1PB라도 무엇을 얼마나 오래, 어떤 방식으로 읽고, 얼마나 자주 옮기고, 중간 산물을 어떻게 남겨 두느냐, 곧 데이터 생애주기(data lifecycle)에 따라 크게 달라질 수 있다. 이 장에서 학생은 비용이 만들어지는 메커니즘부터 본다. 그렇게 해야 숨은 비용이 갑자기 튀는 이유를 이해할 수 있다.
 
-교육용으로 1,000명 WGS, 총 데이터 약 1PB 수준을 생각해 보자. raw FASTQ가 400-600 TB, processed BAM/CRAM이 300-500 TB, intermediate가 300-800 TB, derived data가 10-50 TB 정도라고 가정할 수 있다. 여기서는 workflow 중간의 순간 최대 저장량을 봐야 한다. 실제 운영에서는 intermediate가 원본보다 더 커지는 경우가 흔하며, 순간적으로는 2-3PB에 가까운 저장량이 보일 수도 있다. 따라서 비용 설계는 최종 산물만 보고 세울 수 없고, 워크플로 전체의 생애주기를 함께 봐야 한다.
+교육용으로 1,000명 WGS, 총 데이터 약 1PB 수준을 생각해 보자. raw FASTQ가 400-600 TB, processed BAM/CRAM이 300-500 TB, intermediate가 300-800 TB, derived data가 10-50 TB 정도라고 가정할 수 있다. 여기서는 workflow 중간의 순간 최대 저장량을 본다. 실제 운영에서는 intermediate가 원본보다 더 커지는 경우가 흔하며, 순간적으로는 2-3PB에 가까운 저장량이 보일 수도 있다. 따라서 비용은 최종 산물과 함께 워크플로 전체의 생애주기를 기준으로 설계한다.
 
 ## Incomplete multipart upload와 보이지 않는 유령 바이트
 
@@ -30,7 +30,7 @@ AWS는 이를 줄이기 위해 `AbortIncompleteMultipartUpload` lifecycle rule�
 
 S3 비용은 저장 단가만으로 결정되지 않는다. 유전체 분석에서는 request cost가 클 수 있다. BAM과 CRAM의 random access, index 기반 반복 조회, 수십만 개 small object, intermediate 재읽기, console 탐색에 따른 LIST/GET 요청이 겹치면 저장 비용보다 요청 비용이 더 크게 느껴질 수도 있다. 특히 `파일 개수와 접근 패턴`이 비용을 좌우한다. 따라서 데이터 구조를 잘못 설계하면 저장 자체는 싸도 운영 비용은 빠르게 커진다.
 
-이 문제는 클라우드 네이티브라는 이름 아래 small object를 지나치게 많이 만드는 구조에서 더 자주 드러난다. 예를 들어 chunk를 너무 잘게 나눈 배열 데이터, 지나치게 세분화된 intermediate shard, 정리되지 않은 임시 산물은 모두 요청 비용과 listing overhead를 키운다. 해결하려면 `작업 패턴에 맞는 적절한 object granularity`를 잡아야 한다. S3를 단순한 하드디스크로 떠올리는 순간 요청 비용은 눈에 띄지 않게 불어난다. 객체 스토리지는 저장 방식만이 아니라 비용 구조도 다르다.
+이 문제는 클라우드 네이티브라는 이름 아래 small object를 지나치게 많이 만드는 구조에서 더 자주 드러난다. 예를 들어 chunk를 너무 잘게 나눈 배열 데이터, 지나치게 세분화된 intermediate shard, 정리되지 않은 임시 산물은 모두 요청 비용과 listing overhead를 키운다. 이 문제는 `작업 패턴에 맞는 적절한 object granularity`를 잡으면 풀린다. S3를 단순한 하드디스크로 떠올리는 순간 요청 비용은 눈에 띄지 않게 불어난다. 객체 스토리지는 저장 방식만이 아니라 비용 구조도 다르다.
 
 ## Over-provisioned compute와 right-sizing
 
@@ -42,7 +42,7 @@ compute 낭비는 right-sizing으로 줄인다. 인스턴스는 `m -> c/r/i/f`�
 
 유전체 분석에서 intermediate data는 자주 과소평가된다. sorted BAM, recalibrated BAM, temporary shard, feature matrix, 중간 summary table은 최종 결과보다 더 큰 저장량을 차지할 수 있다. 청구서를 키우는 것은 종종 분석 중간의 잠깐 존재하는 대형 파일들이다. 그런데 이 intermediate는 분석이 끝난 뒤에도 아무 규칙 없이 남아 있는 경우가 많다. 이때 storage cost는 조용히, 그러나 꾸준히 누적된다.
 
-따라서 lifecycle 설계는 필수다. 어떤 intermediate는 7일 뒤 지워도 되지만, 어떤 것은 재현성을 위해 한 달 보관해야 할 수 있다. 어떤 결과는 바로 Parquet나 요약 테이블로 변환한 뒤 원본 intermediate를 없애도 되지만, 어떤 단계는 재분석을 위해 더 오래 남겨야 할 수 있다. 그래서 `분석이 끝난 뒤 중간 산물이 어떻게 처리될지`를 미리 정해 두어야 한다. 생애주기 규칙이 없는 data lake는 쉽게 data swamp가 되고, 비용은 그 늪의 가장 빠른 신호로 나타난다.
+따라서 lifecycle 설계는 필수다. 어떤 intermediate는 7일 뒤 지워도 되지만, 어떤 것은 재현성을 위해 한 달 보관하기도 한다. 어떤 결과는 바로 Parquet나 요약 테이블로 변환한 뒤 원본 intermediate를 없애도 되지만, 어떤 단계는 재분석을 위해 더 오래 남겨 두기도 한다. 그래서 `분석이 끝난 뒤 중간 산물이 어떻게 처리될지`를 미리 정해 둔다. 생애주기 규칙이 없는 data lake는 쉽게 data swamp가 되고, 비용은 그 늪의 가장 빠른 신호로 나타난다.
 
 ## Egress, cross-AZ, cross-region data movement
 
@@ -52,7 +52,7 @@ compute 낭비는 right-sizing으로 줄인다. 인스턴스는 `m -> c/r/i/f`�
 
 ## CloudWatch logs, metrics, metadata retention
 
-CloudWatch Logs는 기본적으로 로그를 무기한 보관할 수 있으므로, retention을 설정하지 않으면 Batch, EMR, HealthOmics, Lambda, Step Functions에서 나온 로그가 계속 쌓인다. 개별 로그 이벤트는 작더라도, 대량 샘플 처리와 긴 기간이 겹치면 누적 비용은 무시하기 어려워진다. 게다가 Logs Insights로 반복 스캔하는 비용까지 더해지면, "로그는 작으니 괜찮다"는 말은 더 이상 맞지 않는다. 로그도 data lifecycle의 일부로 봐야 한다.
+CloudWatch Logs는 기본적으로 로그를 무기한 보관할 수 있으므로, retention을 설정하지 않으면 Batch, EMR, HealthOmics, Lambda, Step Functions에서 나온 로그가 계속 쌓인다. 개별 로그 이벤트는 작더라도, 대량 샘플 처리와 긴 기간이 겹치면 누적 비용은 무시하기 어려워진다. 게다가 Logs Insights로 반복 스캔하는 비용까지 더해지면, "로그는 작으니 괜찮다"는 말은 더 이상 맞지 않는다. 로그도 data lifecycle의 일부다.
 
 해결 방법은 비교적 단순하다. workflow 성격에 따라 7일, 30일, 90일 같은 retention 정책을 명시하고, 장기 보관이 정말 필요한 로그만 따로 남기면 된다. 학생에게는 이것을 `운영 규율`로 가르친다. 좋은 운영은 문제가 생겼을 때 필요한 로그는 충분히 남기되, 의미 없는 로그를 영구 보관하지 않는다. 결국 로그도 intermediate data와 다르지 않다. 무엇을 얼마나 오래 남길지 미리 정하지 않으면, 조용히 비용을 만들어 낸다.
 

@@ -29,13 +29,13 @@
 
 ## 왜 `download -> open` 패턴이 무너지기 시작했는가
 
-대규모 생물학 데이터 분석은 오랫동안 `파일을 내려받아 로컬에서 연다`는 전제를 바탕으로 발전해 왔다. 이 방식은 작은 bulk RNA-seq 데이터나 제한된 수의 샘플을 다룰 때는 충분히 실용적이었다. 그러나 single-cell, spatial transcriptomics, 다중 모달 오믹스, 고해상도 현미경 이미지가 합쳐지기 시작하면서 병목은 데이터 접근 방식에서 먼저 드러났다. 이제는 필요한 세포 집단과 유전자 집합, 공간 영역, 이미지 해상도만 골라 빠르게 읽고 바로 계산할 수 있어야 한다. 즉 분석의 중심 단위가 `파일 전체`에서 `필요한 조각`으로 이동하기 시작했다.
+대규모 생물학 데이터 분석은 오랫동안 `파일을 내려받아 로컬에서 연다`는 전제를 바탕으로 발전해 왔다. 이 방식은 작은 bulk RNA-seq 데이터나 제한된 수의 샘플을 다룰 때는 충분히 실용적이었다. 그러나 single-cell, spatial transcriptomics, 다중 모달 오믹스, 고해상도 현미경 이미지가 합쳐지기 시작하면서 병목은 데이터 접근 방식에서 먼저 드러났다. 이제는 필요한 세포 집단과 유전자 집합, 공간 영역, 이미지 해상도만 골라 빠르게 읽고 바로 계산한다. 즉 분석의 중심 단위가 `파일 전체`에서 `필요한 조각`으로 이동하기 시작했다.
 
-예전에는 데이터를 한 번 로컬에 받으면 그다음부터는 디스크 속도와 메모리만 신경 쓰면 되었다. 반면 객체 스토리지 시대에는 네트워크를 건너 어떤 조각을 몇 번 읽는지, 작은 객체가 얼마나 많은지, 메타데이터를 어떻게 관리하는지가 성능과 비용을 동시에 결정한다. 따라서 오늘날의 omics 교육에서는 파일 포맷을 가르칠 때 어떤 접근 패턴이 어떤 저장 구조와 맞는지를 함께 가르쳐야 한다. 이 장은 바로 그 전환을 single-cell과 spatial omics라는 가장 극적인 사례를 통해 설명한다.
+예전에는 데이터를 한 번 로컬에 받으면 그다음부터는 디스크 속도와 메모리만 신경 쓰면 되었다. 반면 객체 스토리지 시대에는 네트워크를 건너 어떤 조각을 몇 번 읽는지, 작은 객체가 얼마나 많은지, 메타데이터를 어떻게 관리하는지가 성능과 비용을 동시에 결정한다. 따라서 오늘날의 omics 교육에서는 파일 포맷을 가르칠 때 어떤 접근 패턴이 어떤 저장 구조와 맞는지도 함께 가르친다. 이 장은 바로 그 전환을 single-cell과 spatial omics라는 가장 극적인 사례를 통해 설명한다.
 
 ## single-cell은 왜 인프라 문제가 되었는가
 
-single-cell RNA-seq은 기존 유전체 분석과 달리 데이터 규모가 세포 수에 의해 결정된다. 하나의 실험에서 수만 개에서 수백만 개의 세포가 측정되고, 데이터는 본질적으로 거대한 `cells x genes` 희소 행렬이 된다. 이 구조에서는 정렬과 카운팅 다음의 batch integration, embedding, cell-type annotation, 방법론 benchmarking 같은 후반부 단계가 점점 더 큰 계산 병목이 된다. 즉 single-cell 시대의 인프라는 `희소 행렬을 반복적으로 비교하고 해석하는 일`을 감당해야 한다.
+single-cell RNA-seq은 기존 유전체 분석과 달리 데이터 규모가 세포 수에 의해 결정된다. 하나의 실험에서 수만 개에서 수백만 개의 세포가 측정되고, 데이터는 본질적으로 거대한 `cells x genes` 희소 행렬이 된다. 이 구조에서는 정렬과 카운팅 다음의 batch integration, embedding, cell-type annotation, 방법론 benchmarking 같은 후반부 단계가 점점 더 큰 계산 병목이 된다. 즉 single-cell 시대의 인프라는 `희소 행렬을 반복적으로 비교하고 해석하는 일`을 감당한다.
 
 AWS의 Open Problems 사례가 그 예다. 로컬에서 개발된 Docker container와 Nextflow workflow는 실제 benchmarking 단계에서 `ECR -> Nextflow -> AWS Batch -> EC2 Spot -> S3` 구조 위로 확장된다. 이 플랫폼에서는 같은 데이터셋에 여러 알고리즘을 반복 적용하고 성능을 비교하며, spatial deconvolution 같은 과제까지 동일한 실행 계층에서 평가할 수 있다. 즉 single-cell 클라우드는 "재현 가능한 대규모 비교 실험실"이다. 그래서 single-cell 인프라는 플랫폼 설계 문제가 되었다.
 
@@ -61,7 +61,7 @@ Vitessce 예제는 이 변화를 학생들에게 직관적으로 보여 준다. 
 
 ## OME-Zarr와 SpatialData - 공간오믹스와 이미징 데이터의 만남
 
-공간오믹스(spatial omics)와 이미징 데이터에도 같은 논리가 적용된다. OME-Zarr는 생물학 이미지와 다중 해상도 피라미드, segmentation, annotation을 클라우드 친화적으로 다루기 위한 포맷이다. spatial omics에서는 세포 x 유전자 행렬과 함께 위치 좌표, 세포 경계, 조직 이미지, 여러 해상도의 시각화 정보를 다뤄야 한다. 이때 `전체 이미지를 다 받지 않고 필요한 타일과 해상도만 읽는다`는 발상은 필수적인 운영 원리가 된다. OME-Zarr는 이 멀티스케일 접근을 표준화하려는 형식이다.
+공간오믹스(spatial omics)와 이미징 데이터에도 같은 논리가 적용된다. OME-Zarr는 생물학 이미지와 다중 해상도 피라미드, segmentation, annotation을 클라우드 친화적으로 다루기 위한 포맷이다. spatial omics에서는 세포 x 유전자 행렬과 함께 위치 좌표, 세포 경계, 조직 이미지, 여러 해상도의 시각화 정보를 다룬다. 이때 `전체 이미지를 다 받지 않고 필요한 타일과 해상도만 읽는다`는 발상은 필수적인 운영 원리가 된다. OME-Zarr는 이 멀티스케일 접근을 표준화하려는 형식이다.
 
 SpatialData는 이 생태계를 더 상위 수준에서 정리하는 프레임워크다. 공식 문서는 이를 `Images`, `Labels`, `Points`, `Shapes`, `Tables`를 한 좌표계 안에서 함께 다루는 공통 데이터 모델로 설명한다. 교육적으로는 이 구분 자체가 매우 유용하다. 공간전사체에서는 `spot x gene matrix`에 이미지와 세포 경계, 위치 정보, 파생 표가 함께 묶인다. 즉 OME-Zarr는 공간오믹스의 저장과 전달 계층을, SpatialData는 그 위의 통합 표현 계층을 보여 주는 셈이다.
 
@@ -77,19 +77,19 @@ scRNA-seq은 세포 정체성과 이질성을 세포 단위로 보여 주지만,
 
 CZ CELLxGENE Discover와 Census는 대규모 single-cell 데이터 접근을 위해 TileDB-SOMA를 사용한다. 이 선택은 tens of millions of cells 규모의 larger-than-memory 질의, cross-language API, 버전된 데이터 스냅샷, 더 엄격한 스키마 관리가 필요한 플랫폼에서는 상위 계층이 달라질 수 있음을 뜻한다. `AnnData + Zarr`는 연구자 친화적이고 scverse 중심의 방식으로, `TileDB-SOMA`는 더 큰 규모의 플랫폼형 질의 계층으로 설명한다. 즉 둘은 서로 다른 문제 규모에 대응하는 선택지다.
 
-또한 CELLxGENE 플랫폼과 Census object는 구분해서 본다. 개별 source dataset은 여전히 `h5ad`로 유통될 수 있지만, corpus-wide query 계층은 `TileDB-SOMA`로 제공된다. 즉 "클라우드 네이티브 single-cell"에도 여러 형식이 함께 쓰인다. 결국 학생은 어떤 규모와 어떤 질의 패턴에 어떤 데이터 모델이 맞는지를 판단할 수 있어야 한다.
+또한 CELLxGENE 플랫폼과 Census object는 구분해서 본다. 개별 source dataset은 여전히 `h5ad`로 유통될 수 있지만, corpus-wide query 계층은 `TileDB-SOMA`로 제공된다. 즉 "클라우드 네이티브 single-cell"에도 여러 형식이 함께 쓰인다. 결국 학생은 규모와 질의 패턴에 맞춰 데이터 모델을 고른다.
 
 ## AWS에서의 실전 운영 - S3, Batch, ECS/Fargate, SageMaker, Bedrock
 
 AWS에서도 방식은 같다. 데이터를 S3에 두고, 필요한 부분만 읽고, 계산은 데이터 가까이에서 병렬로 수행하고, 결과는 notebook이나 웹 인터페이스에서 확인한다. AWS의 Zarr 사례는 geospatial 데이터를 예로 들지만, 원리는 single-cell과 spatial omics에도 거의 그대로 적용된다. Dask, ECS/Fargate, SageMaker notebook, S3 VPC endpoint 같은 조합은 대규모 배열 데이터를 클라우드에서 직접 처리하는 전형적인 패턴을 보여 준다. 이 패턴에서 계산 단위는 chunk다.
 
-실제 산업 사례도 비슷한 구조를 보여 준다. Sonrai는 scRNA-seq cluster annotation을 `HealthOmics + S3 + SageMaker + Bedrock` 구조로 자동화했고, One BioSciences는 tens of thousands of RNA profiles를 다루기 위해 `EC2 + S3 + MWAA + Athena + Lambda`와 GPU 자원을 조합했다. 여기서 AI는 annotation과 interpretation 같은 후반부 병목을 줄이는 해석 계층이다. 이 장에서는 Bedrock을 잘 구조화된 데이터와 워크플로 위에서 마지막 해석 단계를 보조하는 계층으로 본다. 결국 클라우드 네이티브 omics는 저장, 계산, 시각화, 해석이 느슨하게 연결된 하나의 플랫폼 구조로 보아야 한다.
+실제 산업 사례도 비슷한 구조를 보여 준다. Sonrai는 scRNA-seq cluster annotation을 `HealthOmics + S3 + SageMaker + Bedrock` 구조로 자동화했고, One BioSciences는 tens of thousands of RNA profiles를 다루기 위해 `EC2 + S3 + MWAA + Athena + Lambda`와 GPU 자원을 조합했다. 여기서 AI는 annotation과 interpretation 같은 후반부 병목을 줄이는 해석 계층이다. 이 장에서는 Bedrock을 잘 구조화된 데이터와 워크플로 위에서 마지막 해석 단계를 보조하는 계층으로 본다. 결국 클라우드 네이티브 omics는 저장, 계산, 시각화, 해석이 느슨하게 연결된 하나의 플랫폼 구조다.
 
 ## 한계와 주의점 - small objects, sharding, evolving APIs
 
 물론 Zarr와 클라우드 네이티브 접근에는 한계도 있다. chunk를 너무 잘게 쪼개면 small object가 급격히 늘고, request cost와 listing 비용이 커질 수 있다. zarr v3의 sharding은 이런 문제를 줄이기 위한 방법이지만, 실제 구현 세부는 계속 진화 중이다. AnnData 문서 기준 일부 기능은 아직 실험적 성격이 있으므로 여기서는 기능이 바뀌어도 쓸 수 있는 원리와 설계 감각을 다룬다. 또한 같은 S3에 데이터를 올렸다고 해서 자동으로 빠르고 경제적인 구조가 되는 것은 아니다.
 
-운영 감각도 함께 가르쳐야 한다. compute와 S3를 같은 region에 두는지, private VPC에서 S3 endpoint를 사용하는지, 고동시성 접근에서 `503 Slow Down` 같은 신호를 어떻게 모니터링하는지 같은 문제는 클라우드에서도 사용자가 직접 다룬다. Sonrai나 One BioSciences 같은 고객 사례의 시간 단축 수치는 학술 벤치마크가 아니라 사례 보고다. 클라우드 시대의 single-cell과 spatial omics에서는 `부분 접근 중심 사고`와 `재현 가능한 플랫폼 분석`이 필요하다.
+운영 감각도 함께 가르친다. compute와 S3를 같은 region에 두는지, private VPC에서 S3 endpoint를 사용하는지, 고동시성 접근에서 `503 Slow Down` 같은 신호를 어떻게 모니터링하는지 같은 문제는 클라우드에서도 사용자가 직접 다룬다. Sonrai나 One BioSciences 같은 고객 사례의 시간 단축 수치는 학술 벤치마크가 아니라 사례 보고다. 클라우드 시대의 single-cell과 spatial omics에서는 `부분 접근 중심 사고`와 `재현 가능한 플랫폼 분석`이 필요하다.
 
 ## 핵심 개념 정리
 

@@ -28,9 +28,9 @@ Hail은 Spark 위에서 유전체 데이터를 다루기 좋게 설계된 분산
 
 ## VariantDataset - sparse representation, reference blocks, local alleles
 
-Hail을 제대로 이해하려면 `VariantDataset (VDS)`를 따로 배워야 한다. Hail 문서에 따르면 VDS는 `variant_data`와 `reference_data`를 분리한 sparse, split representation이다. 즉 실제 변이가 있는 부분과 참조 블록(reference block)을 나누어 저장하며, 이 구조는 대규모 코호트를 실제로 다룰 수 있는 데이터 표현을 만든다. Hail 문서와 All of Us 문서는 모두 VDS를 `stores less data, but more information`에 가까운 구조로 설명한다.
+Hail은 `VariantDataset (VDS)`와 함께 배운다. Hail 문서에 따르면 VDS는 `variant_data`와 `reference_data`를 분리한 sparse, split representation이다. 즉 실제 변이가 있는 부분과 참조 블록(reference block)을 나누어 저장하며, 이 구조는 대규모 코호트를 실제로 다룰 수 있는 데이터 표현을 만든다. Hail 문서와 All of Us 문서는 모두 VDS를 `stores less data, but more information`에 가까운 구조로 설명한다.
 
-이 차이는 production-scale 사례에서 훨씬 선명해진다. gnomAD v4.0은 exome callset 생성 과정에서 VDS를 사용했고, 955,213 samples 규모의 전체 데이터를 18 TB로 유지할 수 있었지만 전통적 project VCF였다면 897 TB가 필요했을 것이라고 설명한다. 이 수치로 보면 VDS는 압축 포맷이 아니라 cohort-scale 분석 표현이다. 또한 gnomAD v4.1은 VDS 덕분에 all callable sites에서 allele number를 유지할 수 있었고, 변이가 없는 위치까지 포함한 AN 자원을 제공할 수 있었다. 학생은 여기서 `저장 구조가 곧 과학적 질문의 범위를 바꾼다`는 중요한 교훈을 배워야 한다.
+이 차이는 production-scale 사례에서 훨씬 선명해진다. gnomAD v4.0은 exome callset 생성 과정에서 VDS를 사용했고, 955,213 samples 규모의 전체 데이터를 18 TB로 유지할 수 있었지만 전통적 project VCF였다면 897 TB가 필요했을 것이라고 설명한다. 이 수치로 보면 VDS는 압축 포맷이 아니라 cohort-scale 분석 표현이다. 또한 gnomAD v4.1은 VDS 덕분에 all callable sites에서 allele number를 유지할 수 있었고, 변이가 없는 위치까지 포함한 AN 자원을 제공할 수 있었다. 여기서 학생은 `저장 구조가 곧 과학적 질문의 범위를 바꾼다`는 교훈을 얻는다.
 
 Figure 8-1은 VCF의 dense 표현과 VDS의 sparse, split 표현을 교육용으로 단순화해 비교한다. VCF는 모든 샘플과 모든 위치를 펼쳐 저장하지만, VDS는 참조 블록과 변이 블록을 분리하고 실제 변이가 있는 곳만 저장한다. 같은 데이터를 담아도 정보량은 더 크고 크기는 더 작아지는 이 대비를 시각적으로 기억하면, 이후 cohort-scale 분석에서 왜 저장 구조가 질문의 범위를 바꾸는지 쉽게 떠올릴 수 있다.
 
@@ -54,7 +54,7 @@ Table 1. EMR의 세 가지 실행 형태
 
 | 형태 | 장점 | 주의점 | 잘 맞는 상황 |
 |---|---|---|---|
-| EMR on EC2 | 제어권이 크고 전통적 Spark 설명과 잘 맞음 | 클러스터 개념을 더 많이 이해해야 함 | 처음 Hail/EMR을 배우는 팀, Spark 중심 분석 |
+| EMR on EC2 | 제어권이 크고 전통적 Spark 설명과 잘 맞음 | 다룰 클러스터 개념이 많음 | 처음 Hail/EMR을 배우는 팀, Spark 중심 분석 |
 | EMR on EKS | Kubernetes 기반 플랫폼과 잘 통합됨 | EKS 운영 경험이 없으면 오히려 복잡함 | 이미 EKS를 운영 중인 조직 |
 | EMR Serverless | 클러스터 관리 부담이 적음 | 일부 장시간·대형 워크로드는 사전 검토 필요 | 간헐적 사용, 운영 단순화 우선 팀 |
 

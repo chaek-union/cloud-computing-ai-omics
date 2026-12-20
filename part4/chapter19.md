@@ -46,17 +46,17 @@ Seven Bridges는 더 오래된 세대의 대표적 data broker다. AWS 위에서
 
 AWS Marketplace는 third-party software, data, services를 찾고 사고 배포하고 관리하는 curated catalog다. 이 책에서는 이를 `조달 계층`으로 설명한다. 즉 사용자는 AWS bill과 계약 구조 안에서 외부 솔루션을 도입할 수 있고, 때로는 private offer를 통해 맞춤 가격과 조건을 협상할 수 있다. 그래서 연구 조직은 플랫폼을 직접 만들지 않고 외부 솔루션을 조달해 쓸 수도 있다. 연구 인프라는 기술만이 아니라 조달과 계약의 문제이기도 하다.
 
-Helical의 `Bio Foundation Model Platform for In-Silico Labs` listing은 이 조달형 모델을 설명하기 좋은 사례다. listing 기준 이 제품은 SaaS이며, private offer, deployed on AWS, 추가 인프라 비용 가능성 같은 구조를 가진다. 또한 `Model Library`, `Model Personalization`, `In-Silico Experiments` 세 모듈을 통해 single-cell, mRNA, DNA foundation model을 조합해 target identification, biomarker discovery, patient stratification, RNA design을 지원한다고 설명한다. 책에서는 이 사례의 "자동화 실험실"을 `foundation model + proprietary data adaptation + large-scale virtual experiment orchestration` 계층으로 설명한다. 다만 AWS Marketplace listing은 제품 개요와 계약 구조를 보여 주는 자료이지, 성능에 대한 독립 검증 자료가 아니라는 caveat도 함께 적어야 한다.
+Helical의 `Bio Foundation Model Platform for In-Silico Labs` listing은 이 조달형 모델을 설명하기 좋은 사례다. listing 기준 이 제품은 SaaS이며, private offer, deployed on AWS, 추가 인프라 비용 가능성 같은 구조를 가진다. 또한 `Model Library`, `Model Personalization`, `In-Silico Experiments` 세 모듈을 통해 single-cell, mRNA, DNA foundation model을 조합해 target identification, biomarker discovery, patient stratification, RNA design을 지원한다고 설명한다. 책에서는 이 사례의 "자동화 실험실"을 `foundation model + proprietary data adaptation + large-scale virtual experiment orchestration` 계층으로 설명한다. 다만 AWS Marketplace listing은 제품 개요와 계약 구조를 보여 주는 자료이지, 성능에 대한 독립 검증 자료가 아니라는 caveat도 함께 적는다.
 
 ## 공개 데이터 민주화와 hybrid cloud의 공존
 
 산업계 사례를 보면 한쪽에서는 데이터를 AWS 안에서 바로 읽는 공개 데이터 민주화가 진행되고, 다른 한쪽에서는 여전히 hybrid cloud를 쓴다. Amazon Science의 SRA 기사는 NIH Sequence Read Archive가 AWS Open Data Sponsorship Program을 통해 네이티브하게 접근 가능해졌다고 설명한다. 공개 데이터 생태계에서는 이미 `데이터가 있는 곳으로 계산을 가져가는` 방식을 널리 쓴다. 그러나 법적, 윤리적, 네트워크적 이유로 일부 데이터는 여전히 기관 내부나 다른 science cloud에 남을 수 있다.
 
-Kyoto University의 hybrid cloud 논문은 이런 현실을 잘 보여 준다. 대형 기관에서는 on-prem, 학술용 클라우드, 공용 클라우드 AWS를 함께 묶는 구성이 오히려 더 현실적일 수 있다. 학생은 여기서 "클라우드가 전통 인프라를 그대로 대체한다"는 단선적 서사를 버려야 한다. 실제 연구 인프라는 대개 혼합형이다. 데이터 위치를 유지하면서 계산과 워크플로 계층을 적절히 조합할 줄 알아야 한다.
+Kyoto University의 hybrid cloud 논문은 이런 현실을 잘 보여 준다. 대형 기관에서는 on-prem, 학술용 클라우드, 공용 클라우드 AWS를 함께 묶는 구성이 오히려 더 현실적일 수 있다. 여기서 학생은 "클라우드가 전통 인프라를 그대로 대체한다"는 단선적 서사를 버린다. 실제 연구 인프라는 대개 혼합형이다. 대신 데이터 위치를 유지하면서 계산과 워크플로 계층을 조합하는 법을 배운다.
 
 ## 연구실이 바로 가져올 수 있는 운영 원칙
 
-산업계 사례를 연구실 수준으로 번역하면 몇 가지 운영 원칙이 나온다. 첫째, 팀의 역량과 반복 사용 패턴에 맞는 계층을 고른다. 둘째, 데이터는 가능한 한 원래 위치에 두고, orchestration과 해석 계층을 붙이는 방식을 우선 고려한다. 셋째, 플랫폼을 도입할 때는 provenance, budget visibility, 협업 방식, access control까지 함께 따질 때가 많다. 넷째, 조달형 플랫폼을 사용할 때는 편의성만 보지 말고, 데이터가 어디에 남는지, 어떤 권한 모델을 쓰는지, 어떤 부분이 독립 검증되지 않았는지를 함께 점검해야 한다.
+산업계 사례를 연구실 수준으로 번역하면 몇 가지 운영 원칙이 나온다. 첫째, 팀의 역량과 반복 사용 패턴에 맞는 계층을 고른다. 둘째, 데이터는 가능한 한 원래 위치에 두고, orchestration과 해석 계층을 붙이는 방식을 우선 고려한다. 셋째, 플랫폼을 도입할 때는 provenance, budget visibility, 협업 방식, access control까지 함께 따질 때가 많다. 넷째, 조달형 플랫폼을 사용할 때는 편의성과 함께 데이터가 어디에 남는지, 어떤 권한 모델을 쓰는지, 어떤 부분이 독립 검증되지 않았는지를 점검한다.
 
 AWS 유전체 운영의 미래는 데이터 위치를 유지하면서 compute와 workflow 계층, 그리고 필요할 경우 조달 계층까지 조합하는 능력에 있다. 어떤 조직은 HealthOmics로 갈 것이고, 어떤 조직은 Batch와 EKS를 유지할 것이며, 어떤 조직은 Basepair나 Seven Bridges 같은 data broker를 선택할 것이다. 학생은 이 다양성을 볼 때 같은 질문을 던지면 된다. `이 조직은 어떤 병목을 풀려고 이 패턴을 택했는가?` 이 질문에 답할 수 있다면 산업계 사례는 좋은 교과서가 된다.
 
