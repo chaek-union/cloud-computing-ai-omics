@@ -36,13 +36,13 @@ Figure 8-1은 VCF의 dense 표현과 VDS의 sparse, split 표현을 교육용으
 
 ![Figure 8-1. VCF(dense) vs VDS(sparse, split) 표현](../images/ch8_fig1_vds_vs_vcf.svg)
 
-VDS에서 또 하나 중요한 개념은 `local alleles`다. highly multiallelic site에서는 전통적인 VCF식 전역 allele indexing이 매우 비효율적일 수 있다. Hail은 이를 피하기 위해 `LGT`, `LAD`, `LPL`, `LA` 같은 local representation을 사용한다. Hail 문서가 `local_to_global` 변환을 조심하라고 경고하는 이유도 바로 여기에 있다. local 표현을 무심코 전역 표현으로 다시 펴면, 얻는 정보보다 늘어나는 데이터 크기가 훨씬 클 수 있기 때문이다.
+VDS에서 또 하나 중요한 개념은 `local alleles`다. highly multiallelic site에서는 전통적인 VCF식 전역 allele indexing이 매우 비효율적일 수 있다. Hail은 이를 피하기 위해 `LGT`, `LAD`, `LPL`, `LA` 같은 local representation을 사용한다. Hail 문서도 `local_to_global` 변환을 조심하라고 경고한다. local 표현을 무심코 전역 표현으로 다시 펴면, 얻는 정보보다 늘어나는 데이터 크기가 훨씬 클 수 있다.
 
 ## Hail 분석 흐름 - import, annotation, QC, qualifying variant, association
 
 실전에서는 Hail을 분석 단계별 흐름으로 배운다. 보통은 먼저 `hl.import_vcf("s3://bucket/path/*.vcf.bgz")`처럼 S3에서 데이터를 읽어 MatrixTable을 만든다. 다음으로 샘플 정보와 phenotype, annotation table을 결합하고, variant QC와 sample QC를 수행한다. 그다음 기능적 annotation과 필터링을 통해 qualifying variant를 정의하고, 마지막에 burden test나 association testing으로 이어진다. 이 흐름은 로컬이든 EMR이든 동일하다.
 
-EMR이 필요한 이유는 이 분석 흐름의 각 단계가 더 큰 데이터와 더 많은 샘플을 만나면 갑자기 무거워지기 때문이다. import와 repartition, join과 aggregate, annotation lookup, cohort-level summary는 CPU뿐 아니라 메모리와 네트워크 셔플을 함께 요구한다. 따라서 Hail을 AWS에서 크게 돌릴 때는 stage별 병목을 보는 감각이 중요하다. annotation join과 aggregation은 `r` 계열이, VCF import와 executor 확장이 중요한 단계는 `c` 계열이 더 잘 맞을 수 있다. Hail은 CPU 노드 수와 적절한 분산 구조가 중요한 도구라는 점도 함께 강조하는 편이 좋다.
+다만 이 분석 흐름의 각 단계는 더 큰 데이터와 더 많은 샘플을 만나면 갑자기 무거워지고, 그때 EMR이 필요해진다. import와 repartition, join과 aggregate, annotation lookup, cohort-level summary는 CPU뿐 아니라 메모리와 네트워크 셔플을 함께 요구한다. 따라서 Hail을 AWS에서 크게 돌릴 때는 stage별 병목을 보는 감각이 중요하다. annotation join과 aggregation은 `r` 계열이, VCF import와 executor 확장이 중요한 단계는 `c` 계열이 더 잘 맞을 수 있다. Hail은 CPU 노드 수와 적절한 분산 구조가 중요한 도구라는 점도 함께 강조하는 편이 좋다.
 
 ## EMR on EC2, EMR on EKS, EMR Serverless 비교
 
