@@ -52,7 +52,7 @@ Table 1. SageMaker의 주요 실행 모드
 
 이 장의 두 번째 주요 패턴은 `HealthOmics + Athena + SageMaker` 조합이다. AWS Industries 블로그는 2025년 1월 29일, 1000 Genomes 데이터를 사용해 population variation을 분석하는 흐름을 제시했다. 이 예제는 대규모 변이 데이터를 어떻게 tertiary analysis용 구조로 정리하는지 보여 준다. 글의 흐름은 대략 이렇다. 원본 변이 데이터를 AWS에서 관리 가능한 저장 계층으로 가져오고, 필요한 cohort를 Athena로 질의해 좁힌 다음, SageMaker Studio에서 PCA와 시각화를 수행한다 (Tzouvanas 2025).
 
-이 예제가 중요한 이유는 대규모 유전체 분석에서 머신러닝 전처리가 곧 데이터 질의 문제라는 사실을 잘 보여 주기 때문이다. PCA를 하려면 결국 샘플 x 변이 행렬 또는 요약 feature matrix가 필요하다. 그런데 그 행렬을 만들기 전 단계에서 이미 cohort filtering, annotation selection, population label 정리, missingness 처리 같은 일이 발생한다. 즉 오믹스 머신러닝은 질의 가능한 저장 계층과 상호작용형 분석 계층을 연결하는 일이다.
+이 예제에서 보듯, 대규모 유전체 분석에서는 머신러닝 전처리가 곧 데이터 질의 문제다. PCA를 하려면 결국 샘플 x 변이 행렬 또는 요약 feature matrix가 필요하다. 그런데 그 행렬을 만들기 전 단계에서 이미 cohort filtering, annotation selection, population label 정리, missingness 처리 같은 일이 발생한다. 즉 오믹스 머신러닝은 질의 가능한 저장 계층과 상호작용형 분석 계층을 연결하는 일이다.
 
 Table 2에 이 패턴을 학습용으로 요약했다. 이 구조는 1000 Genomes에만 해당하지 않는다. 암 코호트, rare disease cohort, single-cell feature matrix, proteomics abundance table에도 거의 그대로 확장된다.
 
