@@ -67,7 +67,7 @@ EC2 Fleet는 직접 제어를 유지하면서도 다중 인스턴스 타입과 �
 
 ## Array job, shard, retry, timeout으로 짧은 작업 설계하기
 
-짧은 독립 작업을 현대적으로 설계할 때 가장 중요한 단위는 shard다. 예를 들어 100,000회 permutation을 해야 한다면, 100회나 500회씩 묶어 child job 하나가 일정 범위를 책임지도록 설계한다. 같은 원리가 bootstrap 1,000회, 시뮬레이션 seed 10,000개, 파라미터 조합 5,000개, 샘플 shard 2,000개에도 그대로 적용된다. 이렇게 묶으면 스케줄링 오버헤드를 줄이고, Spot interruption이 나더라도 실패한 범위만 다시 실행할 수 있다. AWS Batch array job은 바로 이런 구조에 적합하며, array size는 2에서 10,000까지 가능하다 (AWS 2026g). 각 child job은 `AWS_BATCH_JOB_ARRAY_INDEX`를 사용해 서로 다른 random seed, iteration range, 파라미터 인덱스, shard ID를 받도록 구성할 수 있다.
+짧은 독립 작업을 현대적으로 설계할 때는 shard를 기본 단위로 삼는다. 예를 들어 100,000회 permutation을 해야 한다면, 100회나 500회씩 묶어 child job 하나가 일정 범위를 책임지도록 설계한다. 같은 원리가 bootstrap 1,000회, 시뮬레이션 seed 10,000개, 파라미터 조합 5,000개, 샘플 shard 2,000개에도 그대로 적용된다. 이렇게 묶으면 스케줄링 오버헤드를 줄이고, Spot interruption이 나더라도 실패한 범위만 다시 실행할 수 있다. AWS Batch array job은 바로 이런 구조에 적합하며, array size는 2에서 10,000까지 가능하다 (AWS 2026g). 각 child job은 `AWS_BATCH_JOB_ARRAY_INDEX`를 사용해 서로 다른 random seed, iteration range, 파라미터 인덱스, shard ID를 받도록 구성할 수 있다.
 
 10-20분짜리 작업은 Batch에 잘 맞는 길이다. AWS Batch 문서는 수 초짜리 짧은 작업은 스케줄러 오버헤드가 더 클 수 있으니 필요하면 binpack해서 3-5분 이상이 되도록 권장한다 (AWS 2026h). 즉 10-20분은 scheduler overhead와 interruption recovery 사이의 균형이 좋은 편이다. 반대로 각 반복이 너무 짧다면, 여러 개를 한 child job 안에서 루프 돌게 묶는 설계가 더 현실적이다.
 

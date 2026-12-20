@@ -36,7 +36,7 @@ Figure 8-1은 VCF의 dense 표현과 VDS의 sparse, split 표현을 교육용으
 
 ![Figure 8-1. VCF(dense) vs VDS(sparse, split) 표현](../images/ch8_fig1_vds_vs_vcf.svg)
 
-VDS에서 또 하나 중요한 개념은 `local alleles`다. highly multiallelic site에서는 전통적인 VCF식 전역 allele indexing이 매우 비효율적일 수 있다. Hail은 이를 피하기 위해 `LGT`, `LAD`, `LPL`, `LA` 같은 local representation을 사용한다. Hail 문서도 `local_to_global` 변환을 조심하라고 경고한다. local 표현을 무심코 전역 표현으로 다시 펴면, 얻는 정보보다 늘어나는 데이터 크기가 훨씬 클 수 있다.
+VDS는 `local alleles`라는 개념도 쓴다. highly multiallelic site에서는 전통적인 VCF식 전역 allele indexing이 매우 비효율적일 수 있다. Hail은 이를 피하기 위해 `LGT`, `LAD`, `LPL`, `LA` 같은 local representation을 사용한다. Hail 문서도 `local_to_global` 변환을 조심하라고 경고한다. local 표현을 무심코 전역 표현으로 다시 펴면, 얻는 정보보다 늘어나는 데이터 크기가 훨씬 클 수 있다.
 
 ## Hail 분석 흐름 - import, annotation, QC, qualifying variant, association
 
