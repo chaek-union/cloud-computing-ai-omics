@@ -40,7 +40,7 @@ Table 1. 산업계 사례에서 보이는 대표 운영 모델
 
 data broker 플랫폼은 데이터 이동을 최소화하면서, 사용자가 인프라를 직접 엔지니어링하지 않고도 분석과 협업을 수행하게 해 준다. Basepair는 고객 계정의 S3나 HealthOmics store에 IAM Role로 연결되는 connected cloud 모델을 강조한다. 즉 데이터는 고객 AWS 계정 안에 남아 있고, SaaS는 orchestration과 visualization 계층만 제공한다. 이 구조는 민감 데이터와 협업 플랫폼을 동시에 다루려는 조직에게 매우 매력적이다.
 
-Seven Bridges는 더 오래된 세대의 대표적 data broker다. AWS 위에서 협업형 분석 플랫폼을 제공하며, CWL portability, NIH 데이터 접근, provenance 추적, GUI 기반 파이프라인 실행을 강하게 내세워 왔다. 여기서 학생이 배워야 할 점은, 모든 연구자가 인프라 엔지니어일 필요는 없다는 사실이다. 플랫폼은 자유도를 조금 줄이는 대신, 재현성과 협업과 접근성을 높이는 경우가 많다. Relevance Lab Research Gateway는 또 다른 변형으로, self-service catalog, shared S3 storage, AWS Batch/ParallelCluster, budget과 cost reporting을 묶어 기관 포털처럼 제공한다. 이 사례는 데이터 브로커가 단순 분석 도구를 넘어 기관 운영 플랫폼이 될 수도 있음을 보여 준다.
+Seven Bridges는 더 오래된 세대의 대표적 data broker다. AWS 위에서 협업형 분석 플랫폼을 제공하며, CWL portability, NIH 데이터 접근, provenance 추적, GUI 기반 파이프라인 실행을 강하게 내세워 왔다. 모든 연구자가 인프라 엔지니어일 필요는 없다. 플랫폼은 자유도를 조금 줄이는 대신, 재현성과 협업과 접근성을 높이는 경우가 많다. Relevance Lab Research Gateway는 또 다른 변형으로, self-service catalog, shared S3 storage, AWS Batch/ParallelCluster, budget과 cost reporting을 묶어 기관 포털처럼 제공한다. 이 사례는 데이터 브로커가 단순 분석 도구를 넘어 기관 운영 플랫폼이 될 수도 있음을 보여 준다.
 
 ## AWS Marketplace와 private offer로 조달하는 유전체 AI 플랫폼
 
@@ -50,7 +50,7 @@ Helical의 `Bio Foundation Model Platform for In-Silico Labs` listing은 이 조
 
 ## 공개 데이터 민주화와 hybrid cloud의 공존
 
-산업계 사례를 읽다 보면 한쪽에서는 데이터를 AWS 안에서 바로 읽는 공개 데이터 민주화가 진행되고, 다른 한쪽에서는 여전히 hybrid cloud가 중요한 현실이라는 사실이 동시에 드러난다. Amazon Science의 SRA 기사는 NIH Sequence Read Archive가 AWS Open Data Sponsorship Program을 통해 네이티브하게 접근 가능해졌다고 설명한다. 공개 데이터 생태계에서는 이미 `데이터가 있는 곳으로 계산을 가져가는` 방식을 널리 쓴다. 그러나 법적, 윤리적, 네트워크적 이유로 일부 데이터는 여전히 기관 내부나 다른 science cloud에 남을 수 있다.
+산업계 사례를 보면 한쪽에서는 데이터를 AWS 안에서 바로 읽는 공개 데이터 민주화가 진행되고, 다른 한쪽에서는 여전히 hybrid cloud를 쓴다. Amazon Science의 SRA 기사는 NIH Sequence Read Archive가 AWS Open Data Sponsorship Program을 통해 네이티브하게 접근 가능해졌다고 설명한다. 공개 데이터 생태계에서는 이미 `데이터가 있는 곳으로 계산을 가져가는` 방식을 널리 쓴다. 그러나 법적, 윤리적, 네트워크적 이유로 일부 데이터는 여전히 기관 내부나 다른 science cloud에 남을 수 있다.
 
 Kyoto University의 hybrid cloud 논문은 이런 현실을 잘 보여 준다. 대형 기관에서는 on-prem, 학술용 클라우드, 공용 클라우드 AWS를 함께 묶는 구성이 오히려 더 현실적일 수 있다. 학생은 여기서 "클라우드가 전통 인프라를 그대로 대체한다"는 단선적 서사를 버려야 한다. 실제 연구 인프라는 대개 혼합형이다. 데이터 위치를 유지하면서 계산과 워크플로 계층을 적절히 조합할 줄 알아야 한다.
 

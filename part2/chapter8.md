@@ -24,13 +24,13 @@ EMR을 이해할 때 자주 놓치는 포인트는 데이터 위치다. 전통�
 
 Hail은 Spark 위에서 유전체 데이터를 다루기 좋게 설계된 분산 분석 라이브러리다. 학생에게는 이를 "유전체학을 위한 분산 데이터프레임 환경" 정도로 소개하면 이해가 빠르다. Hail의 주요 자료구조 가운데 하나인 `MatrixTable`은 행과 열이 각각 변이와 샘플에 대응하는 거대한 유전형 행렬을 표현하는 데 적합하다. 여기에 annotation, QC 지표, phenotype, covariate를 연결하면 cohort-scale 분석을 상대적으로 일관된 방식으로 표현할 수 있다. 즉 Hail은 Spark 위에 유전체 분석에 맞는 언어를 더한 도구라고 볼 수 있다.
 
-`joonan-lab/hail_tutorial`이 보여 주는 흐름은 Hail 교육의 좋은 출발점이다. VCF import로 시작해 MatrixTable 구조를 이해하고, 샘플 정보와 annotation을 붙이고, QC를 수행하고, qualifying variant를 추출하고, 마지막에 association testing까지 나아간다. AWS EMR 장에서는 이 개념 흐름을 그대로 유지하되, 입력 데이터를 `s3://...` 경로에서 읽고 계산이 Spark executor에 의해 병렬로 확장된다는 점만 추가하면 된다. 즉 클라우드 튜토리얼은 로컬 튜토리얼과 같은 분석 사고를 다른 규모로 확장한 버전이다. 이 관점이 있어야 학생이 Hail을 "규모가 커질수록 더 빛나는 도구"로 이해할 수 있다.
+`joonan-lab/hail_tutorial`이 보여 주는 흐름은 Hail 교육의 좋은 출발점이다. VCF import로 시작해 MatrixTable 구조를 이해하고, 샘플 정보와 annotation을 붙이고, QC를 수행하고, qualifying variant를 추출하고, 마지막에 association testing까지 나아간다. AWS EMR 장에서는 이 개념 흐름을 그대로 유지하되, 입력 데이터를 `s3://...` 경로에서 읽고 계산을 Spark executor로 병렬 확장하는 부분만 더한다. 즉 클라우드 튜토리얼은 로컬 튜토리얼과 같은 분석 사고를 다른 규모로 확장한 버전이다. 이 관점이 있어야 학생이 Hail을 "규모가 커질수록 더 빛나는 도구"로 이해할 수 있다.
 
 ## VariantDataset - sparse representation, reference blocks, local alleles
 
 Hail을 제대로 이해하려면 `VariantDataset (VDS)`를 따로 배워야 한다. Hail 문서에 따르면 VDS는 `variant_data`와 `reference_data`를 분리한 sparse, split representation이다. 즉 실제 변이가 있는 부분과 참조 블록(reference block)을 나누어 저장하며, 이 구조는 대규모 코호트를 실제로 다룰 수 있는 데이터 표현을 만든다. Hail 문서와 All of Us 문서는 모두 VDS를 `stores less data, but more information`에 가까운 구조로 설명한다.
 
-이 차이는 production-scale 사례에서 훨씬 선명해진다. gnomAD v4.0은 exome callset 생성 과정에서 VDS를 사용했고, 955,213 samples 규모의 전체 데이터를 18 TB로 유지할 수 있었지만 전통적 project VCF였다면 897 TB가 필요했을 것이라고 설명한다. 이 수치는 VDS가 압축 포맷이 아니라 cohort-scale 분석 표현이라는 사실을 매우 직관적으로 보여 준다. 또한 gnomAD v4.1은 VDS 덕분에 all callable sites에서 allele number를 유지할 수 있었고, 변이가 없는 위치까지 포함한 AN 자원을 제공할 수 있었다. 학생은 여기서 `저장 구조가 곧 과학적 질문의 범위를 바꾼다`는 중요한 교훈을 배워야 한다.
+이 차이는 production-scale 사례에서 훨씬 선명해진다. gnomAD v4.0은 exome callset 생성 과정에서 VDS를 사용했고, 955,213 samples 규모의 전체 데이터를 18 TB로 유지할 수 있었지만 전통적 project VCF였다면 897 TB가 필요했을 것이라고 설명한다. 이 수치로 보면 VDS는 압축 포맷이 아니라 cohort-scale 분석 표현이다. 또한 gnomAD v4.1은 VDS 덕분에 all callable sites에서 allele number를 유지할 수 있었고, 변이가 없는 위치까지 포함한 AN 자원을 제공할 수 있었다. 학생은 여기서 `저장 구조가 곧 과학적 질문의 범위를 바꾼다`는 중요한 교훈을 배워야 한다.
 
 Figure 8-1은 VCF의 dense 표현과 VDS의 sparse, split 표현을 교육용으로 단순화해 비교한다. VCF는 모든 샘플과 모든 위치를 펼쳐 저장하지만, VDS는 참조 블록과 변이 블록을 분리하고 실제 변이가 있는 곳만 저장한다. 같은 데이터를 담아도 정보량은 더 크고 크기는 더 작아지는 이 대비를 시각적으로 기억하면, 이후 cohort-scale 분석에서 왜 저장 구조가 질문의 범위를 바꾸는지 쉽게 떠올릴 수 있다.
 
@@ -42,7 +42,7 @@ VDS는 `local alleles`라는 개념도 쓴다. highly multiallelic site에서는
 
 실전에서는 Hail을 분석 단계별 흐름으로 배운다. 보통은 먼저 `hl.import_vcf("s3://bucket/path/*.vcf.bgz")`처럼 S3에서 데이터를 읽어 MatrixTable을 만든다. 다음으로 샘플 정보와 phenotype, annotation table을 결합하고, variant QC와 sample QC를 수행한다. 그다음 기능적 annotation과 필터링을 통해 qualifying variant를 정의하고, 마지막에 burden test나 association testing으로 이어진다. 이 흐름은 로컬이든 EMR이든 동일하다.
 
-다만 이 분석 흐름의 각 단계는 더 큰 데이터와 더 많은 샘플을 만나면 갑자기 무거워지고, 그때 EMR이 필요해진다. import와 repartition, join과 aggregate, annotation lookup, cohort-level summary는 CPU뿐 아니라 메모리와 네트워크 셔플을 함께 요구한다. 따라서 Hail을 AWS에서 크게 돌릴 때는 stage별 병목을 살핀다. annotation join과 aggregation은 `r` 계열이, VCF import와 executor 확장이 중요한 단계는 `c` 계열이 더 잘 맞을 수 있다. Hail은 CPU 노드 수와 적절한 분산 구조가 중요한 도구라는 점도 함께 강조하는 편이 좋다.
+다만 이 분석 흐름의 각 단계는 더 큰 데이터와 더 많은 샘플을 만나면 갑자기 무거워지고, 그때 EMR이 필요해진다. import와 repartition, join과 aggregate, annotation lookup, cohort-level summary는 CPU뿐 아니라 메모리와 네트워크 셔플을 함께 요구한다. 따라서 Hail을 AWS에서 크게 돌릴 때는 stage별 병목을 살핀다. annotation join과 aggregation은 `r` 계열이, VCF import와 executor 확장이 중요한 단계는 `c` 계열이 더 잘 맞을 수 있다. Hail의 성능은 CPU 노드 수와 분산 구조에 크게 좌우된다.
 
 ## EMR on EC2, EMR on EKS, EMR Serverless 비교
 

@@ -36,7 +36,7 @@ S3 비용은 저장 단가만으로 결정되지 않는다. 유전체 분석에�
 
 compute 비용은 보통 가장 눈에 잘 띄지만, 동시에 가장 통제하기 쉬운 비용이기도 하다. 낭비의 주된 원인은 `병목과 맞지 않는 인스턴스 선택`, `불필요하게 큰 자원`, `Spot 미사용`, `과도한 shard로 인한 orchestration overhead`다. 예를 들어 실제 병목이 디스크 I/O인데 CPU 코어만 늘리거나, 메모리 사용량은 낮은데 `r` 계열을 쓰면 비용은 금방 새어 나간다. 즉 compute는 잘못 배치해서 문제가 되는 경우가 많다.
 
-compute 낭비는 right-sizing으로 줄인다. 인스턴스는 `m -> c/r/i/f`처럼 병목에 따라 점진적으로 맞춘다. 샘플 단위 병렬화가 가능하면 작은 인스턴스를 많이 쓰는 편이 나을 수 있고, Spot이 잘 맞는 작업이라면 On-Demand만 고집할 이유가 없다. 또한 workflow의 resume, retry, call caching, checkpoint가 잘 설계되어 있으면 더 공격적으로 저렴한 자원을 활용할 수 있다. 학생은 여기서 비용 최적화가 곧 성능 최적화와 다르지 않다는 사실을 배우게 된다.
+compute 낭비는 right-sizing으로 줄인다. 인스턴스는 `m -> c/r/i/f`처럼 병목에 따라 점진적으로 맞춘다. 샘플 단위 병렬화가 가능하면 작은 인스턴스를 많이 쓰는 편이 나을 수 있고, Spot이 잘 맞는 작업이라면 On-Demand만 고집할 이유가 없다. 또한 workflow의 resume, retry, call caching, checkpoint가 잘 설계되어 있으면 더 공격적으로 저렴한 자원을 활용할 수 있다. 여기서 비용 최적화와 성능 최적화는 같은 일이 된다.
 
 ## Intermediate data explosion과 lifecycle 설계
 

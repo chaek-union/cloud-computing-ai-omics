@@ -63,7 +63,7 @@ Vitessce 예제는 이 변화를 학생들에게 직관적으로 보여 준다. 
 
 공간오믹스(spatial omics)와 이미징으로 가면 이 논리는 더 강해진다. OME-Zarr는 생물학 이미지와 다중 해상도 피라미드, segmentation, annotation을 클라우드 친화적으로 다루기 위한 포맷이다. spatial omics에서는 세포 x 유전자 행렬과 함께 위치 좌표, 세포 경계, 조직 이미지, 여러 해상도의 시각화 정보를 다뤄야 한다. 이때 `전체 이미지를 다 받지 않고 필요한 타일과 해상도만 읽는다`는 발상은 필수적인 운영 원리가 된다. OME-Zarr는 이 멀티스케일 접근을 표준화하려는 형식이다.
 
-SpatialData는 이 생태계를 더 상위 수준에서 정리하는 프레임워크다. 공식 문서는 이를 `Images`, `Labels`, `Points`, `Shapes`, `Tables`를 한 좌표계 안에서 함께 다루는 공통 데이터 모델로 설명한다. 교육적으로는 이 구분 자체가 매우 유용하다. 학생은 공간전사체에서 `spot x gene matrix`에 이미지와 세포 경계, 위치 정보, 파생 표가 함께 묶인다는 점을 이해하게 된다. 즉 OME-Zarr는 공간오믹스의 저장과 전달 계층을, SpatialData는 그 위의 통합 표현 계층을 보여 주는 셈이다.
+SpatialData는 이 생태계를 더 상위 수준에서 정리하는 프레임워크다. 공식 문서는 이를 `Images`, `Labels`, `Points`, `Shapes`, `Tables`를 한 좌표계 안에서 함께 다루는 공통 데이터 모델로 설명한다. 교육적으로는 이 구분 자체가 매우 유용하다. 공간전사체에서는 `spot x gene matrix`에 이미지와 세포 경계, 위치 정보, 파생 표가 함께 묶인다. 즉 OME-Zarr는 공간오믹스의 저장과 전달 계층을, SpatialData는 그 위의 통합 표현 계층을 보여 주는 셈이다.
 
 ## single-cell + spatial integration - matrix에서 matrix + coordinates로
 
@@ -77,7 +77,7 @@ scRNA-seq은 세포 정체성과 이질성을 세포 단위로 보여 주지만,
 
 CZ CELLxGENE Discover와 Census는 대규모 single-cell 데이터 접근을 위해 TileDB-SOMA를 사용한다. 이 선택은 tens of millions of cells 규모의 larger-than-memory 질의, cross-language API, 버전된 데이터 스냅샷, 더 엄격한 스키마 관리가 필요한 플랫폼에서는 상위 계층이 달라질 수 있음을 뜻한다. 교육적으로는 `AnnData + Zarr`를 연구자 친화적이고 scverse 중심의 방식으로, `TileDB-SOMA`를 더 큰 규모의 플랫폼형 질의 계층으로 설명하는 편이 좋다. 즉 둘은 서로 다른 문제 규모에 대응하는 선택지다.
 
-또한 CELLxGENE 플랫폼과 Census object는 구분해서 본다. 개별 source dataset은 여전히 `h5ad`로 유통될 수 있지만, corpus-wide query 계층은 `TileDB-SOMA`로 제공된다. 학생이 이 점을 이해하면 "클라우드 네이티브 single-cell"이 늘 하나의 형식만을 뜻하지 않는다는 사실을 자연스럽게 받아들일 수 있다. 결국 학생은 어떤 규모와 어떤 질의 패턴에 어떤 데이터 모델이 맞는지를 판단할 수 있어야 한다.
+또한 CELLxGENE 플랫폼과 Census object는 구분해서 본다. 개별 source dataset은 여전히 `h5ad`로 유통될 수 있지만, corpus-wide query 계층은 `TileDB-SOMA`로 제공된다. 즉 "클라우드 네이티브 single-cell"에도 여러 형식이 함께 쓰인다. 결국 학생은 어떤 규모와 어떤 질의 패턴에 어떤 데이터 모델이 맞는지를 판단할 수 있어야 한다.
 
 ## AWS에서의 실전 운영 - S3, Batch, ECS/Fargate, SageMaker, Bedrock
 
@@ -89,7 +89,7 @@ AWS에서도 방식은 같다. 데이터를 S3에 두고, 필요한 부분만 �
 
 물론 Zarr와 클라우드 네이티브 접근에는 한계도 있다. chunk를 너무 잘게 쪼개면 small object가 급격히 늘고, request cost와 listing 비용이 커질 수 있다. zarr v3의 sharding은 이런 문제를 줄이기 위한 방법이지만, 실제 구현 세부는 계속 진화 중이다. AnnData 문서 기준 일부 기능은 아직 실험적 성격이 있으므로, 교과서에서는 원리와 설계 감각을 남기는 편이 오래간다. 또한 같은 S3에 데이터를 올렸다고 해서 자동으로 빠르고 경제적인 구조가 되는 것은 아니다.
 
-운영 감각도 함께 가르쳐야 한다. compute와 S3를 같은 region에 두는지, private VPC에서 S3 endpoint를 사용하는지, 고동시성 접근에서 `503 Slow Down` 같은 신호를 어떻게 모니터링하는지 같은 문제는 클라우드에서도 사용자가 직접 다룬다. Sonrai나 One BioSciences 같은 고객 사례의 시간 단축 수치는 학술 벤치마크가 아니라 사례 보고라는 점도 함께 적어야 한다. 클라우드 시대의 single-cell과 spatial omics에서는 `부분 접근 중심 사고`와 `재현 가능한 플랫폼 분석`이 필요하다.
+운영 감각도 함께 가르쳐야 한다. compute와 S3를 같은 region에 두는지, private VPC에서 S3 endpoint를 사용하는지, 고동시성 접근에서 `503 Slow Down` 같은 신호를 어떻게 모니터링하는지 같은 문제는 클라우드에서도 사용자가 직접 다룬다. Sonrai나 One BioSciences 같은 고객 사례의 시간 단축 수치는 학술 벤치마크가 아니라 사례 보고다. 클라우드 시대의 single-cell과 spatial omics에서는 `부분 접근 중심 사고`와 `재현 가능한 플랫폼 분석`이 필요하다.
 
 ## 핵심 개념 정리
 

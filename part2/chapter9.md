@@ -16,7 +16,7 @@
 
 유전체 분석을 AWS에서 운영할 때는 운영 복잡성에 가장 먼저 부딪힌다. 컨테이너를 어디에 둘지, 참조 유전체를 어떻게 배포할지, 샘플별 입력 manifest를 어떻게 만들지, 재시도와 로그를 어떻게 관리할지, 결과를 어떤 경로로 남길지 같은 문제가 빠르게 쌓인다. EC2와 Batch만으로도 충분히 강력한 시스템을 만들 수 있지만, 그만큼 사용자가 직접 이해하고 관리해야 하는 요소도 많다. AWS HealthOmics는 바로 이런 복잡성을 일부 흡수하기 위해 등장한 purpose-built omics 서비스다. 학생에게는 이를 `오믹스 workflow를 위한 관리형 실행·저장 계층`으로 이해시키는 편이 적절하다.
 
-HealthOmics를 설명할 때는 보통 `Storage`, `Workflows`, `Analytics` 세 계층으로 구분하면 이해가 쉽다. 다만 현재형으로는 `Analytics`의 일부 기능이 신규 고객에게 제한되어 있다는 점을 함께 적어 두는 편이 안전하다. Storage는 read set과 reference를 다루는 데이터 운영 계층, Workflows는 WDL, Nextflow, CWL 기반의 실행 계층, Analytics는 구조화된 해석과 질의를 위한 계층으로 이해하면 된다. HealthOmics는 복잡성을 줄여 주지만, 컨테이너, 입력 구조, 권한, 참조 데이터 관리 같은 기본 문제는 사용자가 여전히 다뤄야 한다.
+HealthOmics를 설명할 때는 보통 `Storage`, `Workflows`, `Analytics` 세 계층으로 구분하면 이해가 쉽다. 다만 현재 `Analytics`의 일부 기능은 신규 고객에게 제한되어 있다. Storage는 read set과 reference를 다루는 데이터 운영 계층, Workflows는 WDL, Nextflow, CWL 기반의 실행 계층, Analytics는 구조화된 해석과 질의를 위한 계층으로 이해하면 된다. HealthOmics는 복잡성을 줄여 주지만, 컨테이너, 입력 구조, 권한, 참조 데이터 관리 같은 기본 문제는 사용자가 여전히 다뤄야 한다.
 
 Figure 9-1에 HealthOmics의 세 계층을 가장 단순한 형태로 그렸다. Storage는 시퀀싱 원시와 중간 산물을 표준화된 read set으로 보관하고, Workflows는 Nextflow/WDL/CWL 정의를 실제로 실행하고, Analytics는 annotation과 질의 가능한 테이블을 만드는 계층이다. 이 서비스의 세 계층은 서로 분리되어 있다. 한 층에서 받은 데이터를 다음 층에서 자연스럽게 넘기는 흐름이 전체 운영을 단순하게 만든다.
 
