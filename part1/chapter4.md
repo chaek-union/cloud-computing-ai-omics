@@ -32,7 +32,7 @@ SRA 데이터를 AWS에서 다루는 가장 클라우드 네이티브한 방식�
 
 ## Athena metadata query와 cohort selection
 
-공용 데이터가 커질수록 먼저 메타데이터를 좁혀야 한다. NCBI는 AWS Athena를 통한 cloud-native metadata search를 공식적으로 안내하고 있으며, `Get Started in Athena`와 예제 쿼리 문서는 SRA metadata를 SQL로 검색하는 흐름을 제공한다. 이 구조는 교육적으로 매우 강력하다. 학생은 먼저 organism, assay, platform, project, accession 범위를 Athena로 좁히고, 그 다음 필요한 run만 direct access나 Toolkit으로 넘기는 흐름을 배울 수 있다. 즉 대규모 공개 데이터 시대의 첫 단계는 metadata query다 (NCBI 2024c).
+공용 데이터가 커질수록 먼저 메타데이터를 좁혀야 한다. NCBI는 AWS Athena를 통한 cloud-native metadata search를 공식적으로 안내하고 있으며, `Get Started in Athena`와 예제 쿼리 문서는 SRA metadata를 SQL로 검색하는 흐름을 제공한다. 이 구조에서 학생은 먼저 organism, assay, platform, project, accession 범위를 Athena로 좁히고, 그 다음 필요한 run만 direct access나 Toolkit으로 넘기는 흐름을 배울 수 있다. 즉 대규모 공개 데이터 시대의 첫 단계는 metadata query다 (NCBI 2024c).
 
 이 점은 연구 설계에도 직접 관련된다. 예전에는 관심 있는 데이터셋을 대충 골라 먼저 내려받은 뒤, 로컬에서 정리하는 경우가 많았다. 반면 Athena 기반 접근은 어떤 cohort를 만들고 싶은지, 어떤 속성으로 샘플을 필터링할 것인지, 어떤 조건을 만족하는 run만 계산에 태울 것인지부터 명시하게 만든다. 이는 분석 사고방식의 변화다. Table 1처럼 `먼저 메타데이터를 좁히고 -> accession을 정하고 -> 데이터에 접근하고 -> 계산을 시작한다`는 흐름을 체화하면, 학생은 더 큰 공개 데이터 환경에서도 같은 원리로 확장할 수 있다.
 
