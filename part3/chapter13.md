@@ -49,11 +49,11 @@ Figure 13-1은 기존의 파일 중심 접근과 chunk 기반 원격 접근의 �
 
 이 전환을 이해하는 데 Zarr는 매우 좋은 교육 도구다. Zarr는 N차원 배열을 작은 chunk 단위로 나누어 저장하고, 각 chunk를 독립적으로 접근 가능한 객체로 다룬다. AWS Public Sector의 Zarr on S3 글은 이렇게 나누어 저장한 덕분에 객체 스토리지 위에서 필요한 조각을 빠르게 읽고 병렬 처리할 수 있다고 설명한다. 따라서 Zarr는 `필요한 조각만 원격에서 읽는다`는 사고방식을 가능하게 해 준다. 클라우드 네이티브 분석이라는 말은 대개 이 chunk 기반 접근을 전제로 한다.
 
-Zarr의 성능과 비용은 chunk 크기, sharding, metadata consolidation, object 수, request pattern에 크게 좌우된다. chunk를 너무 잘게 쪼개면 small object가 폭발하고, request cost와 listing overhead가 커질 수 있다. 따라서 Zarr는 `저장 구조를 분석 패턴에 맞추는 설계 기술`로 소개하는 편이 교육적으로 낫다.
+Zarr의 성능과 비용은 chunk 크기, sharding, metadata consolidation, object 수, request pattern에 크게 좌우된다. chunk를 너무 잘게 쪼개면 small object가 폭발하고, request cost와 listing overhead가 커질 수 있다. 따라서 Zarr는 `저장 구조를 분석 패턴에 맞추는 설계 기술`로 소개한다.
 
 ## AnnData + Zarr + Vitessce - single-cell 데이터 모델의 클라우드 확장
 
-single-cell 분야에서는 이 흐름을 `AnnData + Zarr`라는 조합으로 가장 쉽게 설명할 수 있다. `AnnData`는 세포 x 유전자 행렬과 `obs`, `var`, `obsm`, `layers`를 함께 다루는 데이터 모델이고, `h5ad`와 `Zarr`는 이를 저장하는 서로 다른 backend라고 보는 편이 가장 자연스럽다. 작은 분석이나 로컬 notebook 실습에서는 `h5ad`가 여전히 편리하다. 그러나 반복 공유, 웹 시각화, remote access, larger-than-memory 분석이 많아질수록 Zarr backend의 장점이 커진다. AnnData 문서도 `write_zarr()`를 공식 API로 제공하고, zarr v3와 remote access를 중요한 발전 방향으로 다루고 있다.
+single-cell 분야에서는 이 흐름을 `AnnData + Zarr`라는 조합으로 가장 쉽게 설명할 수 있다. `AnnData`는 세포 x 유전자 행렬과 `obs`, `var`, `obsm`, `layers`를 함께 다루는 데이터 모델이고 `h5ad`와 `Zarr`는 이를 저장하는 서로 다른 backend다. 작은 분석이나 로컬 notebook 실습에서는 `h5ad`가 여전히 편리하다. 그러나 반복 공유, 웹 시각화, remote access, larger-than-memory 분석이 많아질수록 Zarr backend의 장점이 커진다. AnnData 문서도 `write_zarr()`를 공식 API로 제공하고, zarr v3와 remote access를 중요한 발전 방향으로 다루고 있다.
 
 Vitessce 예제는 이 변화를 학생들에게 직관적으로 보여 준다. 흐름은 `h5ad`를 읽고, 시각화에 필요한 embedding과 feature matrix를 정리한 뒤, `write_zarr()`로 Zarr store를 만들고, 이를 S3에 올려 웹 기반 인터랙티브 뷰어에서 공유하는 방식이다. 즉 single-cell 데이터는 객체 스토리지 위에 놓인 배포형 데이터가 된다. 이때 Zarr는 협업과 공유를 위한 배치 전략이 된다. 학생은 여기서 `AnnData = 데이터 모델`, `h5ad/Zarr = 저장 backend`, `Vitessce = 공유/시각화 계층`이라는 추상화 수준을 함께 배워야 혼란이 줄어든다.
 
@@ -75,7 +75,7 @@ scRNA-seq은 세포 정체성과 이질성을 세포 단위로 보여 주지만,
 
 ## CELLxGENE Census와 TileDB-SOMA - 왜 더 큰 플랫폼은 다른 길을 택했는가
 
-CZ CELLxGENE Discover와 Census는 대규모 single-cell 데이터 접근을 위해 TileDB-SOMA를 사용한다. 이 선택은 tens of millions of cells 규모의 larger-than-memory 질의, cross-language API, 버전된 데이터 스냅샷, 더 엄격한 스키마 관리가 필요한 플랫폼에서는 상위 계층이 달라질 수 있음을 뜻한다. 교육적으로는 `AnnData + Zarr`를 연구자 친화적이고 scverse 중심의 방식으로, `TileDB-SOMA`를 더 큰 규모의 플랫폼형 질의 계층으로 설명하는 편이 좋다. 즉 둘은 서로 다른 문제 규모에 대응하는 선택지다.
+CZ CELLxGENE Discover와 Census는 대규모 single-cell 데이터 접근을 위해 TileDB-SOMA를 사용한다. 이 선택은 tens of millions of cells 규모의 larger-than-memory 질의, cross-language API, 버전된 데이터 스냅샷, 더 엄격한 스키마 관리가 필요한 플랫폼에서는 상위 계층이 달라질 수 있음을 뜻한다. `AnnData + Zarr`는 연구자 친화적이고 scverse 중심의 방식으로, `TileDB-SOMA`는 더 큰 규모의 플랫폼형 질의 계층으로 설명한다. 즉 둘은 서로 다른 문제 규모에 대응하는 선택지다.
 
 또한 CELLxGENE 플랫폼과 Census object는 구분해서 본다. 개별 source dataset은 여전히 `h5ad`로 유통될 수 있지만, corpus-wide query 계층은 `TileDB-SOMA`로 제공된다. 즉 "클라우드 네이티브 single-cell"에도 여러 형식이 함께 쓰인다. 결국 학생은 어떤 규모와 어떤 질의 패턴에 어떤 데이터 모델이 맞는지를 판단할 수 있어야 한다.
 
@@ -87,7 +87,7 @@ AWS에서도 방식은 같다. 데이터를 S3에 두고, 필요한 부분만 �
 
 ## 한계와 주의점 - small objects, sharding, evolving APIs
 
-물론 Zarr와 클라우드 네이티브 접근에는 한계도 있다. chunk를 너무 잘게 쪼개면 small object가 급격히 늘고, request cost와 listing 비용이 커질 수 있다. zarr v3의 sharding은 이런 문제를 줄이기 위한 방법이지만, 실제 구현 세부는 계속 진화 중이다. AnnData 문서 기준 일부 기능은 아직 실험적 성격이 있으므로, 교과서에서는 원리와 설계 감각을 남기는 편이 오래간다. 또한 같은 S3에 데이터를 올렸다고 해서 자동으로 빠르고 경제적인 구조가 되는 것은 아니다.
+물론 Zarr와 클라우드 네이티브 접근에는 한계도 있다. chunk를 너무 잘게 쪼개면 small object가 급격히 늘고, request cost와 listing 비용이 커질 수 있다. zarr v3의 sharding은 이런 문제를 줄이기 위한 방법이지만, 실제 구현 세부는 계속 진화 중이다. AnnData 문서 기준 일부 기능은 아직 실험적 성격이 있으므로 여기서는 기능이 바뀌어도 쓸 수 있는 원리와 설계 감각을 다룬다. 또한 같은 S3에 데이터를 올렸다고 해서 자동으로 빠르고 경제적인 구조가 되는 것은 아니다.
 
 운영 감각도 함께 가르쳐야 한다. compute와 S3를 같은 region에 두는지, private VPC에서 S3 endpoint를 사용하는지, 고동시성 접근에서 `503 Slow Down` 같은 신호를 어떻게 모니터링하는지 같은 문제는 클라우드에서도 사용자가 직접 다룬다. Sonrai나 One BioSciences 같은 고객 사례의 시간 단축 수치는 학술 벤치마크가 아니라 사례 보고다. 클라우드 시대의 single-cell과 spatial omics에서는 `부분 접근 중심 사고`와 `재현 가능한 플랫폼 분석`이 필요하다.
 

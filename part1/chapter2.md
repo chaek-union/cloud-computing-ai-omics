@@ -26,7 +26,7 @@ AWS 인스턴스 이름에서 가장 먼저 볼 것은 패밀리(family)다. `m`
 
 세대와 접미사까지 함께 읽으면 정보가 훨씬 풍부해진다. `c5`는 Xeon 기반의 5세대 compute optimized, `c6i`는 Intel Ice Lake 기반의 6세대, `c6a`는 AMD EPYC 기반의 6세대, `c6g`는 AWS Graviton2 기반, `c7g`는 Graviton3, `c8g`는 Graviton4 기반 최신 세대를 뜻한다. 접미사 `i`는 Intel, `a`는 AMD, `g`는 Graviton이라는 프로세서 종류를 가리키고, 여기에 다시 붙는 `d`는 NVMe 로컬 SSD(instance store)를, `n`은 네트워크 대역폭 강화를, `e`는 메모리 확장을 의미한다. 따라서 `c8gd.8xlarge`는 `Graviton4 기반 compute optimized, 로컬 NVMe 포함, 8xlarge 크기`라고 한 문장으로 풀어 읽을 수 있다. 같은 논리로 `r7iz`는 `Ice Lake 기반 메모리 최적화에 고주파(z) 변형`, `m7a.xlarge`는 `AMD 기반 7세대 general purpose`로 읽힌다.
 
-크기 표시도 규칙적이다. `large`, `xlarge`, `2xlarge`, `4xlarge`, `8xlarge`, `12xlarge`, `16xlarge`, `24xlarge`, `48xlarge`, `metal` 순으로 vCPU와 메모리가 대체로 두 배씩 늘어난다. 같은 `c7g` 안에서 `c7g.large`(2 vCPU / 4 GiB)부터 `c7g.16xlarge`(64 vCPU / 128 GiB)까지 스펙이 선형적으로 확장되므로, 우선 패밀리와 세대를 고르고 나서 크기만 필요에 맞게 고르면 된다. 오믹스 분석에서는 인스턴스를 고를 때 구체적인 이름이 곧 예산과 병목을 결정하므로, 다음 Table 1-1처럼 최근 세대의 대표 선택지를 머릿속에 하나씩 갖고 있는 편이 실용적이다.
+크기 표시도 규칙적이다. `large`, `xlarge`, `2xlarge`, `4xlarge`, `8xlarge`, `12xlarge`, `16xlarge`, `24xlarge`, `48xlarge`, `metal` 순으로 vCPU와 메모리가 대체로 두 배씩 늘어난다. 같은 `c7g` 안에서 `c7g.large`(2 vCPU / 4 GiB)부터 `c7g.16xlarge`(64 vCPU / 128 GiB)까지 스펙이 선형적으로 확장되므로, 우선 패밀리와 세대를 고르고 나서 크기만 필요에 맞게 고르면 된다. 오믹스 분석에서는 인스턴스를 고를 때 구체적인 이름이 곧 예산과 병목을 결정하므로, 다음 Table 1-1처럼 최근 세대의 대표 선택지를 하나씩 기억해 둔다.
 
 Table 1-1. 2026년 기준 compute optimized 계열 대표 예시
 
@@ -40,7 +40,7 @@ Table 1-1. 2026년 기준 compute optimized 계열 대표 예시
 | `c8g.24xlarge` | Graviton4 | 없음 | 96 vCPU / 192 GiB | 최신 대규모 CPU 병렬 작업 |
 | `c8gd.16xlarge` | Graviton4 | 로컬 NVMe 포함 | 64 vCPU / 128 GiB | 최신 scratch-heavy 정렬·sort |
 
-메모리형(`r6i`, `r7g`, `r8g`, `r7iz`)이나 storage-optimized(`i4i`, `i7ie`, `i8g`, `im4gn`, `is4gen`), 범용(`m6i`, `m7g`, `m8g`)도 같은 규칙으로 읽으면 된다. 예를 들어 Hail joint genotyping처럼 메모리 압박이 큰 작업에는 `r7iz.32xlarge`(고주파 Xeon, 128 vCPU / 1,024 GiB)가, sort 중간 파일이 많은 정렬 워크플로에는 로컬 NVMe가 붙은 `i7ie.6xlarge`나 `c8gd.8xlarge`가 자연스럽다. 반대로 "뭘 골라야 할지 모르겠다"는 상황에서는 `m` 계열 최신 세대(`m8g.xlarge` 같은 것)를 기본값으로 두고, 실제 실행 로그를 보면서 병목을 확인한 뒤 `c`·`r`·`i`로 바꿔 나가는 편이 안전하다. 실제 구체 인스턴스 종류와 온디맨드 가격은 AWS EC2 Instance Types 페이지에서 최신 목록을 확인할 수 있다 (AWS 2024a).
+메모리형(`r6i`, `r7g`, `r8g`, `r7iz`)이나 storage-optimized(`i4i`, `i7ie`, `i8g`, `im4gn`, `is4gen`), 범용(`m6i`, `m7g`, `m8g`)도 같은 규칙으로 읽으면 된다. 예를 들어 Hail joint genotyping처럼 메모리 압박이 큰 작업에는 `r7iz.32xlarge`(고주파 Xeon, 128 vCPU / 1,024 GiB)가, sort 중간 파일이 많은 정렬 워크플로에는 로컬 NVMe가 붙은 `i7ie.6xlarge`나 `c8gd.8xlarge`가 자연스럽다. 반대로 "뭘 골라야 할지 모르겠다"는 상황에서는 `m` 계열 최신 세대(`m8g.xlarge` 같은 것)를 기본값으로 두고, 실제 실행 로그를 보면서 병목을 확인한 뒤 `c`·`r`·`i`로 바꿔 나간다. 실제 구체 인스턴스 종류와 온디맨드 가격은 AWS EC2 Instance Types 페이지에서 최신 목록을 확인할 수 있다 (AWS 2024a).
 
 ## 오믹스 분석용 컴퓨트 선택 - 메모리형, CPU형, IO형, 가속형
 
@@ -63,9 +63,9 @@ Table 1. 오믹스 분석에서의 대표 인스턴스 선택
 
 ## S3, EBS, FSx - 데이터가 머무는 자리
 
-EC2가 계산을 위한 서버라면, EBS와 S3는 데이터를 두는 서로 다른 방식이다. Amazon EBS는 인스턴스에 붙는 블록 스토리지(block storage)로, 운영체제 디스크나 작업용 파일시스템으로 쓰는 "서버에 연결된 디스크"다. 파일을 마운트해서 사용하고, 정렬 중간 파일이나 임시 작업 공간처럼 빠른 랜덤 I/O가 필요한 작업에 잘 맞는다. 반면 Amazon S3는 객체 스토리지(object storage)다. 폴더처럼 보이지만 실제로는 객체 키(key)를 가진 파일 저장소이며, 주로 URI 형태로 접근한다. FASTQ, BAM, CRAM, VCF, reference, 결과 파일, 공유 데이터셋처럼 오래 보관하고 여러 서비스가 함께 읽는 자료는 S3에 두는 편이 자연스럽다.
+EC2가 계산을 위한 서버라면, EBS와 S3는 데이터를 두는 서로 다른 방식이다. Amazon EBS는 인스턴스에 붙는 블록 스토리지(block storage)로, 운영체제 디스크나 작업용 파일시스템으로 쓰는 "서버에 연결된 디스크"다. 파일을 마운트해서 사용하고, 정렬 중간 파일이나 임시 작업 공간처럼 빠른 랜덤 I/O가 필요한 작업에 잘 맞는다. 반면 Amazon S3는 객체 스토리지(object storage)다. 폴더처럼 보이지만 실제로는 객체 키(key)를 가진 파일 저장소이며, 주로 URI 형태로 접근한다. FASTQ, BAM, CRAM, VCF, reference, 결과 파일, 공유 데이터셋처럼 오래 보관하고 여러 서비스가 함께 읽는 자료는 S3에 둔다.
 
-초보자에게는 `EBS는 작업대`, `S3는 데이터 호수`라는 비유가 꽤 유용하다. 작업대 위에는 지금 손으로 만지며 처리할 물건을 올려 두고, 호수에는 여러 사람이 함께 참고할 자료와 오래 보관할 파일을 둔다고 생각하면 된다. 이 둘 사이의 차이는 오믹스 분석에서 매우 실용적이다. 예를 들어 BAM 정렬 과정에서는 임시 파일과 sort 작업이 많으므로 EBS나 로컬 scratch를 쓰고, 완성된 결과와 원본 데이터는 S3에 보관하는 편이 낫다. 즉 어디에 저장할지는 접근 패턴과 워크플로 단계의 문제다.
+초보자에게는 `EBS는 작업대`, `S3는 데이터 호수`라는 비유가 꽤 유용하다. 작업대 위에는 지금 손으로 만지며 처리할 물건을 올려 두고, 호수에는 여러 사람이 함께 참고할 자료와 오래 보관할 파일을 둔다고 생각하면 된다. 이 둘 사이의 차이는 오믹스 분석에서 매우 실용적이다. 예를 들어 BAM 정렬 과정에서는 임시 파일과 sort 작업이 많으므로 EBS나 로컬 scratch를 쓰고, 완성된 결과와 원본 데이터는 S3에 보관한다. 즉 어디에 저장할지는 접근 패턴과 워크플로 단계의 문제다.
 
 FSx for Lustre는 이 둘 사이를 연결하는 특수한 선택지로 짧게 이해하면 좋다. 이는 POSIX 파일시스템이 필요하고, 여러 계산 노드가 빠르게 같은 파일 트리를 읽고 써야 할 때 유용한 고성능 공유 스토리지다. S3와 연동해 대규모 원본을 가져와 scratch처럼 처리하고 다시 결과를 S3로 돌려보내는 방식이 대표적이다. 모든 연구실이 처음부터 FSx를 배울 필요는 없지만, `S3만으로는 불편한 고성능 파일시스템 수요`도 있다. 특히 구조적 변이 분석이나 대규모 intermediate 파일을 다루는 워크플로에서는 이런 계층이 큰 차이를 낼 수 있다 (AWS 2024d).
 

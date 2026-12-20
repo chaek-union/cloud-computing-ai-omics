@@ -44,7 +44,7 @@ Seven Bridges는 더 오래된 세대의 대표적 data broker다. AWS 위에서
 
 ## AWS Marketplace와 private offer로 조달하는 유전체 AI 플랫폼
 
-AWS Marketplace는 third-party software, data, services를 찾고 사고 배포하고 관리하는 curated catalog다. 유전체 책에서는 이를 `조달 계층`으로 설명하는 편이 정확하다. 즉 사용자는 AWS bill과 계약 구조 안에서 외부 솔루션을 도입할 수 있고, 때로는 private offer를 통해 맞춤 가격과 조건을 협상할 수 있다. 학생이 이 구조를 이해하면, 모든 연구 조직이 직접 플랫폼을 만들 필요는 없다는 현실을 자연스럽게 받아들일 수 있다. 연구 인프라는 기술만이 아니라 조달과 계약의 문제이기도 하다.
+AWS Marketplace는 third-party software, data, services를 찾고 사고 배포하고 관리하는 curated catalog다. 이 책에서는 이를 `조달 계층`으로 설명한다. 즉 사용자는 AWS bill과 계약 구조 안에서 외부 솔루션을 도입할 수 있고, 때로는 private offer를 통해 맞춤 가격과 조건을 협상할 수 있다. 학생이 이 구조를 이해하면, 모든 연구 조직이 직접 플랫폼을 만들 필요는 없다는 현실을 자연스럽게 받아들일 수 있다. 연구 인프라는 기술만이 아니라 조달과 계약의 문제이기도 하다.
 
 Helical의 `Bio Foundation Model Platform for In-Silico Labs` listing은 이 조달형 모델을 설명하기 좋은 사례다. listing 기준 이 제품은 SaaS이며, private offer, deployed on AWS, 추가 인프라 비용 가능성 같은 구조를 가진다. 또한 `Model Library`, `Model Personalization`, `In-Silico Experiments` 세 모듈을 통해 single-cell, mRNA, DNA foundation model을 조합해 target identification, biomarker discovery, patient stratification, RNA design을 지원한다고 설명한다. 책에서는 이 사례의 "자동화 실험실"을 `foundation model + proprietary data adaptation + large-scale virtual experiment orchestration` 계층으로 설명한다. 다만 AWS Marketplace listing은 제품 개요와 계약 구조를 보여 주는 자료이지, 성능에 대한 독립 검증 자료가 아니라는 caveat도 함께 적어야 한다.
 
@@ -64,7 +64,7 @@ AWS 유전체 운영의 미래는 데이터 위치를 유지하면서 compute와
 
 - 산업계의 AWS 사용에는 직접 구축, 관리형 서비스, 협업 플랫폼, hybrid cloud, 조달형 플랫폼이 공존한다.
 - data broker는 `데이터 이동 최소화 + 협업 + provenance + 실행 단순화`를 맡는다.
-- AWS Marketplace는 조달 계층으로 이해하는 편이 맞다.
+- AWS Marketplace는 조달 계층이다.
 - 산업계 사례를 읽을 때는 `해결하려던 병목`부터 본다.
 
 ## 복습 질문

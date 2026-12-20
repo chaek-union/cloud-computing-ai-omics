@@ -26,7 +26,7 @@
 
 SageMaker의 화면과 실행 단위는 역할이 분리되어 있다. 노트북은 탐색과 실험을 위한 대화형 환경이고, 학습 작업(training job)은 코드와 데이터를 받아 독립적으로 실행되는 관리형 배치 학습이며, 실시간 endpoint는 학습이 끝난 모델을 서비스형 추론으로 노출하는 계층이다. 따라서 "SageMaker를 쓴다"는 말은 필요에 따라 다른 실행 모드를 선택한다는 뜻이다.
 
-여기에 최근의 UI 변화가 겹친다. AWS 문서에 따르면 2023년 11월 30일 이전의 SageMaker Studio 경험은 `SageMaker Studio Classic`으로 이름이 바뀌었고, 기존 workload 유지용으로만 남아 있으며 신규 온보딩은 중단되었다. 이후의 `SageMaker Studio`는 최신 ML workflow용 웹 경험이고, 2024년 12월 3일 preview로 공개된 `SageMaker Unified Studio`는 데이터, SQL, AI, ML 도구를 한 프로젝트 안에서 함께 다루는 상위 통합 환경이다. 즉 오늘날 학생이 새로 배우는 기준점은 `Studio Classic`이 아니라 `Studio`와 `Unified Studio`라고 이해하는 편이 맞다 (AWS 2026b; AWS 2026c; AWS 2026d).
+여기에 최근의 UI 변화가 겹친다. AWS 문서에 따르면 2023년 11월 30일 이전의 SageMaker Studio 경험은 `SageMaker Studio Classic`으로 이름이 바뀌었고, 기존 workload 유지용으로만 남아 있으며 신규 온보딩은 중단되었다. 이후의 `SageMaker Studio`는 최신 ML workflow용 웹 경험이고, 2024년 12월 3일 preview로 공개된 `SageMaker Unified Studio`는 데이터, SQL, AI, ML 도구를 한 프로젝트 안에서 함께 다루는 상위 통합 환경이다. 즉 오늘날 학생이 새로 배우는 기준점은 `Studio Classic`이 아니라 `Studio`와 `Unified Studio`다 (AWS 2026b; AWS 2026c; AWS 2026d).
 
 Table 1에 오믹스 분석에 필요한 주요 실행 모드를 정리했다. 어떤 작업이 대화형 탐색에 맞고 어떤 작업이 배치 실행에 맞는지 구분해 두어야 한다.
 
@@ -73,11 +73,11 @@ Table 2. 오믹스 ML에서 자주 쓰는 연결 패턴
 
 그 위에 더 큰 확장으로 foundation model 계열이 있다. AWS Machine Learning 블로그의 2024년 글은 AWS HealthOmics sequence store를 오믹스 데이터 저장 계층으로 사용하고, SageMaker Training을 이용해 HyenaDNA 계열 genomic language model을 pre-train하는 예제를 제시한다. 오믹스 ML의 최신 확장도 결국 S3 또는 HealthOmics에 정리된 데이터 위에서 관리형 학습 작업을 돌리는 구조다. 즉 foundation model이 등장해도 데이터 계층과 학습 계층의 분리는 여전히 유지된다 (Ariyawansa and Handley 2024).
 
-대부분의 연구실과 바이오텍 팀은 먼저 작은 supervised task, embedding 생성, notebook 기반 탐색에서 가치를 얻는다. 학생에게는 이 순서대로 가르친다. 먼저 `작은 문제를 안정적으로 푸는 SageMaker 사용법`을 익히고, 그다음에야 분산 학습과 대형 모델로 확장하는 것이 바람직하다. 특히 single-cell과 spatial omics의 데이터 접근 계층은 따로 복잡하므로, 그 부분은 [13장](chapter13.md)에서 다루는 chunked storage와 remote access 개념과 함께 보는 편이 정확하다.
+대부분의 연구실과 바이오텍 팀은 먼저 작은 supervised task, embedding 생성, notebook 기반 탐색에서 가치를 얻는다. 학생에게는 이 순서대로 가르친다. 먼저 `작은 문제를 안정적으로 푸는 SageMaker 사용법`을 익히고, 그다음에야 분산 학습과 대형 모델로 확장하는 것이 바람직하다. 특히 single-cell과 spatial omics의 데이터 접근 계층은 따로 복잡하므로 그 부분은 [13장](chapter13.md)에서 chunked storage와 remote access 개념과 함께 다룬다.
 
 ## 비용과 운영 원칙을 어떻게 잡아야 하는가
 
-SageMaker에서는 Notebook, Training Job, Endpoint의 비용 구조가 다르므로 작업 종류에 맞춰 선택해야 한다. 잠깐 탐색하고 그림을 그릴 일이라면 대화형 노트북이 적합하지만, 수 시간 또는 수일이 걸리는 학습은 Training Job으로 분리하는 편이 좋다. 모델을 한 번만 대량 추론할 것이라면 실시간 endpoint보다 batch 방식이 낫다. 결국 비용을 최적화하려면 실행 모드를 목적에 맞게 분리해야 한다.
+SageMaker에서는 Notebook, Training Job, Endpoint의 비용 구조가 다르므로 작업 종류에 맞춰 선택해야 한다. 잠깐 탐색하고 그림을 그릴 일이라면 대화형 노트북이 적합하지만 수 시간 또는 수일이 걸리는 학습은 Training Job으로 분리한다. 모델을 한 번만 대량 추론할 것이라면 실시간 endpoint보다 batch 방식이 낫다. 결국 비용을 최적화하려면 실행 모드를 목적에 맞게 분리해야 한다.
 
 오믹스 분석에서는 데이터 위치도 따진다. Training Job과 입력 S3 버킷, HealthOmics sequence store, Athena query result가 같은 리전 안에 있어야 운영이 단순하고 전송 비용 위험도 줄어든다. 또한 재현성 있는 학습을 원하면 notebook 코드의 버전, 데이터 snapshot, 파라미터, 컨테이너 이미지를 분리해 관리형 job으로 승격시켜야 한다. 이 원칙은 작은 random forest에서 대형 genomic language model에 이르기까지 모두 같다.
 
