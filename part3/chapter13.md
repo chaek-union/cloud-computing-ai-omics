@@ -53,7 +53,7 @@ Zarr의 성능과 비용은 chunk 크기, sharding, metadata consolidation, obje
 
 ## AnnData + Zarr + Vitessce - single-cell 데이터 모델의 클라우드 확장
 
-single-cell 분야에서는 이 흐름을 `AnnData + Zarr`라는 조합으로 가장 쉽게 설명할 수 있다. `AnnData`는 세포 x 유전자 행렬과 `obs`, `var`, `obsm`, `layers`를 함께 다루는 데이터 모델이고, `h5ad`와 `Zarr`는 이를 저장하는 서로 다른 backend라고 보는 편이 가장 자연스럽다. 작은 분석이나 로컬 notebook 실습에서는 `h5ad`가 여전히 편리하다. 그러나 반복 공유, 웹 시각화, remote access, larger-than-memory 분석이 중요해질수록 Zarr backend의 장점이 커진다. AnnData 문서도 `write_zarr()`를 공식 API로 제공하고, zarr v3와 remote access를 중요한 발전 방향으로 다루고 있다.
+single-cell 분야에서는 이 흐름을 `AnnData + Zarr`라는 조합으로 가장 쉽게 설명할 수 있다. `AnnData`는 세포 x 유전자 행렬과 `obs`, `var`, `obsm`, `layers`를 함께 다루는 데이터 모델이고, `h5ad`와 `Zarr`는 이를 저장하는 서로 다른 backend라고 보는 편이 가장 자연스럽다. 작은 분석이나 로컬 notebook 실습에서는 `h5ad`가 여전히 편리하다. 그러나 반복 공유, 웹 시각화, remote access, larger-than-memory 분석이 많아질수록 Zarr backend의 장점이 커진다. AnnData 문서도 `write_zarr()`를 공식 API로 제공하고, zarr v3와 remote access를 중요한 발전 방향으로 다루고 있다.
 
 Vitessce 예제는 이 변화를 학생들에게 직관적으로 보여 준다. 흐름은 `h5ad`를 읽고, 시각화에 필요한 embedding과 feature matrix를 정리한 뒤, `write_zarr()`로 Zarr store를 만들고, 이를 S3에 올려 웹 기반 인터랙티브 뷰어에서 공유하는 방식이다. 즉 single-cell 데이터는 객체 스토리지 위에 놓인 배포형 데이터가 된다. 이때 Zarr는 협업과 공유를 위한 배치 전략이 된다. 학생은 여기서 `AnnData = 데이터 모델`, `h5ad/Zarr = 저장 backend`, `Vitessce = 공유/시각화 계층`이라는 추상화 수준을 함께 배워야 혼란이 줄어든다.
 
@@ -89,7 +89,7 @@ AWS에서도 방식은 같다. 데이터를 S3에 두고, 필요한 부분만 �
 
 물론 Zarr와 클라우드 네이티브 접근에는 한계도 있다. chunk를 너무 잘게 쪼개면 small object가 급격히 늘고, request cost와 listing 비용이 커질 수 있다. zarr v3의 sharding은 이런 문제를 줄이기 위한 방법이지만, 실제 구현 세부는 계속 진화 중이다. AnnData 문서 기준 일부 기능은 아직 실험적 성격이 있으므로, 교과서에서는 원리와 설계 감각을 남기는 편이 오래간다. 또한 같은 S3에 데이터를 올렸다고 해서 자동으로 빠르고 경제적인 구조가 되는 것은 아니다.
 
-운영 감각도 함께 가르쳐야 한다. compute와 S3를 같은 region에 두는지, private VPC에서 S3 endpoint를 사용하는지, 고동시성 접근에서 `503 Slow Down` 같은 신호를 어떻게 모니터링하는지 같은 문제는 클라우드에서도 여전히 중요하다. Sonrai나 One BioSciences 같은 고객 사례의 시간 단축 수치는 학술 벤치마크가 아니라 사례 보고라는 점도 함께 적어야 한다. 클라우드 시대의 single-cell과 spatial omics에서는 `부분 접근 중심 사고`와 `재현 가능한 플랫폼 분석`이 필요하다.
+운영 감각도 함께 가르쳐야 한다. compute와 S3를 같은 region에 두는지, private VPC에서 S3 endpoint를 사용하는지, 고동시성 접근에서 `503 Slow Down` 같은 신호를 어떻게 모니터링하는지 같은 문제는 클라우드에서도 사용자가 직접 다룬다. Sonrai나 One BioSciences 같은 고객 사례의 시간 단축 수치는 학술 벤치마크가 아니라 사례 보고라는 점도 함께 적어야 한다. 클라우드 시대의 single-cell과 spatial omics에서는 `부분 접근 중심 사고`와 `재현 가능한 플랫폼 분석`이 필요하다.
 
 ## 핵심 개념 정리
 

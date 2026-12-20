@@ -41,7 +41,7 @@
 | Mountpoint for Amazon S3 | AWS 공식 S3 FUSE 마운트 도구. 읽기 전용과 append 위주. |
 | S3 Intelligent-Tiering | 접근 빈도에 따라 S3 스토리지 계층을 자동 조정하는 저장 클래스. |
 | S3 Glacier | 장기 보관용 저비용 S3 스토리지 계층. |
-| Lifecycle rule | S3 객체의 전이·삭제 규칙. incomplete multipart upload 정리에 중요. |
+| Lifecycle rule | S3 객체의 전이·삭제 규칙. incomplete multipart upload 정리에도 쓴다. |
 
 ---
 

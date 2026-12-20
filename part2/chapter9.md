@@ -30,7 +30,7 @@ HealthOmics의 Storage 계층은 단순 S3 버킷과는 조금 다른 운영 철
 
 ## Nextflow, Ready2Run, private workflow 연결 방식
 
-HealthOmics Workflows 계층은 표준 workflow 언어를 관리형 환경에서 실행할 수 있게 해 준다. 공식 문서는 WDL, Nextflow, CWL을 지원하며, Nextflow는 특정 버전군과 DSL1/DSL2에 대한 지원 규칙을 제공한다. 초보자에게는 `Nextflow를 이미 아는 연구실은 더 적은 운영 부담으로 같은 파이프라인을 돌릴 수 있다`는 사실이 중요하다. 즉 관리형 서비스는 workflow 언어의 실행 계층을 단순화한다.
+HealthOmics Workflows 계층은 표준 workflow 언어를 관리형 환경에서 실행할 수 있게 해 준다. 공식 문서는 WDL, Nextflow, CWL을 지원하며, Nextflow는 특정 버전군과 DSL1/DSL2에 대한 지원 규칙을 제공한다. Nextflow를 이미 아는 연구실은 더 적은 운영 부담으로 같은 파이프라인을 돌릴 수 있다. 즉 관리형 서비스는 workflow 언어의 실행 계층을 단순화한다.
 
 그러나 관리형이라고 해서 workflow 정의를 이해하지 않아도 되는 것은 아니다. HealthOmics의 Nextflow 문서는 `publishDir`, `errorStrategy`, `maxRetries`, `omicsRetryOn5xx`, `time` directive 같은 구체적 동작을 명시적으로 다룬다. 학생은 관리형 서비스가 숨겨 주는 복잡성과 숨겨 주지 못하는 복잡성을 구분해 배워야 한다. 컨테이너가 ECR에 어떻게 올라가 있는지, 입력 manifest가 어떤 구조인지, 어떤 step이 재시도 가능한지, 결과가 어디에 남는지 같은 질문은 여전히 사용자가 이해해야 한다.
 
@@ -53,7 +53,7 @@ Ready2Run workflows는 또 다른 시작 방법을 제공한다. 이는 third-pa
 - HealthOmics는 `Storage + Workflows (+ 일부 Analytics)`라는 세 층으로 이해하는 것이 가장 쉽다.
 - 관리형 서비스는 운영 부담을 줄여 주지만, 컨테이너, 입력 구조, 권한, 참조 데이터 관리를 대신 설계해 주지는 않는다.
 - Sequence store와 read set은 provenance와 운영 메타데이터를 포함한 연구 데이터 계층이다.
-- 시퀀싱 데이터 handoff에서는 metadata를 workflow orchestration에 넘기는 설계가 중요하다.
+- 시퀀싱 데이터 handoff에서는 metadata를 workflow orchestration에 넘기도록 설계한다.
 
 ## 복습 질문
 

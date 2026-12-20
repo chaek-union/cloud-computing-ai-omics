@@ -70,7 +70,7 @@ Table 2. Bedrock 기반 변이 질의에서 사람이 승인해야 하는 지점
 - Bedrock은 모델 운영 계층이고, 신뢰할 수 있는 답의 기반은 annotation과 구조화된 데이터 계층이다.
 - 유전체 자연어 질의 시스템은 `VCF -> annotation -> table -> Athena query -> natural language interface` 구조로 이해하는 것이 가장 정확하다.
 - AI는 variant interpretation을 보조할 수 있지만, 최종 clinical judgment를 대체해서는 안 된다.
-- provenance와 human-in-the-loop 설계는 생성형 AI를 쓸수록 더 중요해진다.
+- 생성형 AI를 쓸수록 provenance와 human-in-the-loop 설계를 더 엄격히 해야 한다.
 
 ## 복습 질문
 

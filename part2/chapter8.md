@@ -42,7 +42,7 @@ VDS에서 또 하나 중요한 개념은 `local alleles`다. highly multiallelic
 
 실전에서는 Hail을 분석 단계별 흐름으로 배운다. 보통은 먼저 `hl.import_vcf("s3://bucket/path/*.vcf.bgz")`처럼 S3에서 데이터를 읽어 MatrixTable을 만든다. 다음으로 샘플 정보와 phenotype, annotation table을 결합하고, variant QC와 sample QC를 수행한다. 그다음 기능적 annotation과 필터링을 통해 qualifying variant를 정의하고, 마지막에 burden test나 association testing으로 이어진다. 이 흐름은 로컬이든 EMR이든 동일하다.
 
-다만 이 분석 흐름의 각 단계는 더 큰 데이터와 더 많은 샘플을 만나면 갑자기 무거워지고, 그때 EMR이 필요해진다. import와 repartition, join과 aggregate, annotation lookup, cohort-level summary는 CPU뿐 아니라 메모리와 네트워크 셔플을 함께 요구한다. 따라서 Hail을 AWS에서 크게 돌릴 때는 stage별 병목을 보는 감각이 중요하다. annotation join과 aggregation은 `r` 계열이, VCF import와 executor 확장이 중요한 단계는 `c` 계열이 더 잘 맞을 수 있다. Hail은 CPU 노드 수와 적절한 분산 구조가 중요한 도구라는 점도 함께 강조하는 편이 좋다.
+다만 이 분석 흐름의 각 단계는 더 큰 데이터와 더 많은 샘플을 만나면 갑자기 무거워지고, 그때 EMR이 필요해진다. import와 repartition, join과 aggregate, annotation lookup, cohort-level summary는 CPU뿐 아니라 메모리와 네트워크 셔플을 함께 요구한다. 따라서 Hail을 AWS에서 크게 돌릴 때는 stage별 병목을 살핀다. annotation join과 aggregation은 `r` 계열이, VCF import와 executor 확장이 중요한 단계는 `c` 계열이 더 잘 맞을 수 있다. Hail은 CPU 노드 수와 적절한 분산 구조가 중요한 도구라는 점도 함께 강조하는 편이 좋다.
 
 ## EMR on EC2, EMR on EKS, EMR Serverless 비교
 
@@ -69,7 +69,7 @@ Table 1. EMR의 세 가지 실행 형태
 - EMR은 Spark/Hadoop 클러스터를 AWS에서 더 쉽게 운영하기 위한 관리형 계층이다.
 - Hail의 `MatrixTable`과 `VDS`는 서로 다른 분석 목적을 가진 자료구조다.
 - VDS는 reference block과 variant data를 분리한 sparse representation이므로 cohort-scale 분석에 특히 유리하다.
-- Hail을 AWS에서 크게 돌릴 때는 stage별 병목에 따라 인스턴스와 실행 형태를 고르는 감각이 중요하다.
+- Hail을 AWS에서 크게 돌릴 때는 stage별 병목에 따라 인스턴스와 실행 형태를 고른다.
 
 ## 복습 질문
 

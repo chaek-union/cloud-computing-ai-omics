@@ -37,7 +37,7 @@ Table 1. 통합 예제에서 단계별로 남겨야 할 산출물
 
 ## Data lake, lakehouse, warehouse가 한 파이프라인 안에서 만나는 방식
 
-omics 연구에서 data warehouse, data lake, lakehouse는 서로 다른 데이터 상태를 가리킨다. 원시 FASTQ, BAM, CRAM, raw image는 보통 data lake 계층에 속한다. 이 단계에서는 원본을 보존하고 유연하게 저장하며, 나중 분석을 위해 데이터를 남겨 둔다. 반면 annotation이 붙은 variant table, cohort filtering table, count matrix summary, quality summary 같은 반복 질의용 데이터는 lakehouse 계층에 속한다. 여기서는 Parquet, S3 Tables, Glue catalog, Athena 같은 구조가 중요해진다. 마지막으로 임상 리포트용 요약 표, 운영 대시보드, PI용 cohort summary는 warehouse 계층으로 볼 수 있다.
+omics 연구에서 data warehouse, data lake, lakehouse는 서로 다른 데이터 상태를 가리킨다. 원시 FASTQ, BAM, CRAM, raw image는 보통 data lake 계층에 속한다. 이 단계에서는 원본을 보존하고 유연하게 저장하며, 나중 분석을 위해 데이터를 남겨 둔다. 반면 annotation이 붙은 variant table, cohort filtering table, count matrix summary, quality summary 같은 반복 질의용 데이터는 lakehouse 계층에 속한다. 여기서는 Parquet, S3 Tables, Glue catalog, Athena 같은 구조를 쓴다. 마지막으로 임상 리포트용 요약 표, 운영 대시보드, PI용 cohort summary는 warehouse 계층으로 볼 수 있다.
 
 이 구분은 실제 설계 도구다. 원시 FASTQ를 바로 Athena로 질의하려 하거나, 임상 리포트를 만들 데이터를 raw data zone에 그대로 두면 운영이 금방 복잡해진다. 반대로 반복 질의가 필요한 annotation 결과를 계속 VCF와 TSV 상태로만 남겨 두면, cohort 분석과 dashboard 작성이 매우 비효율적이 된다. 따라서 통합 예제에서는 `원시 데이터는 lake에, 반복 질의 데이터는 lakehouse에, 요약과 보고는 warehouse에`라는 큰 원칙을 정리해 두는 것이 좋다. 학생은 이를 통해 데이터 계층을 먼저 나누는 사고를 배우게 된다.
 
@@ -57,7 +57,7 @@ Table 2. 통합 오믹스 워크플로에서의 데이터 계층
 
 ## 테이블화와 cohort query - Athena가 들어오는 지점
 
-변이 해석으로 가기 전에 대체로 필요한 단계가 구조화된 테이블화다. VCF 자체는 여전히 매우 중요하지만, cohort 질의나 운영 요약, phenotype과의 결합, frequency 비교 같은 작업에는 컬럼형 테이블과 SQL 계층이 훨씬 편리한 경우가 많다. Athena는 바로 이 지점에서 강점을 가진다. annotation이 끝난 variant table이나 sample-level QC table, phenotype metadata를 Glue catalog와 연결해 두면, 연구자는 복잡한 파서 없이도 반복 질의를 수행할 수 있다. 이 과정이 바로 lakehouse 사고의 실전적 구현이다.
+변이 해석으로 가기 전에 대체로 필요한 단계가 구조화된 테이블화다. VCF는 여전히 기본 형식이지만, cohort 질의나 운영 요약, phenotype과의 결합, frequency 비교 같은 작업에는 컬럼형 테이블과 SQL 계층이 훨씬 편리한 경우가 많다. Athena는 바로 이 지점에서 강점을 가진다. annotation이 끝난 variant table이나 sample-level QC table, phenotype metadata를 Glue catalog와 연결해 두면, 연구자는 복잡한 파서 없이도 반복 질의를 수행할 수 있다. 이 과정이 바로 lakehouse 사고의 실전적 구현이다.
 
 학생에게는 이 단계가 왜 중요한지 구체적 질문으로 보여 주는 것이 좋다. 예를 들어 `BRCA1과 BRCA2의 pathogenic variant를 가진 샘플은 몇 명인가`, `이 phenotype group에서 rare damaging variant burden은 어떤가`, `특정 ancestry group에서 allele frequency가 다른가` 같은 질문은 Athena와 구조화된 테이블이 있을 때 훨씬 자연스럽다. 반대로 모든 것을 VCF 원본 위에서만 해결하려 하면, 분석은 가능하더라도 반복성과 협업성이 크게 떨어진다. 즉 변이 해석은 질의 가능한 테이블을 만드는 일에서 시작한다.
 
@@ -71,7 +71,7 @@ Amazon Quick 같은 시각화 계층도 비슷하다. Quick은 cohort dashboard,
 
 - 통합 오믹스 워크플로는 `vendor handoff -> workflow -> table화 -> 질의 -> 해석`의 흐름으로 보는 것이 가장 직관적이다.
 - 원시 데이터, 분석용 테이블, 요약 보고용 데이터는 같은 계층에 두지 않는 것이 좋다.
-- Athena와 같은 SQL 계층은 변이 해석 이전에 cohort 질의를 구조화하는 데 매우 중요하다.
+- Athena와 같은 SQL 계층으로 변이 해석 이전에 cohort 질의를 구조화한다.
 - Bedrock과 Quick은 구조화된 데이터 위에 놓이는 해석과 시각화 계층이다.
 
 ## 복습 질문
