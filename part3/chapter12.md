@@ -28,7 +28,7 @@ SageMaker의 화면과 실행 단위는 역할이 분리되어 있다. 노트북
 
 여기에 최근의 UI 변화가 겹친다. AWS 문서에 따르면 2023년 11월 30일 이전의 SageMaker Studio 경험은 `SageMaker Studio Classic`으로 이름이 바뀌었고, 기존 workload 유지용으로만 남아 있으며 신규 온보딩은 중단되었다. 이후의 `SageMaker Studio`는 최신 ML workflow용 웹 경험이고, 2024년 12월 3일 preview로 공개된 `SageMaker Unified Studio`는 데이터, SQL, AI, ML 도구를 한 프로젝트 안에서 함께 다루는 상위 통합 환경이다. 즉 오늘날 학생이 새로 배우는 기준점은 `Studio Classic`이 아니라 `Studio`와 `Unified Studio`라고 이해하는 편이 맞다 (AWS 2026b; AWS 2026c; AWS 2026d).
 
-Table 1에 오믹스 분석에 필요한 주요 실행 모드를 정리했다. 어떤 작업이 대화형 탐색에 맞고 어떤 작업이 배치 실행에 맞는가를 구분하는 일이 중요하다.
+Table 1에 오믹스 분석에 필요한 주요 실행 모드를 정리했다. 어떤 작업이 대화형 탐색에 맞고 어떤 작업이 배치 실행에 맞는지 구분해 두어야 한다.
 
 Table 1. SageMaker의 주요 실행 모드
 

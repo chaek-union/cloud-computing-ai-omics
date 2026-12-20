@@ -95,7 +95,7 @@ Table 2. 대규모 배치 실행 계층의 선택 기준
 
 1. permutation test 같은 workload에서 수작업 운영이 빠르게 무너지는 이유는 무엇인가?
 2. Spot Instance를 오믹스 분석에 사용할 때 함께 설계해야 하는 세 가지 운영 원칙은 무엇인가?
-3. Ansible과 AWS Batch는 각각 어떤 층의 문제를 풀며, 왜 이를 구분하는 것이 중요한가?
+3. Ansible과 AWS Batch는 각각 어떤 층의 문제를 풀며, 왜 이를 구분해야 하는가?
 
 ## Further Reading
 

@@ -60,7 +60,7 @@ Table 1. EMR의 세 가지 실행 형태
 
 ## 로컬 Hail 튜토리얼을 AWS EMR로 확장하기
 
-학생은 로컬 튜토리얼의 개념을 먼저 익힌 뒤, 같은 개념을 AWS EMR로 확장하며 배우면 좋다. 예를 들어 `joonan-lab/hail_tutorial`에서 VCF import, MatrixTable 구조, QC, annotation, association testing을 익혔다면, EMR에서는 입력만 `s3://...`로 바꾸고 실행 환경을 Spark cluster로 넓히면 된다. 이때 개념은 그대로인데 규모와 운영 방식만 달라진다는 점이 중요하다. 클라우드는 같은 분석을 더 큰 규모로 반복 가능하게 만드는 곳이다.
+학생은 로컬 튜토리얼의 개념을 먼저 익힌 뒤, 같은 개념을 AWS EMR로 확장하며 배우면 좋다. 예를 들어 `joonan-lab/hail_tutorial`에서 VCF import, MatrixTable 구조, QC, annotation, association testing을 익혔다면, EMR에서는 입력만 `s3://...`로 바꾸고 실행 환경을 Spark cluster로 넓히면 된다. 이때 개념은 그대로이고 규모와 운영 방식만 달라진다. 클라우드는 같은 분석을 더 큰 규모로 반복 가능하게 만드는 곳이다.
 
 정리하면 Hail은 Spark 위에서 유전체 데이터를 다루기 쉽게 만든 분석 계층이고, EMR은 그 계층을 AWS에서 안정적으로 운영하도록 돕는 실행 계층이다. VDS는 대규모 코호트를 위한 데이터 표현이고, S3는 그 데이터를 두는 공유 저장 계층이다. 학생이 이 네 요소의 관계를 이해하면, gnomAD, All of Us, cohort-scale WGS 분석 같은 주제가 설계 가능한 분석 구조로 보이기 시작한다.
 

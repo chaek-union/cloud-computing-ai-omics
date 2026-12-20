@@ -77,7 +77,7 @@ scRNA-seq은 세포 정체성과 이질성을 세포 단위로 보여 주지만,
 
 CZ CELLxGENE Discover와 Census는 대규모 single-cell 데이터 접근을 위해 TileDB-SOMA를 사용한다. 이 선택은 tens of millions of cells 규모의 larger-than-memory 질의, cross-language API, 버전된 데이터 스냅샷, 더 엄격한 스키마 관리가 필요한 플랫폼에서는 상위 계층이 달라질 수 있음을 뜻한다. 교육적으로는 `AnnData + Zarr`를 연구자 친화적이고 scverse 중심의 방식으로, `TileDB-SOMA`를 더 큰 규모의 플랫폼형 질의 계층으로 설명하는 편이 좋다. 즉 둘은 서로 다른 문제 규모에 대응하는 선택지다.
 
-또한 CELLxGENE 플랫폼과 Census object를 구분하는 것도 중요하다. 개별 source dataset은 여전히 `h5ad`로 유통될 수 있지만, corpus-wide query 계층은 `TileDB-SOMA`로 제공된다. 학생이 이 점을 이해하면 "클라우드 네이티브 single-cell"이 늘 하나의 형식만을 뜻하지 않는다는 사실을 자연스럽게 받아들일 수 있다. 결국 학생은 어떤 규모와 어떤 질의 패턴에 어떤 데이터 모델이 맞는지를 판단할 수 있어야 한다.
+또한 CELLxGENE 플랫폼과 Census object는 구분해서 본다. 개별 source dataset은 여전히 `h5ad`로 유통될 수 있지만, corpus-wide query 계층은 `TileDB-SOMA`로 제공된다. 학생이 이 점을 이해하면 "클라우드 네이티브 single-cell"이 늘 하나의 형식만을 뜻하지 않는다는 사실을 자연스럽게 받아들일 수 있다. 결국 학생은 어떤 규모와 어떤 질의 패턴에 어떤 데이터 모델이 맞는지를 판단할 수 있어야 한다.
 
 ## AWS에서의 실전 운영 - S3, Batch, ECS/Fargate, SageMaker, Bedrock
 
