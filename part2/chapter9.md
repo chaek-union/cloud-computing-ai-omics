@@ -26,7 +26,7 @@ Figure 9-1에 HealthOmics의 세 계층을 가장 단순한 형태로 그렸다.
 
 HealthOmics의 Storage 계층은 단순 S3 버킷과는 조금 다른 운영 철학을 가진다. Sequence store는 `FASTQ`, `uBAM`, `BAM`, `CRAM` 같은 데이터를 read set 단위로 관리하며, ingest 과정에서 provenance와 ETag 같은 운영 메타데이터를 남긴다. 또한 read set 태그와 S3 tag propagation을 활용해 샘플 단위 운영 규칙을 설계할 수 있다. 학생에게는 이를 `연구 데이터 운영 단위`로 설명할 수 있다. 즉 HealthOmics는 데이터의 상태와 출처를 함께 관리하려는 계층이다.
 
-이 점은 시퀀싱 센터 데이터 handoff를 설명할 때 특히 유용하다. 시퀀싱 회사에서 파일이 도착하면, 연구실은 이를 sequence store나 S3를 통해 관리 대상 데이터로 등록할 수 있다. 이후 각 샘플은 read set으로 식별되고, 메타데이터 JSON이나 manifest와 연결되며, 워크플로 입력으로 넘겨진다. 또한 활성 read set은 S3 URI로 접근할 수 있으므로, IGV, HTSlib/samtools, Nextflow, CWL/WDL과 직접 연결되는 흐름도 만들 수 있다. 즉 sequence store는 `시퀀싱 데이터가 분석 가능한 연구 데이터로 넘어오는 관문`이다.
+시퀀싱 회사에서 파일이 도착하면, 연구실은 이를 sequence store나 S3를 통해 관리 대상 데이터로 등록할 수 있다. 이후 각 샘플은 read set으로 식별되고, 메타데이터 JSON이나 manifest와 연결되며, 워크플로 입력으로 넘겨진다. 또한 활성 read set은 S3 URI로 접근할 수 있으므로, IGV, HTSlib/samtools, Nextflow, CWL/WDL과 직접 연결되는 흐름도 만들 수 있다. 즉 sequence store는 `시퀀싱 데이터가 분석 가능한 연구 데이터로 넘어오는 관문`이다.
 
 ## Nextflow, Ready2Run, private workflow 연결 방식
 
@@ -38,7 +38,7 @@ Ready2Run workflows는 또 다른 시작 방법을 제공한다. 이는 third-pa
 
 ## 다중 워크플로우 orchestration과 샘플 핸드오프
 
-실제 연구실 운영에서는 여러 샘플과 여러 workflow가 연결된 구조가 흔하다. AWS의 `Orchestrating Multiple AWS HealthOmics Workflows at Scale` 사례는 이 점을 잘 보여 준다. 이 구조에서 S3의 metadata JSON 업로드는 이벤트의 시작점이다. Lambda와 Step Functions가 이를 감지하고, 샘플별 HealthOmics workflow와 QC workflow를 병렬로 실행한다. 즉 클라우드 네이티브 오믹스 운영에서는 메타데이터 이벤트가 파이프라인을 움직인다.
+실제 연구실 운영에서는 여러 샘플과 여러 workflow가 연결된 구조가 흔하다. AWS의 `Orchestrating Multiple AWS HealthOmics Workflows at Scale` 사례가 그런 구조다. 이 구조에서 S3의 metadata JSON 업로드는 이벤트의 시작점이다. Lambda와 Step Functions가 이를 감지하고, 샘플별 HealthOmics workflow와 QC workflow를 병렬로 실행한다. 즉 클라우드 네이티브 오믹스 운영에서는 메타데이터 이벤트가 파이프라인을 움직인다.
 
 이런 구조는 시퀀싱 회사 데이터 handoff에도 매우 잘 맞는다. 예를 들어 vendor가 S3나 sequence store에 데이터를 전달하면, 연구실은 이를 read set으로 등록하고, 샘플 메타데이터를 JSON이나 manifest로 정리하고, 이를 기준으로 Nextflow 또는 Ready2Run workflow를 자동 실행할 수 있다. 그 뒤 QC와 결과가 S3에 쌓이고, 필요한 경우 Athena나 후속 분석 계층으로 넘어간다. 학생에게는 이 흐름을 `vendor upload -> registration -> metadata -> workflow -> QC -> downstream analysis`라는 일직선으로 보여 주는 것이 이해에 도움이 된다. 관리형 서비스를 쓰면 이런 운영 흐름을 표준화하기 쉽다.
 

@@ -37,7 +37,7 @@
 
 single-cell RNA-seq은 기존 유전체 분석과 달리 데이터 규모가 세포 수에 의해 결정된다. 하나의 실험에서 수만 개에서 수백만 개의 세포가 측정되고, 데이터는 본질적으로 거대한 `cells x genes` 희소 행렬이 된다. 이 구조에서는 정렬과 카운팅 다음의 batch integration, embedding, cell-type annotation, 방법론 benchmarking 같은 후반부 단계가 점점 더 큰 계산 병목이 된다. 즉 single-cell 시대의 인프라는 `희소 행렬을 반복적으로 비교하고 해석하는 일`을 감당해야 한다.
 
-AWS의 Open Problems 사례는 이 점을 잘 보여 준다. 로컬에서 개발된 Docker container와 Nextflow workflow는 실제 benchmarking 단계에서 `ECR -> Nextflow -> AWS Batch -> EC2 Spot -> S3` 구조 위로 확장된다. 이 플랫폼에서는 같은 데이터셋에 여러 알고리즘을 반복 적용하고 성능을 비교하며, spatial deconvolution 같은 과제까지 동일한 실행 계층에서 평가할 수 있다. 즉 single-cell 클라우드는 "재현 가능한 대규모 비교 실험실"이다. 이 점을 이해해야 single-cell 인프라가 왜 플랫폼 설계 문제가 되었는지 자연스럽게 보이기 시작한다.
+AWS의 Open Problems 사례가 그 예다. 로컬에서 개발된 Docker container와 Nextflow workflow는 실제 benchmarking 단계에서 `ECR -> Nextflow -> AWS Batch -> EC2 Spot -> S3` 구조 위로 확장된다. 이 플랫폼에서는 같은 데이터셋에 여러 알고리즘을 반복 적용하고 성능을 비교하며, spatial deconvolution 같은 과제까지 동일한 실행 계층에서 평가할 수 있다. 즉 single-cell 클라우드는 "재현 가능한 대규모 비교 실험실"이다. 그래서 single-cell 인프라는 플랫폼 설계 문제가 되었다.
 
 Figure 13-1은 기존의 파일 중심 접근과 chunk 기반 원격 접근의 차이를 개념적으로 보여 준다. 같은 데이터를 다룬다고 하더라도, 어떤 단위로 접근하느냐에 따라 네트워크 왕복, 메모리 사용, 비용 구조가 모두 달라진다. 이 차이가 곧 클라우드 네이티브 오믹스의 출발점이다.
 
@@ -47,7 +47,7 @@ Figure 13-1은 기존의 파일 중심 접근과 chunk 기반 원격 접근의 �
 
 ## Zarr와 chunk 기반 접근 - 객체 스토리지 시대의 배열 저장
 
-이 전환을 이해하는 데 Zarr는 매우 좋은 교육 도구다. Zarr는 N차원 배열을 작은 chunk 단위로 나누어 저장하고, 각 chunk를 독립적으로 접근 가능한 객체로 다룬다. AWS Public Sector의 Zarr on S3 글은 바로 이 점 때문에 객체 스토리지 위에서 필요한 조각을 빠르게 읽고 병렬 처리할 수 있다고 설명한다. 따라서 Zarr는 `필요한 조각만 원격에서 읽는다`는 사고방식을 가능하게 해 준다. 클라우드 네이티브 분석이라는 말은 대개 이 chunk 기반 접근을 전제로 한다.
+이 전환을 이해하는 데 Zarr는 매우 좋은 교육 도구다. Zarr는 N차원 배열을 작은 chunk 단위로 나누어 저장하고, 각 chunk를 독립적으로 접근 가능한 객체로 다룬다. AWS Public Sector의 Zarr on S3 글은 이렇게 나누어 저장한 덕분에 객체 스토리지 위에서 필요한 조각을 빠르게 읽고 병렬 처리할 수 있다고 설명한다. 따라서 Zarr는 `필요한 조각만 원격에서 읽는다`는 사고방식을 가능하게 해 준다. 클라우드 네이티브 분석이라는 말은 대개 이 chunk 기반 접근을 전제로 한다.
 
 Zarr의 성능과 비용은 chunk 크기, sharding, metadata consolidation, object 수, request pattern에 크게 좌우된다. chunk를 너무 잘게 쪼개면 small object가 폭발하고, request cost와 listing overhead가 커질 수 있다. 따라서 Zarr는 `저장 구조를 분석 패턴에 맞추는 설계 기술`로 소개하는 편이 교육적으로 낫다.
 

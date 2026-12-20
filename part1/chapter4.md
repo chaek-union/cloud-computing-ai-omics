@@ -14,7 +14,7 @@
 
 ## "다운로드"에서 "직접 접근"으로 바뀐 패러다임
 
-공용 유전체 데이터를 AWS에서 다룬다고 할 때 초보자가 가장 먼저 바로잡아야 할 표현은 `다운로드`라는 말이다. 특히 NCBI SRA(Sequence Read Archive)의 경우, AWS에서 데이터를 쓴다는 것은 많은 경우 NCBI 서버에서 무엇인가를 새로 요청해 받는 일이 아니라, 이미 S3에 공개되어 있는 데이터를 직접 접근(access)하는 일이다. NCBI의 `SRA in the Cloud`와 `Download SRA sequence data using AWS` 문서도 이 점을 설명한다. 즉 public SRA data는 AWS Registry of Open Data를 통해 S3와 HTTPS 경로로 제공되며, 연구자는 이를 EC2나 다른 AWS 계산 계층에서 바로 읽을 수 있다. 이 구조에서 보듯, 유전체 데이터 접근의 출발점이 `download -> analyze`에서 `query -> access in place -> compute in cloud`로 이동하고 있다 (NCBI 2024a; NCBI 2024b).
+공용 유전체 데이터를 AWS에서 다룬다고 할 때 초보자가 가장 먼저 바로잡아야 할 표현은 `다운로드`라는 말이다. 특히 NCBI SRA(Sequence Read Archive)의 경우, AWS에서 데이터를 쓴다는 것은 많은 경우 NCBI 서버에서 무엇인가를 새로 요청해 받는 일이 아니라, 이미 S3에 공개되어 있는 데이터를 직접 접근(access)하는 일이다. NCBI의 `SRA in the Cloud`와 `Download SRA sequence data using AWS` 문서도 이 직접 접근 방식을 설명한다. 즉 public SRA data는 AWS Registry of Open Data를 통해 S3와 HTTPS 경로로 제공되며, 연구자는 이를 EC2나 다른 AWS 계산 계층에서 바로 읽을 수 있다. 이 구조에서 보듯, 유전체 데이터 접근의 출발점이 `download -> analyze`에서 `query -> access in place -> compute in cloud`로 이동하고 있다 (NCBI 2024a; NCBI 2024b).
 
 예전에는 원하는 run accession을 찾은 다음, 이를 FTP나 다른 경로로 길게 내려받고, 로컬 스토리지에 저장한 뒤, 다시 분석 환경으로 옮기는 단계가 거의 필수였다. 그러나 공용 데이터가 이미 S3 안에 있다면, 같은 클라우드 안의 계산 자원이 이를 직접 읽어 올 수 있다. 따라서 병목은 메타데이터를 어떻게 검색하고, 어떤 accession만 선택하고, 어떤 형식으로 바로 후속 파이프라인에 연결할 것인가로 이동한다. 이 장에서 SRA는 공용 유전체 데이터 접근 패러다임이 어떻게 바뀌고 있는지를 보여 주는 대표 사례로 이해해야 한다.
 
@@ -34,7 +34,7 @@ SRA 데이터를 AWS에서 다루는 가장 클라우드 네이티브한 방식�
 
 공용 데이터가 커질수록 먼저 메타데이터를 좁혀야 한다. NCBI는 AWS Athena를 통한 cloud-native metadata search를 공식적으로 안내하고 있으며, `Get Started in Athena`와 예제 쿼리 문서는 SRA metadata를 SQL로 검색하는 흐름을 제공한다. 이 구조에서 학생은 먼저 organism, assay, platform, project, accession 범위를 Athena로 좁히고, 그 다음 필요한 run만 direct access나 Toolkit으로 넘기는 흐름을 배울 수 있다. 즉 대규모 공개 데이터 시대의 첫 단계는 metadata query다 (NCBI 2024c).
 
-이 점은 연구 설계에도 직접 관련된다. 예전에는 관심 있는 데이터셋을 대충 골라 먼저 내려받은 뒤, 로컬에서 정리하는 경우가 많았다. 반면 Athena 기반 접근은 어떤 cohort를 만들고 싶은지, 어떤 속성으로 샘플을 필터링할 것인지, 어떤 조건을 만족하는 run만 계산에 태울 것인지부터 명시하게 만든다. 이는 분석 사고방식의 변화다. Table 1처럼 `먼저 메타데이터를 좁히고 -> accession을 정하고 -> 데이터에 접근하고 -> 계산을 시작한다`는 흐름을 체화하면, 학생은 더 큰 공개 데이터 환경에서도 같은 원리로 확장할 수 있다.
+metadata query를 먼저 하면 연구 설계도 달라진다. 예전에는 관심 있는 데이터셋을 대충 골라 먼저 내려받은 뒤, 로컬에서 정리하는 경우가 많았다. 반면 Athena 기반 접근은 어떤 cohort를 만들고 싶은지, 어떤 속성으로 샘플을 필터링할 것인지, 어떤 조건을 만족하는 run만 계산에 태울 것인지부터 명시하게 만든다. 이는 분석 사고방식의 변화다. Table 1처럼 `먼저 메타데이터를 좁히고 -> accession을 정하고 -> 데이터에 접근하고 -> 계산을 시작한다`는 흐름을 체화하면, 학생은 더 큰 공개 데이터 환경에서도 같은 원리로 확장할 수 있다.
 
 Table 1. SRA on AWS의 세 가지 기본 접근 경로
 
