@@ -87,7 +87,7 @@ Table 2. 대규모 배치 실행 계층의 선택 기준
 ## 핵심 개념 정리
 
 - 자동화의 주된 병목은 환경 일관성, 실패 복구, 결과 수집, 재실행 범위 관리에 있다.
-- Spot은 짧고 독립적이며 재실행 가능한 workload에 특히 강하다.
+- 짧고 독립적이며 재실행 가능한 workload라면 Spot을 쓴다.
 - Ansible은 구성 관리와 bootstrap에, AWS Batch는 잡 큐와 스케일링에, Lambda는 이벤트 기반 자동화에 가장 잘 맞는다.
 - Batch, EKS, ParallelCluster는 서로 다른 운영 전제를 가진 실행 계층이다.
 

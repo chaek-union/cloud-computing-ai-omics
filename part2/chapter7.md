@@ -84,7 +84,7 @@ Table 3. 짧은 독립 작업 shard 설계의 실전 원칙
 
 ## Ansible은 어디에 여전히 쓰이는가 - provisioning과 bootstrap
 
-오늘날 Ansible은 VPC, IAM, launch template, AMI bootstrap, 공통 패키지 설치, 진단 스크립트 배포 같은 provisioning 층에서 여전히 강하다. 즉 `서버 환경을 준비하는 문제`에서는 Ansible이 매우 유용하고, `수천 개의 짧은 잡을 장애 복구와 함께 운영하는 문제`에서는 Batch나 Fleet가 더 적합한 경우가 많다.
+오늘날에도 Ansible은 VPC, IAM, launch template, AMI bootstrap, 공통 패키지 설치, 진단 스크립트 배포 같은 provisioning 작업에 쓰인다. 즉 `서버 환경을 준비하는 문제`에서는 Ansible이 매우 유용하고, `수천 개의 짧은 잡을 장애 복구와 함께 운영하는 문제`에서는 Batch나 Fleet가 더 적합한 경우가 많다.
 
 이 구분은 Ansible 공식 문서에도 어느 정도 드러난다. `amazon.aws.ec2_instance` 모듈은 EC2 인스턴스 생성과 관리를 지원하지만 Spot instance 생성 자체는 지원하지 않고, 이를 위해 별도의 `amazon.aws.ec2_spot_instance` 모듈을 사용하도록 안내한다 (Ansible Community Documentation 2026a; 2026b). 현대적인 Ansible workflow에서도 Spot은 AWS 계층을 직접 존중하면서 다뤄야 한다. 즉 Ansible은 준비와 부트스트랩에, Fleet/Batch는 실제 확장과 운영에 쓰는 역할 분리가 자연스럽다.
 
