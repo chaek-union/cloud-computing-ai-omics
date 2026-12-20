@@ -14,7 +14,7 @@
 
 ## "다운로드"에서 "직접 접근"으로 바뀐 패러다임
 
-공용 유전체 데이터를 AWS에서 다룬다고 할 때 초보자가 가장 먼저 바로잡아야 할 표현은 `다운로드`라는 말이다. 특히 NCBI SRA(Sequence Read Archive)의 경우, AWS에서 데이터를 쓴다는 것은 많은 경우 NCBI 서버에서 무엇인가를 새로 요청해 받는 일이 아니라, 이미 S3에 공개되어 있는 데이터를 직접 접근(access)하는 일이다. NCBI의 `SRA in the Cloud`와 `Download SRA sequence data using AWS` 문서도 이 점을 설명한다. 즉 public SRA data는 AWS Registry of Open Data를 통해 S3와 HTTPS 경로로 제공되며, 연구자는 이를 EC2나 다른 AWS 계산 계층에서 바로 읽을 수 있다. 이 구조가 의미하는 바는 크다. 유전체 데이터 접근의 출발점이 `download -> analyze`에서 `query -> access in place -> compute in cloud`로 이동하고 있기 때문이다 (NCBI 2024a; NCBI 2024b).
+공용 유전체 데이터를 AWS에서 다룬다고 할 때 초보자가 가장 먼저 바로잡아야 할 표현은 `다운로드`라는 말이다. 특히 NCBI SRA(Sequence Read Archive)의 경우, AWS에서 데이터를 쓴다는 것은 많은 경우 NCBI 서버에서 무엇인가를 새로 요청해 받는 일이 아니라, 이미 S3에 공개되어 있는 데이터를 직접 접근(access)하는 일이다. NCBI의 `SRA in the Cloud`와 `Download SRA sequence data using AWS` 문서도 이 점을 설명한다. 즉 public SRA data는 AWS Registry of Open Data를 통해 S3와 HTTPS 경로로 제공되며, 연구자는 이를 EC2나 다른 AWS 계산 계층에서 바로 읽을 수 있다. 이 구조에서 보듯, 유전체 데이터 접근의 출발점이 `download -> analyze`에서 `query -> access in place -> compute in cloud`로 이동하고 있다 (NCBI 2024a; NCBI 2024b).
 
 예전에는 원하는 run accession을 찾은 다음, 이를 FTP나 다른 경로로 길게 내려받고, 로컬 스토리지에 저장한 뒤, 다시 분석 환경으로 옮기는 단계가 거의 필수였다. 그러나 공용 데이터가 이미 S3 안에 있다면, 같은 클라우드 안의 계산 자원이 이를 직접 읽어 올 수 있다. 따라서 병목은 메타데이터를 어떻게 검색하고, 어떤 accession만 선택하고, 어떤 형식으로 바로 후속 파이프라인에 연결할 것인가로 이동한다. 이 장에서 SRA는 공용 유전체 데이터 접근 패러다임이 어떻게 바뀌고 있는지를 보여 주는 대표 사례로 이해해야 한다.
 

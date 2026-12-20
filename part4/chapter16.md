@@ -64,9 +64,9 @@ AWS HealthOmics의 private workflow 기능은 이런 관점에서 유용하다. 
 
 재현성 논의에서 자주 빠지는 마지막 단계가 동등성 검증이다. 환경을 고정했다고 해서 결과가 자동으로 과학적으로 동일하다고 단정할 수는 없다. 실제 운영에서는 인스턴스 세대가 바뀌고, 워크플로가 새 버전으로 이전되고, FPGA나 GPU 같은 가속 계층이 바뀌기도 한다. 이때는 "동등한 결과를 만들었는가"를 검증해야 한다. 이런 태도는 연구실 운영을 훨씬 성숙하게 만든다.
 
-최근 AWS HPC 블로그의 F1 대 F2 평가 사례는 이를 매우 실무적으로 보여 준다. 이 검증은 성능 비교와 함께 command provenance, DRAGEN metrics, VCF concordance를 확인했고, 동일한 파이프라인이 동일한 변이 결과를 유지하는지 `bcftools isec` 같은 도구로 검증했다. 이런 접근은 학생에게 재현성을 가르칠 때도 좋은 모델이 된다. 바뀐 환경이 결과를 바꾸지 않았는지 실제 산출물 수준에서 확인해야 한다는 메시지를 주기 때문이다.
+최근 AWS HPC 블로그의 F1 대 F2 평가 사례는 이를 매우 실무적으로 보여 준다. 이 검증은 성능 비교와 함께 command provenance, DRAGEN metrics, VCF concordance를 확인했고, 동일한 파이프라인이 동일한 변이 결과를 유지하는지 `bcftools isec` 같은 도구로 검증했다. 학생은 이런 접근에서 재현성을 배운다. 바뀐 환경이 결과를 바꾸지 않았는지 실제 산출물 수준에서 확인해야 한다.
 
-또한 바이트 수준 동일성과 과학적 동일성을 구분하는 감각도 필요하다. AWS HealthOmics storage 문서는 imported file과 exported file 사이에 bitwise equivalence가 항상 보존되지는 않을 수 있지만, HealthOmics ETag와 provenance metadata를 통해 read set의 semantic identity를 유지한다고 설명한다. 이는 교육적으로 아주 좋은 예시다. 과학적으로 같은 read set을 가리키는 정보와, 압축 방식이나 내부 표현 때문에 바이트가 정확히 일치하는지는 다른 문제라는 뜻이기 때문이다. 따라서 provenance는 그 데이터가 어디서 왔고 어떤 의미적 동일성을 가지는지 남기는 일이다.
+또한 바이트 수준 동일성과 과학적 동일성을 구분하는 감각도 필요하다. AWS HealthOmics storage 문서는 imported file과 exported file 사이에 bitwise equivalence가 항상 보존되지는 않을 수 있지만, HealthOmics ETag와 provenance metadata를 통해 read set의 semantic identity를 유지한다고 설명한다. 즉 과학적으로 같은 read set을 가리키는 정보와, 압축 방식이나 내부 표현 때문에 바이트가 정확히 일치하는지는 다른 문제다. 따라서 provenance는 그 데이터가 어디서 왔고 어떤 의미적 동일성을 가지는지 남기는 일이다.
 
 Table 3에 최소한 남겨 두어야 할 provenance 항목을 정리했다. 이 목록이 이상적인 표준은 아니지만, 여기의 절반만 충실히 남겨도 재현성과 협업 품질은 크게 좋아진다.
 

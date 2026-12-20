@@ -33,7 +33,7 @@ Table 1. 통합 예제에서 단계별로 남겨야 할 산출물
 
 통합 워크플로의 첫 단계는 메타데이터다. 샘플 ID, 라이브러리 정보, 시퀀싱 플랫폼, 참조 유전체 버전, 승인 상태, 프로젝트 코드, 환자 또는 코호트와의 연결 규칙이 함께 정리되어야 한다. HealthOmics sequence store와 read set 개념을 쓰면 이 단계에서 데이터의 등록과 provenance를 더 명시적으로 관리할 수 있다. 단순히 폴더에 파일을 복사해 두는 방식은 빠를 수 있지만, 이후 누가 어떤 샘플을 어떤 파이프라인으로 분석했는지 추적하기가 훨씬 어려워진다.
 
-실전에서는 메타데이터 JSON이나 manifest 파일이 워크플로의 진짜 출발점이 된다. 예를 들어 `sample_id`, `read_set_id`, `reference`, `pipeline_version`, `phenotype_group` 같은 정보가 구조화되어 있으면, 이후 Lambda나 Step Functions, HealthOmics workflow가 이를 기준으로 자동화될 수 있다. 반대로 파일만 있고 메타데이터가 흩어져 있으면, 아무리 좋은 클라우드 인프라를 도입해도 운영은 쉽게 불안정해진다. 학생에게는 `샘플을 등록한다`는 표현을 가르치는 편이 정확하다. 운영은 등록된 샘플과 메타데이터를 대상으로 이루어지기 때문이다.
+실전에서는 메타데이터 JSON이나 manifest 파일이 워크플로의 진짜 출발점이 된다. 예를 들어 `sample_id`, `read_set_id`, `reference`, `pipeline_version`, `phenotype_group` 같은 정보가 구조화되어 있으면, 이후 Lambda나 Step Functions, HealthOmics workflow가 이를 기준으로 자동화될 수 있다. 반대로 파일만 있고 메타데이터가 흩어져 있으면, 아무리 좋은 클라우드 인프라를 도입해도 운영은 쉽게 불안정해진다. 운영은 등록된 샘플과 메타데이터를 대상으로 이루어지므로, 학생에게는 `샘플을 등록한다`는 표현을 가르치는 편이 정확하다.
 
 ## Data lake, lakehouse, warehouse가 한 파이프라인 안에서 만나는 방식
 
