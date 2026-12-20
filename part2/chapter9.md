@@ -32,7 +32,7 @@ HealthOmics의 Storage 계층은 단순 S3 버킷과는 조금 다른 운영 철
 
 HealthOmics Workflows 계층은 표준 workflow 언어를 관리형 환경에서 실행할 수 있게 해 준다. 공식 문서는 WDL, Nextflow, CWL을 지원하며, Nextflow는 특정 버전군과 DSL1/DSL2에 대한 지원 규칙을 제공한다. 초보자에게는 `Nextflow를 이미 아는 연구실은 더 적은 운영 부담으로 같은 파이프라인을 돌릴 수 있다`는 사실이 중요하다. 즉 관리형 서비스는 workflow 언어의 실행 계층을 단순화한다.
 
-그러나 관리형이라고 해서 workflow 정의를 이해하지 않아도 되는 것은 아니다. HealthOmics의 Nextflow 문서는 `publishDir`, `errorStrategy`, `maxRetries`, `omicsRetryOn5xx`, `time` directive 같은 구체적 동작을 명시적으로 다룬다. 이 점은 교육적으로 중요하다. 학생은 관리형 서비스가 숨겨 주는 복잡성과 숨겨 주지 못하는 복잡성을 구분해 배워야 한다. 컨테이너가 ECR에 어떻게 올라가 있는지, 입력 manifest가 어떤 구조인지, 어떤 step이 재시도 가능한지, 결과가 어디에 남는지 같은 질문은 여전히 사용자가 이해해야 한다.
+그러나 관리형이라고 해서 workflow 정의를 이해하지 않아도 되는 것은 아니다. HealthOmics의 Nextflow 문서는 `publishDir`, `errorStrategy`, `maxRetries`, `omicsRetryOn5xx`, `time` directive 같은 구체적 동작을 명시적으로 다룬다. 학생은 관리형 서비스가 숨겨 주는 복잡성과 숨겨 주지 못하는 복잡성을 구분해 배워야 한다. 컨테이너가 ECR에 어떻게 올라가 있는지, 입력 manifest가 어떤 구조인지, 어떤 step이 재시도 가능한지, 결과가 어디에 남는지 같은 질문은 여전히 사용자가 이해해야 한다.
 
 Ready2Run workflows는 또 다른 시작 방법을 제공한다. 이는 third-party나 사전 구성된 workflow를 바로 사용할 수 있게 해 주는 형태로, 결과 해석과 실험 운영에 집중하고 싶은 팀에 적합하다. 반면 private workflow는 연구실이 직접 관리하는 Nextflow pipeline을 HealthOmics에 올리는 방식이다. 따라서 교육용으로는 `Ready2Run = 빠른 시작`, `private workflow = 더 큰 유연성`이라는 대비가 유용하다. 둘 중 어느 쪽을 쓸지는 연구실의 기술 역량과 반복 사용 패턴에 맞추어 고른다.
 

@@ -26,7 +26,7 @@ Kiro는 `requirements.md`, `design.md`, `tasks.md`처럼 중간 산물을 남기
 
 ## Claude on Bedrock - 모델을 AWS 운영 체계 안으로 가져오기
 
-Bedrock은 IAM 권한, 리전, 모델 접근 승인, 로깅과 같은 운영 요소를 AWS 계정 안에서 관리하게 해 준다. 연구실 관점에서는 이것이 매우 중요하다. 같은 모델을 쓰더라도 누가 어떤 리전에서 어떤 권한으로 호출하는지, 어떤 프로젝트가 어떤 비용을 발생시키는지, 어떤 데이터와 함께 쓰이는지를 더 명시적으로 관리할 수 있기 때문이다. Claude on Bedrock이나 Claude Code on Bedrock 문서는 이런 운영 준비가 model access, IAM permissions, region selection, model pinning 같은 문제와 관련된다고 설명한다.
+Bedrock은 IAM 권한, 리전, 모델 접근 승인, 로깅과 같은 운영 요소를 AWS 계정 안에서 관리하게 해 준다. 그래서 연구실은 같은 모델을 쓰더라도 누가 어떤 리전에서 어떤 권한으로 호출하는지, 어떤 프로젝트가 어떤 비용을 발생시키는지, 어떤 데이터와 함께 쓰이는지를 더 명시적으로 관리할 수 있다. Claude on Bedrock이나 Claude Code on Bedrock 문서는 이런 운영 준비가 model access, IAM permissions, region selection, model pinning 같은 문제와 관련된다고 설명한다.
 
 교과서에서는 이를 "생성형 AI를 연구 인프라 안에 어떻게 배치하느냐"의 문제로 설명하는 편이 좋다. 예를 들어 로컬 개발 환경에서는 Kiro 같은 IDE를 쓰고, 실제 모델 호출은 Bedrock을 통해 수행하게 하면, 코드 작성과 모델 운영의 역할을 더 잘 나눌 수 있다. 이런 구조는 연구실이나 기관 단위 협업에서 특히 유용하다. 즉 Bedrock은 코딩 도구가 조직의 보안과 비용 체계 안에서 움직이게 하는 계층이다.
 

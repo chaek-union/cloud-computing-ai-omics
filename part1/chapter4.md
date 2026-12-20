@@ -20,7 +20,7 @@
 
 ## S3 direct access와 `--no-sign-request`
 
-SRA 데이터를 AWS에서 다루는 가장 클라우드 네이티브한 방식은 direct S3 access이다. NCBI 문서는 `s3://sra-pub-run-odp/`, `s3://sra-pub-src-2/`, `s3://sra-pub-sars-cov2/` 같은 공개 버킷을 예시로 들며, `aws s3 ls s3://sra-pub-run-odp/ --no-sign-request`와 같은 명령으로 일부 데이터를 계정 없이도 조회할 수 있다고 설명한다. 이 예시는 교육적으로 매우 중요하다. 공개 SRA 데이터의 상당 부분은 적어도 탐색 단계에서 매우 직접적으로 접근할 수 있기 때문이다. 즉 공용 데이터에 대해서는 AWS가 때로 공개 연구 인프라의 일부가 된다.
+SRA 데이터를 AWS에서 다루는 가장 클라우드 네이티브한 방식은 direct S3 access이다. NCBI 문서는 `s3://sra-pub-run-odp/`, `s3://sra-pub-src-2/`, `s3://sra-pub-sars-cov2/` 같은 공개 버킷을 예시로 들며, `aws s3 ls s3://sra-pub-run-odp/ --no-sign-request`와 같은 명령으로 일부 데이터를 계정 없이도 조회할 수 있다고 설명한다. 공개 SRA 데이터의 상당 부분은 적어도 탐색 단계에서 매우 직접적으로 접근할 수 있다. 즉 공용 데이터에 대해서는 AWS가 때로 공개 연구 인프라의 일부가 된다.
 
 직접 접근 방식에서는 데이터를 다른 저장소로 다시 옮기지 않아도 된다. 예를 들어 EC2, AWS Batch, EMR, HealthOmics 같은 계산 계층이 같은 클라우드 안에서 public SRA bucket을 바로 읽는다면, 중간 복사본과 불필요한 저장 비용을 줄일 수 있다. NCBI 문서는 S3 URL을 통한 접근이 자유롭고, S3 URL의 경우 inter-region data transfer fee가 없다고 설명한다. 물론 사용자가 자기 결과를 저장하거나 별도 계산 자원을 운영하는 비용은 여전히 발생할 수 있다. 하지만 공용 원본에 접근하는 출발점은 훨씬 가벼워졌다 (NCBI 2024b).
 
@@ -48,7 +48,7 @@ Table 1. SRA on AWS의 세 가지 기본 접근 경로
 
 사용자가 흔히 떠올리는 `request` 개념에 가장 가까운 것은 Cloud Data Delivery Service다. NCBI 공식 문서는 SRA Toolkit이 모든 original submitted file을 직접 제공할 수는 없기 때문에, cloud data delivery를 통해 source file이나 기타 특정 파일을 사용자 bucket으로 전달한다고 설명한다. 데이터는 사용자의 AWS 또는 GCP bucket으로 직접 전달되며, AWS의 경우 목적 bucket이 `us-east-1` 리전에 있어야 한다는 제약이 있다. 따라서 학생은 public data의 direct access와, 별도의 delivery 요청이 필요한 경우를 구분해 배워야 한다 (NCBI 2024d).
 
-이 distinction은 운영상 매우 중요하다. public data는 공용 bucket을 바로 읽는 방식이 자연스럽고, restricted data나 original file 일부는 사용자의 cloud bucket으로 controlled delivery하는 방식이 더 적합하다. 즉 데이터 종류에 따라 처리 방식이 다르다. 실제 연구에서는 공개 데이터와 승인 기반 데이터가 함께 등장할 수 있으므로, 어떤 데이터가 direct access 대상이고 어떤 데이터가 delivery 대상인지를 구분하는 능력이 필요하다. 이 장에서 SRA는 데이터 거버넌스와 접근권한이 클라우드 안에서 어떻게 구현되는지를 배우는 출발점이 된다.
+운영에서도 public data는 공용 bucket을 바로 읽는 방식이 자연스럽고, restricted data나 original file 일부는 사용자의 cloud bucket으로 controlled delivery하는 방식이 더 적합하다. 즉 데이터 종류에 따라 처리 방식이 다르다. 실제 연구에서는 공개 데이터와 승인 기반 데이터가 함께 등장할 수 있으므로, 어떤 데이터가 direct access 대상이고 어떤 데이터가 delivery 대상인지를 구분하는 능력이 필요하다. 이 장에서 SRA는 데이터 거버넌스와 접근권한이 클라우드 안에서 어떻게 구현되는지를 배우는 출발점이 된다.
 
 ## DataSync와 하이브리드 데이터 반입
 

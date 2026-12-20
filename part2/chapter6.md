@@ -48,7 +48,7 @@ Table 1. Ansible, AWS Batch, Lambda의 역할 차이
 
 AWS Batch는 작업을 큐와 정책으로 관리하는 데 초점을 두는 서비스다. 사용자는 잡 정의(job definition), 잡 큐(job queue), 컴퓨트 환경(compute environment)을 설정하고, 실제 인스턴스 선택과 확장은 상당 부분 Batch에 맡긴다. 이 구조에서는 대규모 반복 작업에서도 사람이 직접 인스턴스 상태를 관리하지 않아도 된다. 즉 Batch는 EC2를 없애는 서비스가 아니라, EC2 위에 관리형 스케줄러 계층을 더하는 서비스다 (AWS 2026c).
 
-오믹스 분석에서는 이 점이 매우 중요하다. permutation, Monte Carlo, 샘플 단위 QC, 컨테이너화된 alignment step, cohort shard 분석처럼 서로 독립적인 잡이 많은 workload는 Batch와 잘 맞는다. 특히 array job은 Monte Carlo simulation이나 parametric sweep처럼 공통 정의를 가진 병렬 작업에 효율적이며, 공식 문서상 배열 크기는 2부터 10,000까지 가능하다 (AWS 2026d). 즉 permutation 10,000회를 같은 정의를 가진 자식 잡 10,000개로 다룰 수 있다.
+오믹스 분석에서는 permutation, Monte Carlo, 샘플 단위 QC, 컨테이너화된 alignment step, cohort shard 분석처럼 서로 독립적인 잡이 많은 workload는 Batch와 잘 맞는다. 특히 array job은 Monte Carlo simulation이나 parametric sweep처럼 공통 정의를 가진 병렬 작업에 효율적이며, 공식 문서상 배열 크기는 2부터 10,000까지 가능하다 (AWS 2026d). 즉 permutation 10,000회를 같은 정의를 가진 자식 잡 10,000개로 다룰 수 있다.
 
 Batch에서는 실패도 운영 수준에서 다룰 수 있다. 재시도 정책, timeout, CloudWatch 로그, Spot 기반 컴퓨트 환경, 다양한 인스턴스 타입 허용 같은 기능을 조합하면, 사람이 잡 하나하나를 손으로 돌보지 않아도 된다. 이때 짧은 작업은 너무 잘게 쪼개지 않도록 설계한다. AWS Batch 문서는 몇 초짜리 초단기 작업은 스케줄링 오버헤드가 더 클 수 있으므로, 필요하면 여러 작업을 묶어 3-5분 이상 실행되도록 binpack하는 방식을 권장한다 (AWS 2026e). 반대로 10-20분 정도의 독립 작업은 Batch와 잘 맞는 길이다.
 
