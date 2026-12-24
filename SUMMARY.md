@@ -5,9 +5,9 @@
 
 ## Part 1. 클라우드와 오믹스 데이터의 기본기
 
-* [1장. 왜 오믹스 연구에 AWS를 쓰는가](part1/chapter1.md)
+* [1장. 오믹스 연구에서 AWS를 쓰는 이유](part1/chapter1.md)
 * [2장. EC2, S3, EBS, IAM Role 이해하기](part1/chapter2.md)
-* [3장. 데이터는 옮기지 말고 연결하라 - gnomAD와 S3](part1/chapter3.md)
+* [3장. S3에서 직접 읽는 공개 데이터 - gnomAD](part1/chapter3.md)
 * [4장. 공용 오믹스 데이터를 AWS로 가져오기 - SRA와 Open Data](part1/chapter4.md)
 
 ## Part 2. AWS에서 오믹스 파이프라인 운영하기
@@ -34,9 +34,7 @@
 * [18장. Bedrock으로 하는 유전체 질의와 변이 해석](part4/chapter18.md)
 * [19장. 산업계 사례와 데이터 브로커로 배우는 AWS 오믹스 운영](part4/chapter19.md)
 * [20장. 비용이 새는 지점과 해결 전략 - 1PB WGS 운영에서 배우기](part4/chapter20.md)
-* [에필로그. 클라우드 이후의 오믹스 연구](part4/epilogue.md)
 
 ## 부록
 
-* [용어집 (Glossary)](glossary.md)
-* [가상 독서회 피드백](book-club-feedback.md)
+* [용어집](glossary.md)

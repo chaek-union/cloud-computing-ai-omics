@@ -1,26 +1,16 @@
 # 16장. 비용, 보안, 재현성을 함께 설계하기
 
-## 학습 목표
+오믹스 분석이 커질수록 클라우드 분석의 비용은 더 복합적인 구조를 가진다. 데이터를 얼마나 오래 저장하는지, 몇 번 다시 읽는지, 리전이나 가용 영역을 넘어 몇 번 이동하는지, 실패한 작업을 얼마나 자주 처음부터 다시 실행하는지, 로그를 얼마 동안 남기는지가 모두 비용을 만든다. 다시 말해 클라우드 비용은 "어떤 생애주기로 데이터를 굴렸는가"의 문제다.
 
-- 클라우드 분석에서 비용, 보안, 재현성이 왜 동시에 중요해지는지 설명할 수 있다.
-- 유전체 데이터의 민감성과 접근 제어 원칙을 이해할 수 있다.
-- 태그, 로그, 버전 관리, 환경 기록 같은 운영 습관을 설명할 수 있다.
-
-## 핵심 질문
-
-- 왜 계산보다 저장과 전송이 더 큰 비용이 될 수 있는가
-- 공개 데이터와 민감한 임상 데이터는 어떻게 다르게 다뤄야 하는가
-- 실험을 다시 재현하려면 무엇을 남겨야 하는가
+---
 
 ## 비용 구조 이해하기
 
-오믹스 분석이 커질수록 클라우드 분석의 비용은 더 복합적인 구조를 가진다. 데이터를 얼마나 오래 저장하는지, 몇 번 다시 읽는지, 리전이나 가용 영역을 넘어 몇 번 이동하는지, 실패한 작업을 얼마나 자주 처음부터 다시 실행하는지, 로그를 얼마 동안 남기는지가 모두 비용을 만든다. 다시 말해 클라우드 비용은 "어떤 생애주기로 데이터를 굴렸는가"의 문제다.
-
 오믹스 분석의 FASTQ와 BAM, CRAM, VCF는 파일 하나하나가 크고, 중간 산물은 순간적으로 더 커지기 쉽다. 정렬과 recalibration, joint calling, annotation, cohort aggregation을 거치는 동안 같은 샘플이 여러 형식으로 존재할 수 있고, 각 단계의 임시 파일이 예상보다 오래 남으면 저장비가 조용히 누적된다. 반면 compute는 대개 실행이 끝나면 비용도 멈춘다. 그래서 경험이 쌓일수록 연구자는 "비용은 생애주기에서 샌다"는 감각을 갖게 된다.
 
-Table 1은 교육용으로 단순화한 비용 구조다. 이 표에서는 어떤 설계 선택이 어떤 종류의 비용으로 이어지는지를 함께 본다. 이 장에서는 원칙 수준에서만 다루고, 세부 누수 지점은 다음 장에서 더 실전적으로 해부한다.
+표 16-1은 교육용으로 단순화한 비용 구조다. 이 표에서는 어떤 설계 선택이 어떤 종류의 비용으로 이어지는지를 함께 본다. 이 장에서는 원칙 수준에서만 다루고, 세부 누수 지점은 다음 장에서 더 실전적으로 해부한다.
 
-Table 1. 유전체 클라우드 분석의 대표 비용 항목
+**표 16-1. 유전체 클라우드 분석의 대표 비용 항목.**
 
 | 비용 항목 | 대표 원인 | 초보자가 놓치기 쉬운 점 |
 |---|---|---|
@@ -32,6 +22,8 @@ Table 1. 유전체 클라우드 분석의 대표 비용 항목
 
 스토리지 계층 선택도 이 틀 안에서 본다. `S3 Standard`는 단순하고 빠르지만 계속 비싸고, `Intelligent-Tiering`은 접근 패턴이 흔들리는 데이터에 유리하며, `Standard-IA`와 Glacier 계열은 장기 보관에 도움이 되지만 retrieval 비용과 최소 저장 기간이 붙는다. storage class는 지금 이 데이터가 `hot`, `warm`, `cold` 중 어디에 해당하는지에 따라 고른다. 비용 최적화는 곧 데이터를 분류하는 일이다.
 
+---
+
 ## 최소 권한, 암호화, 접근 제어
 
 유전체 데이터는 공개 참조 자원과 민감한 환자 데이터가 한 프로젝트 안에 함께 존재하기 쉽다. 따라서 보안은 데이터 등급에 따라 다른 접근 규칙을 적용하는 일이다. gnomAD나 SRA처럼 공개 접근이 전제된 자원은 직접 읽어도 되지만 환자 샘플 기반 FASTQ나 임상 annotation 테이블은 같은 방식으로 다루면 안 된다. 연구실 운영 문서에는 이런 차이를 문장으로 적어 둔다. 어떤 데이터가 공개용인지, 어떤 데이터가 내부 분석 전용인지, 어떤 결과가 외부 협업자에게 공유 가능한지를 미리 정해 두지 않으면 기술적 설정도 일관되기 어렵다.
@@ -40,9 +32,9 @@ Table 1. 유전체 클라우드 분석의 대표 비용 항목
 
 암호화도 마찬가지다. 저장 중 암호화와 전송 중 암호화는 이제 기본 운영 가정이다. 다만 누가 그 데이터에 접근할 수 있는지, 어떤 네트워크 경로를 타는지, 감사 로그를 남기는지까지 함께 설계해야 실제 보호가 된다. 민감한 임상 데이터가 포함된 프로젝트에서는 S3 버킷 정책, KMS 키 접근 권한, private network 경로, 로그 감사, 외부 공유 절차를 한 묶음으로 다룬다. 반대로 공개 데이터는 적절한 direct access를 활용해 복사와 중복 저장을 줄일 수 있다.
 
-Table 2에 데이터 등급에 따라 접근 원칙이 어떻게 달라지는지 교육용으로 정리했다. 이는 법률 자문표가 아니라 운영 감각을 잡기 위한 첫 지도다. 실제 프로젝트에서는 기관의 IRB, 계약, 데이터 사용 동의 범위, 국가별 규정이 더해질 수 있으므로 민감 데이터는 항상 기관 정책과 함께 검토한다.
+표 16-2에 데이터 등급에 따라 접근 원칙이 어떻게 달라지는지 교육용으로 정리했다. 이는 법률 자문표가 아니라 운영 감각을 잡기 위한 첫 지도다. 실제 프로젝트에서는 기관의 IRB, 계약, 데이터 사용 동의 범위, 국가별 규정이 더해질 수 있으므로 민감 데이터는 항상 기관 정책과 함께 검토한다.
 
-Table 2. 데이터 등급별 기본 접근 원칙
+**표 16-2. 데이터 등급별 기본 접근 원칙.**
 
 | 데이터 유형 | 대표 예시 | 기본 원칙 |
 |---|---|---|
@@ -52,6 +44,8 @@ Table 2. 데이터 등급별 기본 접근 원칙
 
 그래서 하이브리드 클라우드도 여전히 쓰인다. 법적 또는 네트워크 제약이 큰 데이터는 기관 내부에 두고, 공개 데이터 활용과 대규모 병렬 계산은 AWS에서 수행하는 혼합 구조가 현실적일 수 있다. 데이터 등급과 권한 모델도 그 위치 선택에 맞춘다.
 
+---
+
 ## 컨테이너와 환경 고정
 
 같은 결과를 다시 얻으려면 최소한 워크플로 정의, 컨테이너 이미지, 입력 파라미터, 참조 유전체 버전, annotation 자원 버전, 실행 시점의 서비스 설정을 함께 고정한다. 스크립트 파일만 공유하는 방식은 종종 "무엇을 실행했는가"는 남겨도 "어떤 환경에서 실행했는가"를 충분히 남기지 못한다. 그래서 WDL, CWL, Nextflow 같은 workflow language를 쓴다. 이들은 파이프라인의 논리뿐 아니라 실행 단위와 입력, 출력, 의존성을 더 명시적으로 표현하게 만든다.
@@ -59,6 +53,8 @@ Table 2. 데이터 등급별 기본 접근 원칙
 AWS HealthOmics의 private workflow 기능은 이런 관점에서 유용하다. HealthOmics는 WDL, CWL, Nextflow 정의를 직접 받아들이고, workflow versioning과 call caching 같은 기능을 제공한다. workflow versioning은 "업데이트된 워크플로가 언제부터 어떤 결과를 만들었는가"를 분리해서 기록하게 해 주고, call caching은 이미 계산된 태스크 출력을 재사용해 비용을 줄이는 동시에 같은 작업을 불필요하게 반복하지 않게 해 준다. 이 기능들은 재현성을 운영 습관으로 끌어올리는 장치다.
 
 `latest` 같은 느슨한 태그는 나중에 같은 이름이 다른 이미지를 가리킬 수 있다. 따라서 재현성을 정말 중요하게 생각한다면 이미지 digest, workflow definition 버전, parameter JSON, reference build, annotation database 버전을 함께 남긴다. 오믹스 분석에서는 GRCh37과 GRCh38의 차이만으로도 결과 해석이 크게 달라질 수 있고, ClinVar나 VEP annotation release 차이도 의미 있는 변화를 일으킨다. 결국 재현 가능한 분석은 "같은 문맥을 다시 구성할 수 있다"는 뜻이다.
+
+---
 
 ## 동등성 검증과 provenance 남기기
 
@@ -68,9 +64,9 @@ AWS HealthOmics의 private workflow 기능은 이런 관점에서 유용하다. 
 
 또한 바이트 수준 동일성과 과학적 동일성을 구분하는 감각도 필요하다. AWS HealthOmics storage 문서는 imported file과 exported file 사이에 bitwise equivalence가 항상 보존되지는 않을 수 있지만, HealthOmics ETag와 provenance metadata를 통해 read set의 semantic identity를 유지한다고 설명한다. 즉 과학적으로 같은 read set을 가리키는 정보와, 압축 방식이나 내부 표현 때문에 바이트가 정확히 일치하는지는 다른 문제다. 따라서 provenance는 그 데이터가 어디서 왔고 어떤 의미적 동일성을 가지는지 남기는 일이다.
 
-Table 3에 최소한 남겨 두어야 할 provenance 항목을 정리했다. 이 목록이 이상적인 표준은 아니지만, 여기의 절반만 충실히 남겨도 재현성과 협업 품질은 크게 좋아진다.
+표 16-3에 최소한 남겨 두어야 할 provenance 항목을 정리했다. 이 목록이 이상적인 표준은 아니지만, 여기의 절반만 충실히 남겨도 재현성과 협업 품질은 크게 좋아진다.
 
-Table 3. 재현성을 위한 최소 provenance 기록
+**표 16-3. 재현성을 위한 최소 provenance 기록.**
 
 | 항목 | 예시 | 남기는 이유 |
 |---|---|---|
@@ -82,13 +78,15 @@ Table 3. 재현성을 위한 최소 provenance 기록
 | 참조 자원 | reference build, annotation release | 해석 차이의 원인을 추적하기 위해 |
 | 동등성 검증 결과 | metrics diff, concordance summary | 새 환경 전환 시 결과 보존을 확인하기 위해 |
 
+---
+
 ## 연구실 운영 규칙 만들기
 
 좋은 운영 규칙은 같은 실수를 반복하지 않게 해 주는 압축된 기록이다. 특히 학생과 포닥이 자주 바뀌는 연구실에서는 "다음 사람도 같은 방식으로 할 수 있게 만드는 규칙"이 곧 생산성이다. 이런 규칙은 짧고 반복 가능할수록 좋다.
 
 예를 들어 다음과 같은 다섯 가지 원칙만 지켜도 연구실 운영 품질은 눈에 띄게 좋아진다. 첫째, 모든 실행에는 manifest와 parameter file을 남긴다. 둘째, 원본 경로와 결과 경로를 섞지 않는다. 셋째, 태그 없는 주요 리소스는 만들지 않는다. 넷째, 30분 이상 걸리는 batch workload는 resume, retry, checkpoint 전략을 함께 설계한다. 다섯째, 로그 retention과 storage lifecycle을 기본값으로 명시한다. 이 다섯 가지는 비용을 줄이기 위한 규칙이면서 동시에 보안을 돕고, 재현성도 높이는 규칙이다.
 
-Table 4. 연구실 운영 규칙의 첫 버전
+**표 16-4. 연구실 운영 규칙의 첫 버전.**
 
 | 규칙 | 이유 | 최소 구현 |
 |---|---|---|
@@ -99,33 +97,3 @@ Table 4. 연구실 운영 규칙의 첫 버전
 | retention 명시 | 로그와 중간 산물의 무한 축적을 막기 위해 | log group retention과 lifecycle rule을 프로젝트 시작 시 설정 |
 
 같은 데이터를 오래 두고, 아무나 접근하게 하고, 실행 문맥을 남기지 않으면 결국 비용, 보안, 재현성이 모두 동시에 나빠진다. 반대로 최소 권한, 표준 경로, 버전 고정, provenance 기록, lifecycle 설계를 초반부터 습관으로 만들면 셋 모두가 함께 좋아진다. 클라우드 운영은 이 요소들이 서로 얽혀 있어서 어렵다. 이 얽힘을 이해하는 순간 연구자는 비로소 "서비스를 쓰는 사람"에서 "연구 인프라를 설계하는 사람"으로 한 단계 올라간다.
-
-## 핵심 개념 정리
-
-- 클라우드 비용은 compute와 저장, 이동, 요청, 반복 실행이 함께 만드는 구조다.
-- 보안은 데이터 등급에 맞는 권한 모델을 설계하는 일이다.
-- 재현성에는 컨테이너, workflow version, parameter, reference, provenance 기록이 모두 필요하다.
-- 동등성 검증은 재현성의 마지막 단계이며, 환경 전환 시 결과가 실제로 유지되는지 확인하게 해 준다.
-
-## 복습 질문
-
-1. 왜 오믹스 분석에서는 compute 비용보다 저장과 전송과 재실행 비용이 더 크게 문제 될 수 있는가?
-2. 민감한 임상 데이터와 공개 참조 데이터는 왜 같은 권한 모델로 다루면 안 되는가?
-3. 컨테이너를 사용하고도 재현성이 부족해질 수 있는 이유를 provenance 관점에서 설명해 보라.
-
-## Further Reading
-
-- AWS. [IAM best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html).
-- AWS HPC Blog. [Evaluating next-generation cloud compute for large-scale genomic processing](https://aws.amazon.com/blogs/hpc/evaluating-next-generation-cloud-compute-for-large-scale-genomic-processing/).
-- Strozzi et al. [Scalable Workflows and Reproducible Data Analysis for Genomics](https://pubmed.ncbi.nlm.nih.gov/31278683/).
-
-## References
-
-- AWS. 2026a. [IAM best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html).
-- AWS. 2026b. [HealthOmics storage](https://docs.aws.amazon.com/omics/latest/dev/sequence-stores.html).
-- AWS. 2026c. [Private workflows in HealthOmics](https://docs.aws.amazon.com/omics/latest/dev/private-workflows.html).
-- AWS. 2026d. [Amazon S3 storage classes overview](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html).
-- AWS Batch. 2026. [Use Amazon EC2 Spot best practices for AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice6.html).
-- AWS HPC Blog. 2026. [Evaluating next-generation cloud compute for large-scale genomic processing](https://aws.amazon.com/blogs/hpc/evaluating-next-generation-cloud-compute-for-large-scale-genomic-processing/).
-- AWS Industries Blog. 2023. [Secure your genomic workflows and data with AWS HealthOmics](https://aws.amazon.com/blogs/industries/secure-your-genomic-workflows-and-data-with-aws-healthomics/).
-- Strozzi F, Janssen R, Wurmus R, et al. 2019. [Scalable Workflows and Reproducible Data Analysis for Genomics](https://pubmed.ncbi.nlm.nih.gov/31278683/).
