@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gnomAD의 새 버전이 나올 때마다 늘어나는 전송량</title>
+</head>
+<body>
+<noscript><img src="ch03-copy-or-read.png" alt="전체 VCF를 내려받은 연구실의 디스크에는 세 버전이 쌓이고, PCSK9 구간만 조회한 연구실의 디스크는 거의 비어 있다" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 3장. gnomAD를 내려받는 연구실과 S3에서 읽는 연구실.
+ *
+ * gnomAD 버킷에 v4.0, v4.1, v4.1.1이 차례로 올라온다. 한 연구실은 그때마다 VCF 전체를 받아 디스크에 쌓고,
+ * 다른 연구실은 PCSK9 구간의 줄만 읽는다. 두 디스크의 눈금은 같다. 노란색은 지금 읽는 부분이다.
+ * 전체 크기는 버킷의 exome과 genome VCF를 더한 값, 구간 조회는 bcftools 1.25로 잰 전송량이다(2026년 12월).
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const TEAL = [45, 106, 106]
+  const HUE = [[92, 126, 178], [58, 142, 128], [150, 112, 168]]
+  const VERSIONS = [
+    { name: 'v4.0', date: '2023년 11월', gb: 1195.17, mb: 16.6 },
+    { name: 'v4.1', date: '2024년 4월', gb: 761.49, mb: 11.1 },
+    { name: 'v4.1.1', date: '2026년 3월', gb: 764.89, mb: 11.2 },
+  ]
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+
+  // 시각(초). 버전 하나가 EACH초를 쓴다.
+  const EACH = 9
+  const NEW = 0.2 // 새 버전이 버킷에 올라온다
+  const READ = 1.6 // 구간을 읽기 시작한다
+  const DONE = 3.6 // 구간 조회가 끝난다
+  const FULL = 8.2 // 전체 전송이 끝난다
+  const END = 31
+  const SHEETS = 26 // 전송 중에 날아가는 장 수
+  const FULL_GB = 3000 // 디스크 그림의 눈금
+
+  let P
+
+  function setup(view) {
+    const { narrow } = view
+    const random = seeded(3)
+    const W = narrow ? 350 : 722
+    const H = narrow ? 640 : 440
+    const jitter = Array.from({ length: SHEETS }, () => [random() - 0.5, random() - 0.5, random() - 0.5])
+    if (narrow) {
+      P = {
+        W, H, narrow, jitter,
+        bucket: [10, 12, 330, 196],
+        doc: [24, 54, 172, 142],
+        info: [226, 72],
+        labs: [[10, 266, 160, 362], [180, 266, 160, 362]],
+        files: [0, 16], // 연구실 안에서 파일을 놓는 곳
+        slot: 46,
+        file: [36, 44],
+        disk: [24, 168, 112, 178],
+        count: [14, 138],
+        title: ['전체 파일을', '내려받는 연구실', '필요한 구간만', '읽는 연구실'],
+      }
+    } else {
+      P = {
+        W, H, narrow, jitter,
+        bucket: [14, 14, 200, 412],
+        doc: [40, 104, 148, 298],
+        info: [40, 62],
+        labs: [[340, 14, 368, 199], [340, 227, 368, 199]],
+        files: [18, 138],
+        slot: 62,
+        file: [44, 54],
+        disk: [234, 38, 116, 146],
+        count: [18, 66],
+        title: ['전체 파일을 내려받는 연구실', '', '필요한 구간만 읽는 연구실', ''],
+      }
+    }
+  }
+
+  /* ---- 그리는 도구 ---- */
+
+  function text(pen, x, y, str, alpha, { size = 12, weight = 400, align = 'left', color = INK } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+  function paper(pen, x, y, w, h, r, blur = 9) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.22)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = 2.5
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.18)'
+    pen.lineWidth = 0.7
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.stroke()
+  }
+  const LONG = [0.95, 0.7, 0.86, 0.62, 0.92, 0.78, 0.68, 0.9, 0.74]
+  function lines(pen, x, y, w, n, step, color, thick = 2) {
+    pen.fillStyle = color
+    for (let i = 0; i < n; i++) pen.fillRect(x, y + step * i, w * LONG[i % LONG.length], thick)
+  }
+
+  /** 버킷에 있는 VCF. 가운데의 몇 줄이 PCSK9 구간이다. */
+  const ROW = 8
+  function gene() {
+    const [, y, , h] = P.doc
+    const rows = Math.floor((h - 40) / ROW)
+    const from = Math.floor(rows * 0.52)
+    return { rows, from, n: 4, top: y + 34 + from * ROW }
+  }
+  function source(pen, k, time, t) {
+    const [x, y, w, h] = P.doc
+    const come = k < 2 && t >= EACH ? 1 - phase(t, EACH, EACH + 0.4) : k === 0 ? phase(t, NEW, NEW + 0.6) : phase(t, 0.45, 1.05)
+    const v = VERSIONS[k]
+    pen.save()
+    pen.globalAlpha = come
+    pen.translate(0, -26 * (1 - come))
+    for (const s of [2, 1]) paper(pen, x + 5 * s, y - 5 * s, w, h, 2, 4)
+    paper(pen, x, y, w, h, 2, 10)
+    text(pen, x + 10, y + 20, 'exome, genome VCF', 1, { size: 11, weight: 600 })
+    const { rows, from, n, top } = gene()
+    const lit = phase(t, READ - 0.6, READ - 0.2) * (1 - phase(t, DONE, DONE + 0.6))
+    if (lit > 0) {
+      pen.fillStyle = rgba(MARK, 0.9 * lit)
+      pen.fillRect(x + 5, top - 4, w - 10, n * ROW + 3)
+    }
+    const all = phase(t, READ - 0.2, READ + 0.2) * (1 - phase(t, FULL - 0.3, FULL))
+    for (let i = 0; i < rows; i++) {
+      const mine = i >= from && i < from + n
+      pen.fillStyle = mine ? rgba(HUE[k], 1) : rgba(INK, 0.3)
+      pen.fillRect(x + 10, y + 34 + i * ROW, (w - 20) * LONG[i % LONG.length], 2.4)
+    }
+    if (all > 0) {
+      // 전체를 처음부터 끝까지 읽는 막대
+      const at = clamp((t - READ) / (FULL - READ - 0.3))
+      pen.fillStyle = rgba(TEAL, 0.75 * all)
+      pen.fillRect(x + w - 5, y + 30, 3, (h - 40) * at)
+    }
+    pen.restore()
+    const [ix, iy] = P.info
+    text(pen, ix, iy, v.name, come, { size: 19, weight: 600, color: HUE[k] })
+    if (P.narrow) text(pen, ix, iy + 20, v.date, come, { size: 12 })
+    else text(pen, ix + 148, iy, v.date, come, { size: 12, align: 'right' })
+    const label = Math.max(lit, k === 2 ? phase(t, FULL, FULL + 0.6) : 0) // 완성 그림에는 이름표를 둔다
+    if (P.narrow) text(pen, x + w + 18, top + 17, 'PCSK9 구간', label, { size: 11.5, weight: 600 })
+    else if (label > 0) {
+      pen.fillStyle = rgba([255, 255, 255], 0.95 * label)
+      pen.fillRect(x + w - 74, top - 22, 66, 17)
+      text(pen, x + w - 12, top - 9, 'PCSK9 구간', label, { size: 11.5, weight: 600, align: 'right' })
+    }
+  }
+
+  /** 디스크. 두 연구실의 눈금이 같다. */
+  const DISK_TOP = 9
+  function disk(pen, lab, used) {
+    const [lx, ly] = P.labs[lab]
+    const [dx, dy, w, h] = P.disk
+    const x = lx + dx
+    const y = ly + dy
+    const body = () => {
+      pen.beginPath()
+      pen.moveTo(x, y + DISK_TOP)
+      pen.lineTo(x, y + h - DISK_TOP)
+      pen.ellipse(x + w / 2, y + h - DISK_TOP, w / 2, DISK_TOP, 0, Math.PI, 0, true)
+      pen.lineTo(x + w, y + DISK_TOP)
+      pen.ellipse(x + w / 2, y + DISK_TOP, w / 2, DISK_TOP, 0, 0, Math.PI, true)
+      pen.closePath()
+    }
+    pen.save()
+    body()
+    pen.fillStyle = '#f7f9f9'
+    pen.fill()
+    pen.clip()
+    let base = y + h
+    used.forEach((gb, k) => {
+      if (gb <= 0) return
+      const tall = ((h - DISK_TOP) * gb) / FULL_GB + (k === 0 && lab === 0 ? DISK_TOP * clamp(gb / 60) : 0)
+      pen.fillStyle = rgba(HUE[k].map((c) => 0.88 * c), 1)
+      pen.fillRect(x, base - tall, w, tall)
+      base -= tall
+      if (k < 2) {
+        pen.fillStyle = '#fff'
+        pen.fillRect(x, base, w, 0.8)
+      }
+      const show = lab === 0 ? phase(gb / VERSIONS[k].gb, 0.75, 1) : 0
+      text(pen, x + w / 2, base + tall / 2 + (k ? 4 : -1), `${VERSIONS[k].name}  ${Math.round(VERSIONS[k].gb).toLocaleString('en')} GB`, show, { size: 11.5, weight: 600, align: 'center', color: [255, 255, 255] })
+    })
+    pen.restore()
+    body()
+    pen.strokeStyle = rgba(INK, 0.7)
+    pen.lineWidth = 1.2
+    pen.stroke()
+    pen.beginPath()
+    pen.ellipse(x + w / 2, y + DISK_TOP, w / 2, DISK_TOP, 0, 0, Math.PI * 2)
+    pen.fillStyle = '#fff'
+    pen.fill()
+    pen.stroke()
+  }
+
+  /** 연구실에 있는 파일의 왼쪽 위 좌표 */
+  function slot(lab, k) {
+    const [lx, ly, lw] = P.labs[lab]
+    const [fw] = P.file
+    const start = P.narrow ? (lw - 2 * P.slot - fw) / 2 : P.files[0]
+    return [lx + start + P.slot * k, ly + P.files[1] - (P.narrow ? 0 : 18)]
+  }
+  /** 받은 파일. 전체를 받으면 여러 장, 구간만 읽으면 네 줄이다. */
+  function file(pen, lab, k, done) {
+    if (done <= 0) return
+    const [x, y] = slot(lab, k)
+    const [w, h] = P.file
+    pen.save()
+    pen.globalAlpha = Math.min(1, done * 3)
+    if (lab === 0) {
+      for (const s of [2, 1]) if (done > 0.33 * s) paper(pen, x + 2.5 * s, y - 2.5 * s, w, h, 1.5, 2)
+      paper(pen, x, y, w, h, 1.5, 4)
+      const n = Math.floor((h - 10) / 5)
+      lines(pen, x + 5, y + 7, w - 10, Math.ceil(n * done), 5, rgba(INK, 0.32), 1.6)
+    } else {
+      paper(pen, x, y, w, h, 1.5, 4)
+      lines(pen, x + 5, y + 8, w - 10, Math.ceil(4 * done), 6, rgba(HUE[k], 1), 2.2)
+    }
+    text(pen, x + w / 2, y + h + 14, VERSIONS[k].name, 1, { size: 11.5, weight: 600, align: 'center', color: HUE[k] })
+    pen.restore()
+  }
+
+  function lab(pen, i, time, used, amount) {
+    const [x, y, w, h] = P.labs[i]
+    paper(pen, x, y, w, h, 6, 8)
+    const [a, b] = P.title.slice(2 * i, 2 * i + 2)
+    if (P.narrow) {
+      text(pen, x + 14, y + 100, a, 1, { size: 12.5, weight: 600 })
+      text(pen, x + 14, y + 117, b, 1, { size: 12.5, weight: 600 })
+    } else text(pen, x + 18, y + 25, a, 1, { size: 13.5, weight: 600 })
+    const [cx, cy] = P.count
+    if (P.narrow) text(pen, x + cx, y + cy + 12, amount, 1, { size: 21, weight: 600, color: TEAL })
+    else {
+      text(pen, x + cx, y + cy - 18, '받은 양', 0.85, { size: 11.5 })
+      text(pen, x + cx, y + cy + 12, amount, 1, { size: 26, weight: 600, color: TEAL })
+    }
+    disk(pen, i, used)
+  }
+
+  /* ---- 전송 ---- */
+
+  function way(from, to, t) {
+    const e = t
+    if (P.narrow) return [mix(from[0], to[0], phase(t, 0, 1)), mix(from[1], to[1], e)]
+    return [mix(from[0], to[0], e), mix(from[1], to[1], phase(t, 0, 1))]
+  }
+  function stream(pen, k, t) {
+    const [x, y, w, h] = P.doc
+    const { top, n } = gene()
+    const [fw, fh] = P.file
+    // 전체 파일: 문서의 위에서 아래까지 모든 장이 차례로 건너간다.
+    const to = P.narrow ? slot(0, k) : [P.labs[0][0] - fw - 2, slot(0, k)[1]]
+    for (let i = 0; i < SHEETS; i++) {
+      const start = READ + ((FULL - READ - 1.5) * i) / (SHEETS - 1)
+      const p = (t - start) / 1.5
+      if (p <= 0 || p >= 1) continue
+      const at = i / (SHEETS - 1)
+      const from = P.narrow ? [x + 6 + 40 * at, y + h - 20] : [x + w - 24, y + 24 + (h * 0.42) * at]
+      const [px, py] = way(from, to, p)
+      const [jx, jy, jr] = P.jitter[i]
+      const bump = Math.sin(Math.PI * p)
+      pen.save()
+      pen.globalAlpha = Math.min(1, 8 * p, 8 * (1 - p))
+      pen.translate(px + fw / 2 + 14 * jx * bump, py + fh / 2 + 22 * jy * bump)
+      pen.rotate(0.35 * jr * bump)
+      const s = mix(0.72, 0.9, p)
+      pen.scale(s, s)
+      paper(pen, -fw / 2, -fh / 2, fw, fh, 1.5, 5)
+      lines(pen, -fw / 2 + 5, -fh / 2 + 8, fw - 10, 6, 6, rgba(INK, 0.36), 1.8)
+      pen.restore()
+    }
+    // 구간 조회: PCSK9 네 줄만 건너간다.
+    const goal = slot(1, k)
+    for (let i = 0; i < n; i++) {
+      const p = (t - READ - 0.22 * i) / 1.25
+      if (p <= 0 || p >= 1) continue
+      const [px, py] = way([x + (P.narrow ? 60 : 10), top + ROW * i], [goal[0] + 5, goal[1] + 8 + 6 * i], p)
+      const e = phase(p, 0, 1)
+      pen.fillStyle = rgba(MARK, 0.95)
+      pen.fillRect(px - 3, py - 3, mix(w - 14, fw - 4, e) * LONG[i] + 6, 8.4)
+      pen.fillStyle = rgba(HUE[k], 1)
+      pen.fillRect(px, py, mix(w - 20, fw - 10, e) * LONG[i], 2.4)
+    }
+  }
+
+  /* ---- 장면 ---- */
+
+  const at = (time) => {
+    const k = Math.min(2, Math.floor(time / EACH))
+    return [k, time - EACH * k]
+  }
+  const whole = (time, k) => clamp((time - EACH * k - READ - 0.9) / (FULL - READ - 0.9))
+  const part = (time, k) => clamp((time - EACH * k - READ - 0.9) / (DONE - READ - 0.9))
+
+  function paint(pen, time) {
+    const { W, H, bucket } = P
+    const [k, t] = at(time)
+    pen.globalAlpha = 1
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    pen.fillStyle = 'rgba(255,255,255,0.55)'
+    pen.beginPath()
+    pen.roundRect(...bucket, 10)
+    pen.fill()
+    pen.strokeStyle = rgba(TEAL, 0.5)
+    pen.lineWidth = 1.2
+    pen.stroke()
+    text(pen, bucket[0] + (P.narrow ? 18 : 26), bucket[1] + 24, 'gnomAD의 S3 버킷', 1, { size: 13.5, weight: 600, color: TEAL })
+    // 앞 버전이 사라진 뒤 새 버전이 올라온다.
+    if (k && t < 0.4) source(pen, k - 1, time, EACH + t)
+    else source(pen, k, time, t)
+
+    const gb = VERSIONS.map((v, i) => v.gb * whole(time, i))
+    const mb = VERSIONS.map((v, i) => v.mb * part(time, i))
+    const sum = (list) => list.reduce((a, b) => a + b, 0)
+    lab(pen, 0, time, gb, `${Math.floor(sum(gb)).toLocaleString('en')} GB`)
+    lab(pen, 1, time, mb.map((v) => v / 1000), `${sum(mb).toFixed(1)} MB`)
+    for (let i = 0; i <= k; i++) {
+      file(pen, 0, i, whole(time, i))
+      file(pen, 1, i, part(time, i))
+    }
+    stream(pen, k, t)
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 640] : [722, 440]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint,
+    caption(time) {
+      const [k, t] = at(time)
+      const v = VERSIONS[k]
+      const size = Math.round(v.gb).toLocaleString('en')
+      if (time >= EACH * 2 + FULL + 0.3) return '세 버전을 모두 내려받은 연구실은 약 2.7 TB, PCSK9 구간만 조회한 연구실은 약 39 MB를 전송했다. 두 디스크 그림의 눈금은 같다.'
+      if (t < READ - 0.4) return k ? `새 버전 ${v.name}이 버킷에 올라온다. 두 연구실이 새 파일을 읽는다.` : `gnomAD ${v.name}이 버킷에 올라온다. 두 연구실이 같은 파일을 읽는다.`
+      if (t < DONE + 0.6) return `아래 연구실은 PCSK9 구간의 exome 변이만 읽는다. 전송량은 ${v.mb.toFixed(1)} MB다.`.replace('아래', P.narrow ? '오른쪽' : '아래')
+      return `${P.narrow ? '왼쪽' : '위'} 연구실은 exome과 genome VCF ${size} GB를 모두 받을 때까지 전송을 계속한다.`
+    },
+    alt: () =>
+      'gnomAD v4.0, v4.1, v4.1.1이 차례로 S3 버킷에 올라온다. 한 연구실은 그때마다 전체 VCF를 내려받아 디스크에 1,195 GB, 761 GB, 765 GB를 쌓는다. 다른 연구실은 PCSK9 구간의 줄만 읽어 세 버전에서 모두 39 MB를 받는다.',
+  })
+})()
+</script>
+</body>
+</html>
