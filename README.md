@@ -2,7 +2,9 @@
 
 저자: [안준용 (Joon-Yong An), 고려대학교 보건과학대학 바이오시스템의과학부](https://joonanlab.github.io/team/)
 
-*최초 작성: 2026년 4월 17일 | 마지막 수정: 2026년 12월 25일*
+*마지막 수정: 2026년 12월 25일*
+
+![AI와 오믹스 연구를 위한 AWS 클라우드 컴퓨팅 표지](assets/cloud-computing-ai-omics-cover.png)
 
 ---
 
