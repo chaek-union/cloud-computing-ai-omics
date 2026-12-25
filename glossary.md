@@ -8,40 +8,56 @@
 
 | 용어 | 정의 |
 |---|---|
-| Region | AWS가 서비스하는 물리적 지리 영역. 같은 리전 안에 두면 비용과 지연이 작다. |
+| Region | AWS가 데이터센터를 운영하는 지리적 영역. 데이터와 계산을 같은 리전에 두면 전송 비용과 지연이 작다. |
 | Availability Zone (AZ) | 한 리전 안에서 전력, 네트워크가 분리된 데이터센터 묶음. |
 | EC2 (Elastic Compute Cloud) | 원하는 크기의 가상 서버를 필요할 때 켜는 계산 서비스. |
-| S3 (Simple Storage Service) | 파일이 아닌 객체(object)로 데이터를 저장하는 클라우드 저장소. |
-| EBS (Elastic Block Store) | EC2 인스턴스에 붙는 블록 스토리지. 운영체제 디스크, 임시 작업 공간에 적합. |
-| FSx for Lustre | 고성능 POSIX 공유 파일시스템. S3와 연동해 대규모 scratch 용도로 쓴다. |
-| IAM User | 사람 혹은 프로그램적 주체에 발급되는 자격 증명 단위. |
-| IAM Role | 실행 주체(인스턴스, 서비스 등)에 일시적 권한을 부여하는 방식. 액세스 키를 코드에 박는 대신 쓴다. |
-| VPC | AWS 계정 안의 가상 네트워크. 서브넷, 라우팅, VPC endpoint를 포함한다. |
-| VPC Endpoint | 인터넷을 거치지 않고 AWS 서비스(S3 등)에 접근하는 내부 통로. |
-| Spot Instance | 여유 자원을 할인가로 쓰는 EC2. 2분 interruption notice 후 회수될 수 있다. |
-| Batch | 대규모 잡을 큐에 넣고 EC2/Fargate에서 실행시키는 관리형 서비스. |
-| Lambda | 이벤트에 반응해 짧게 돌아가는 서버리스 함수 실행 환경. |
-| EMR | Spark, Hadoop 같은 분산 프레임워크를 AWS에서 관리형으로 돌리는 플랫폼. |
-| HealthOmics | 유전체, 오믹스 전용 storage, workflow, analytics를 묶은 AWS 서비스. |
-| SageMaker (SageMaker AI) | 머신러닝 모델 학습과 배포를 위한 통합 서비스. 2024년 12월 `SageMaker AI`로 개명. |
-| Bedrock | foundation model(Claude 등)을 AWS 계정 안에서 호출, 관리하는 운영 계층. |
-| AgentCore | Bedrock 위에서 도구 사용, 질의 orchestration을 담당하는 응용 계층. |
-| Athena | S3 위의 데이터를 SQL로 질의하는 서버리스 쿼리 서비스. |
-| Glue (Data Catalog) | S3 위 데이터의 스키마와 테이블 메타데이터를 관리하는 카탈로그. |
+| vCPU | 인스턴스가 제공하는 가상 CPU. 인스턴스 크기와 계정 한도를 세는 단위다. |
+| Instance store | 인스턴스가 있는 서버에 달린 로컬 디스크. 인스턴스를 중지하거나 종료하면 데이터가 없어진다. |
+| S3 (Simple Storage Service) | 데이터를 객체(object)로 저장하고 키로 찾는 저장 서비스. 객체는 버킷에 담는다. |
+| EBS (Elastic Block Store) | EC2 인스턴스에 연결해 디스크처럼 쓰는 블록 스토리지. 운영체제와 작업 파일을 둔다. |
+| FSx for Lustre | 여러 서버가 함께 쓰는 고성능 공유 파일시스템. S3 버킷과 연결할 수 있다. |
+| IAM User | 한 사람이나 프로그램을 나타내며 장기 자격 증명을 가질 수 있는 IAM의 주체. |
+| IAM Role | 사람, 인스턴스, 서비스가 필요할 때 맡아 임시 자격 증명을 받는 권한 묶음. 코드에 액세스 키를 적지 않아도 된다. |
+| 신뢰 정책 / 권한 정책 | 신뢰 정책은 누가 Role을 맡을 수 있는지, 권한 정책은 Role로 무엇을 할 수 있는지 정한다. |
+| ARN (Amazon Resource Name) | AWS 자원 하나를 가리키는 고유한 이름. |
+| VPC | AWS 계정 안에 만드는 가상 네트워크. 서브넷과 라우팅을 직접 정한다. |
+| VPC Endpoint | 인터넷을 거치지 않고 VPC에서 S3 같은 AWS 서비스에 접근하는 연결. |
+| Spot Instance | AWS의 남는 용량을 할인된 요금으로 쓰는 EC2 인스턴스. AWS가 용량이 필요하면 중단하며, 보통 2분 전에 알린다. |
+| 온디맨드 요금 | 약정 없이 쓴 시간만큼 내는 기본 요금. |
+| Quota | 계정과 리전마다 정해진 자원 사용 한도. 늘리려면 AWS에 신청한다. |
+| Batch | 작업을 대기열에 넣으면 EC2나 Fargate에서 컨테이너로 실행하는 관리형 서비스. |
+| 작업 정의 / 작업 대기열 / 컴퓨팅 환경 | AWS Batch의 구성 요소. 각각 실행할 이미지와 명령, 제출한 작업의 대기 순서, 작업을 실행할 인스턴스의 종류와 한도를 정한다. |
+| Lambda | 이벤트가 생기면 짧은 함수를 실행하는 서비스. 서버를 관리하지 않는다. |
+| EventBridge | AWS 서비스에서 생긴 이벤트를 받아 정한 대상으로 보내는 서비스. |
+| SNS | 이메일 같은 경로로 알림을 보내는 서비스. |
+| EMR | Spark와 Hadoop 같은 분산 처리 프레임워크를 실행하는 관리형 서비스. |
+| HealthOmics | 오믹스 데이터의 저장과 워크플로 실행을 위한 AWS 서비스. 서울 리전에서는 워크플로만 쓸 수 있다. 분석용 variant store와 annotation store는 2025년 11월 7일부터 신규 고객을 받지 않는다. |
+| Sequence store / read set | HealthOmics에서 시퀀싱 리드를 보관하는 저장소와, 한 번 등록한 리드 파일 묶음. |
+| Run / task | HealthOmics가 워크플로를 한 번 실행한 단위와, 그 안에서 실행된 단계 하나. |
+| SageMaker AI | 머신러닝 모델을 학습하고 배포하는 서비스. 2024년 12월에 SageMaker에서 이름이 바뀌었고, Amazon SageMaker는 데이터와 AI를 묶은 통합 플랫폼의 이름이 되었다. |
+| Bedrock | Claude를 비롯한 foundation model을 AWS 계정에서 API로 호출하는 서비스. |
+| AgentCore | AI 에이전트를 배포하고 도구 연결, 권한, 기록을 관리하는 Bedrock의 서비스. |
+| Athena | S3에 있는 데이터를 SQL로 질의하는 서비스. 서버를 관리하지 않는다. |
+| Glue (Data Catalog) | S3에 있는 데이터의 스키마와 테이블 정보를 등록하는 카탈로그. |
 | DataSync | 온프레미스, 다른 클라우드, 시퀀싱 센터에서 AWS로 데이터를 옮기는 관리형 서비스. |
 | ECR | 컨테이너 이미지를 저장, 배포하는 AWS 레지스트리. |
 | ECS / Fargate | 컨테이너 실행 서비스. Fargate는 인스턴스를 직접 관리하지 않는 형태. |
 | EKS | AWS에서 관리형으로 돌리는 Kubernetes. |
-| ParallelCluster | Slurm/HPC 스타일 클러스터를 AWS에서 간편하게 띄우는 도구. |
-| Step Functions | 여러 서비스의 실행 흐름을 상태 기계(state machine)로 엮는 오케스트레이션. |
+| ParallelCluster | Slurm 클러스터를 AWS에 만드는 오픈소스 도구. 만든 클러스터는 사용자가 관리한다. |
+| AWS PCS (Parallel Computing Service) | AWS가 Slurm 제어 서버를 관리하는 클러스터 서비스. |
+| Step Functions | 여러 서비스의 실행 순서와 조건을 정해 차례로 실행하는 서비스. |
 | MWAA | AWS가 관리하는 Apache Airflow 환경. |
-| CloudWatch | 로그, 메트릭, 이벤트를 수집, 조회하는 관측 서비스. |
-| S3 Tables | 트랜잭션, 스키마가 관리되는 S3 기반 Iceberg 테이블 스토리지. |
-| Quick (Amazon Q / QuickSight) | 자연어, 시각화 기반 분석 인터페이스 계열. |
-| Mountpoint for Amazon S3 | AWS 공식 S3 FUSE 마운트 도구. 읽기 전용과 append 위주. |
-| S3 Intelligent-Tiering | 접근 빈도에 따라 S3 스토리지 계층을 자동 조정하는 저장 클래스. |
-| S3 Glacier | 장기 보관용 저비용 S3 스토리지 계층. |
-| Lifecycle rule | S3 객체의 전이, 삭제 규칙. incomplete multipart upload 정리에도 쓴다. |
+| CloudWatch | 로그와 지표를 모으고 조회하며 알림을 보내는 서비스. |
+| CloudTrail | 누가 언제 어떤 AWS API를 호출했는지 기록하는 서비스. S3 객체를 읽고 쓴 기록은 따로 켜야 한다. |
+| S3 Tables | Iceberg 테이블을 저장하고 관리하는 전용 S3 버킷. |
+| AWS Quick | 데이터를 그래프로 보고 자연어로 질문하는 분석 서비스. Amazon QuickSight에서 이어졌고 대시보드 기능은 AWS Quick Sight다. |
+| Mountpoint for Amazon S3 | S3 버킷을 폴더처럼 연결하는 AWS의 도구. 파일을 읽고 새 파일을 차례로 쓰는 데 맞는다. |
+| FUSE | 사용자 프로그램이 파일시스템을 제공하게 하는 리눅스 기능. S3 마운트 도구가 사용한다. |
+| 범용 버킷 / 디렉터리 버킷 | S3 버킷의 두 유형. 디렉터리 버킷은 S3 Express One Zone에서 쓰며 객체 이름 바꾸기를 지원한다. |
+| Prefix | S3 객체 키의 앞부분. 폴더처럼 객체를 묶어 조회하거나 권한을 줄 때 쓴다. |
+| S3 Intelligent-Tiering | 접근 빈도에 따라 객체를 요금이 다른 계층으로 자동으로 옮기는 스토리지 클래스. |
+| S3 Glacier | 오래 보관할 데이터를 위한 스토리지 클래스 묶음. Flexible Retrieval과 Deep Archive는 읽기 전에 복원해야 한다. |
+| Lifecycle rule | S3 객체를 다른 스토리지 클래스로 옮기거나 지우는 시점을 정하는 규칙. |
 
 ---
 
@@ -49,24 +65,28 @@
 
 | 용어 | 정의 |
 |---|---|
-| WGS (Whole-Genome Sequencing) | 한 사람의 전체 유전체를 읽는 시퀀싱. 한 명당 수십~수백 GB 규모. |
+| WGS (Whole-Genome Sequencing) | 한 사람의 유전체 전체를 읽는 시퀀싱. 원본과 분석 파일을 합치면 한 명에 수백 GB가 되기도 한다. |
 | WES (Whole-Exome Sequencing) | 단백질 코딩 영역을 집중해 읽는 시퀀싱. |
-| FASTQ | 시퀀싱 원시 리드와 품질값을 담은 텍스트 포맷. |
-| BAM / CRAM | 정렬된 리드를 담는 이진 포맷. CRAM은 참조 기반 압축으로 더 작다. |
-| VCF | 변이(variant)를 기록하는 표준 텍스트 포맷. |
-| BGZF | BAM/CRAM/VCF에 쓰이는 블록 기반 gzip 변형. 랜덤 접근을 가능하게 한다. |
-| Variant calling | 정렬 결과에서 변이를 호출하는 단계. |
-| Joint genotyping | 여러 샘플의 중간 산물(g.vcf 등)을 합쳐 cohort 수준에서 변이를 재호출하는 단계. |
+| FASTQ | 시퀀싱한 리드의 염기서열과 품질값을 담은 텍스트 형식. |
+| BAM / CRAM | 정렬한 리드를 담는 이진 형식. CRAM은 참조 서열을 이용해 더 작게 압축한다. |
+| VCF | 변이의 위치, allele, 샘플별 genotype을 적는 텍스트 형식. |
+| gVCF | 변이가 없는 구간의 정보까지 담은 VCF. joint genotyping의 입력으로 쓴다. |
+| BGZF | 작은 블록으로 나눠 압축한 gzip 형식. BAM, BCF, `.vcf.gz`에 쓰이며 필요한 블록만 풀 수 있다. CRAM은 쓰지 않는다. |
+| Virtual offset | BGZF 파일에서 블록의 위치와 블록 안의 위치를 합쳐 적은 64비트 값. |
+| BAI / CSI / TBI / CRAI | 유전체 좌표를 파일 위치로 바꾸는 인덱스. BAI는 BAM, TBI는 `.vcf.gz`, CRAI는 CRAM에 쓰고 CSI는 BAM과 변이 파일에 쓴다. |
+| 바이트 범위 요청 | 객체의 일부 바이트만 받는 요청. 인덱스와 함께 쓰면 필요한 구간만 읽을 수 있다. |
+| Variant calling | 정렬한 리드에서 변이의 위치와 genotype을 정하는 분석. |
+| Joint genotyping | 여러 샘플의 gVCF를 합쳐 코호트 전체에서 genotype을 정하는 분석. |
 | VEP (Variant Effect Predictor) | 변이의 기능적 효과를 예측하는 Ensembl 도구. |
 | ClinVar | 변이의 임상적 의미를 공유하는 NIH 공개 데이터베이스. |
-| Pathogenic variant | 질병과 인과적 연관이 확립된 변이. |
-| Allele frequency (AF) / Allele number (AN) | 코호트에서 대립유전자가 관찰된 비율과 전체 수. |
-| Multiallelic site | 한 위치에 여러 대립유전자가 있는 경우. |
-| Burden test | 유전자 단위로 rare variant의 누적 효과를 검정하는 방법. |
-| gnomAD | Broad Institute가 관리하는 대규모 인구 변이 빈도 참조 데이터. |
+| Pathogenic variant | 질병을 일으킨다고 판단할 근거가 충분한 변이. ACMG/AMP의 분류 용어다. |
+| Allele frequency (AF) / Allele number (AN) | AN은 genotype을 확인한 allele의 전체 수이고, AF는 그 가운데 해당 allele의 비율이다. |
+| Multiallelic site | 한 위치에서 alternate allele이 둘 이상 관찰된 경우. |
+| Burden test | 한 유전자의 rare variant를 묶어 표현형과의 연관을 검정하는 방법. |
+| gnomAD | 여러 연구의 엑솜과 유전체를 모아 allele frequency를 제공하는 공개 데이터베이스. |
 | SRA (Sequence Read Archive) | NCBI가 관리하는 공개 시퀀싱 원시 데이터 저장소. |
 | DRAGEN | Illumina의 FPGA 가속 유전체 분석 파이프라인. |
-| Manifest | 분석에 들어가는 입력 파일의 경로, 메타데이터 목록 파일. |
+| Manifest | 분석할 파일의 경로와 샘플 정보를 한 줄씩 적은 목록. 여러 작업으로 나눌 때는 한 행이 작업 하나를 맡는다. Iceberg에서는 데이터 파일의 목록을 가리킨다. |
 
 ---
 
@@ -75,14 +95,17 @@
 | 용어 | 정의 |
 |---|---|
 | Spark | 분산 데이터 처리 프레임워크. EMR의 주된 실행 엔진. |
-| Parquet | 칼럼 기반 압축 저장 포맷. 대규모 질의에 유리. |
-| Iceberg | S3 등 객체 스토리지 위에서 트랜잭션과 스키마 진화를 지원하는 테이블 포맷. |
-| EMRFS | EMR이 S3를 HDFS처럼 쓰게 해 주는 파일시스템 계층. |
+| Parquet | 값을 열 단위로 저장하고 압축하는 파일 형식. 필요한 열만 읽을 수 있다. |
+| Row group / column chunk | Parquet 파일을 나눈 행 묶음과, 그 안에서 열 하나의 값을 모은 부분. |
+| Iceberg | S3에 있는 데이터 파일들을 하나의 테이블로 관리하는 형식. 행을 고치고 이전 상태를 조회할 수 있다. |
+| Snapshot | Iceberg 테이블의 한 시점 상태. 어떤 데이터 파일이 테이블에 속하는지 기록한다. |
+| Data lake / data warehouse / lakehouse | data lake는 여러 형식의 파일을 그대로 저장하고, data warehouse는 분석용으로 정리한 테이블을 저장한다. lakehouse는 data lake의 파일을 테이블로 관리해 질의한다. |
+| EMRFS | EMR에서 S3의 객체를 파일처럼 읽고 쓰게 하는 연결 기능. |
 | Hail | Spark 위에서 유전체 데이터를 다루는 분산 분석 라이브러리. |
-| MatrixTable | Hail의 행=변이, 열=샘플 행렬 자료구조. |
-| VariantDataset (VDS) | reference block과 variant data를 분리한 sparse, split 표현. cohort-scale 분석 표현. |
-| Local alleles (LGT, LAD, LPL, LA) | multiallelic site에서 전역 인덱스 대신 지역 인덱스를 쓰는 VDS 표현. |
-| Nextflow / WDL / CWL | 재현 가능한 워크플로 정의 언어. HealthOmics가 지원. |
+| MatrixTable | 행이 변이, 열이 샘플인 Hail의 자료구조. |
+| VariantDataset (VDS) | 변이가 없는 구간과 변이를 나누어 저장하는 Hail의 자료구조. 큰 코호트를 작은 용량으로 저장한다. |
+| Local alleles (LGT, LAD, LPL, LA) | multiallelic site에서 그 샘플에 나타난 allele만 번호를 매겨 적는 방식. |
+| Nextflow / WDL / CWL | 분석 단계와 의존 관계를 적는 워크플로 언어. HealthOmics에서 실행할 수 있다. |
 
 ---
 
@@ -93,16 +116,16 @@
 | scRNA-seq | 세포 단위 RNA 발현 측정. 한 실험에서 수만~수백만 세포가 나온다. |
 | Spatial transcriptomics | 조직 절편의 위치 정보와 함께 RNA 발현을 측정하는 기술. |
 | AnnData | 세포와 유전자의 행렬과 `obs`, `var`, `obsm`, `layers`를 함께 다루는 데이터 모델. |
-| h5ad | AnnData의 HDF5 기반 저장 backend. 단일 파일. |
-| Zarr | N차원 배열을 chunk 단위로 저장해 객체 스토리지에서 부분 접근을 가능하게 하는 포맷. |
-| Chunk | Zarr 배열의 최소 접근 단위. 크기 설계가 성능과 비용을 좌우한다. |
-| Sharding (zarr v3) | 작은 chunk를 묶어 객체 수를 줄이는 기법. |
+| h5ad | AnnData를 HDF5 파일 하나로 저장한 형식. |
+| Zarr | N차원 배열을 chunk로 나눠 저장하는 형식. 객체 저장소에서 필요한 chunk만 읽을 수 있다. |
+| Chunk | 배열을 나눠 저장하고 압축하는 단위. 크기에 따라 읽는 양과 요청 수가 달라진다. |
+| Sharding (Zarr v3) | 여러 chunk를 객체 하나에 담아 객체 수를 줄이는 방법. |
 | OME-Zarr | 생물학 이미지와 다중 해상도 피라미드를 위한 Zarr 기반 표준. |
-| SpatialData | Images, Labels, Points, Shapes, Tables를 한 좌표계에서 다루는 프레임워크. |
-| TileDB-SOMA | larger-than-memory 질의와 corpus-wide API를 제공하는 플랫폼형 single-cell 저장 계층. |
+| SpatialData | 이미지, 분할 결과, 점, 도형, 테이블을 공통 좌표계에서 다루는 Python 프레임워크. |
+| TileDB-SOMA | 메모리보다 큰 single-cell 데이터를 조건으로 질의하는 저장 형식과 API. |
 | Vitessce | 웹 기반 single-cell, spatial 시각화 컴포넌트 모음. |
-| CELLxGENE Census | CZI가 제공하는 corpus-wide single-cell 질의 플랫폼. TileDB-SOMA 기반. |
-| gimVI | 짝지어지지 않은 scRNA-seq와 spatial 데이터를 통합해 미측정 유전자를 추정하는 모델. |
+| CELLxGENE Census | CZI가 공개한 single-cell 데이터를 한꺼번에 질의하는 서비스. TileDB-SOMA로 저장한다. |
+| gimVI | scRNA-seq와 spatial transcriptomics 데이터를 함께 학습해 측정하지 않은 유전자의 발현을 추정하는 모델. |
 
 ---
 
@@ -110,13 +133,15 @@
 
 | 용어 | 정의 |
 |---|---|
-| Foundation model | 범용 대규모 언어, 멀티모달 모델. Claude, Llama 등이 포함된다. |
-| Claude | Anthropic의 foundation model 계열. Bedrock을 통해 AWS에서 호출 가능. |
-| Kiro | 요구사항, 설계, 작업 파일을 명시적으로 남기는 spec-driven AI IDE. |
-| RAG (Retrieval-Augmented Generation) | 외부 데이터에서 관련 문서를 먼저 검색해 모델 답변을 근거 있게 만드는 방식. |
-| Human-in-the-loop | AI 출력에 사람의 검토, 승인을 결합해 책임 체계를 유지하는 설계. |
-| Provenance | 데이터가 어디서 왔고 어떤 처리를 거쳤는지 추적 가능한 기록. |
-| Reproducibility | 같은 입력, 코드, 환경에서 같은 결과가 나오도록 보장하는 성질. |
+| Foundation model | 많은 데이터로 미리 학습해 여러 과제에 쓰는 모델. 언어 모델 Claude와 DNA 서열 모델이 여기에 든다. |
+| Claude | Anthropic이 만든 언어 모델. Bedrock에서 호출할 수 있다. |
+| Kiro | 요구사항, 설계, 작업을 파일로 저장하며 코드를 만드는 AI 개발 도구. IDE와 명령줄 도구가 있고 연구실의 AWS 계정과 따로 관리된다. |
+| 바이브 코딩 | 만들 프로그램을 자연어로 설명하고 AI가 쓴 코드를 실행하며 고치는 개발 방식. |
+| RAG (Retrieval-Augmented Generation) | 관련 문서를 먼저 검색해 모델에 함께 넣고 답을 만들게 하는 방식. |
+| Human-in-the-loop | AI의 출력을 사람이 검토하고 승인하는 단계를 넣은 작업 방식. |
+| Provenance | 데이터의 출처와 처리 과정을 적은 기록. |
+| Reproducibility | 같은 입력, 코드, 환경에서 같은 결과를 다시 얻을 수 있는 성질. |
+| Digest | 컨테이너 이미지의 내용으로 계산한 고유한 값(`sha256:...`). 태그와 달리 다른 이미지로 바뀌지 않는다. |
 
 ---
 
@@ -124,13 +149,14 @@
 
 | 용어 | 정의 |
 |---|---|
-| Bring compute to data | 데이터를 옮기지 않고 데이터가 있는 곳에서 계산을 돌리는 원칙. |
-| Egress | 리전, AZ를 벗어나는 데이터 전송. 상당한 비용 요인. |
-| Cross-AZ / cross-region | 가용 영역, 리전 사이의 데이터 이동. 구성에 따라 과금된다. |
-| Array job | Batch가 같은 정의를 N개 복제해 병렬 실행하는 잡. |
-| Shard | 큰 작업을 재실행 단위로 나누기 쉽게 쪼갠 묶음. |
-| Retry / timeout | 일시적 실패를 자동 복구하거나 무한 대기를 방지하는 설정. |
-| Incomplete multipart upload | 중단된 업로드가 남긴 "유령 바이트". 7일 lifecycle rule로 정리한다. |
-| Right-sizing | 병목에 맞는 인스턴스 패밀리, 크기를 고르는 습관. |
+| Bring compute to data | 데이터를 옮기는 대신 데이터가 있는 리전에서 계산을 실행하는 방식. |
+| Egress | AWS 밖이나 다른 리전으로 데이터가 나가는 전송. 보통 1 GB당 요금을 낸다. |
+| Cross-AZ / cross-region | 가용 영역이나 리전 사이의 데이터 전송. 경로에 따라 요금이 붙는다. |
+| Array job | 같은 작업 정의를 번호만 바꿔 여러 번 실행하는 AWS Batch 작업. 번호마다 하위 작업이 하나씩 생긴다. |
+| Shard | 큰 계산을 따로 실행할 수 있게 나눈 묶음 하나. |
+| Retry / timeout | 실패한 작업을 다시 실행하는 횟수와, 작업을 강제로 끝내는 시간의 설정. |
+| Incomplete multipart upload | 큰 파일을 part로 나눠 올리다가 끝내지 못한 업로드. 이미 올린 part는 지울 때까지 저장 요금이 나온다. |
+| Right-sizing | 측정한 사용량에 맞춰 인스턴스의 종류와 크기를 고르는 일. |
+| 비용 할당 태그 | 비용을 과제나 연구실별로 나누어 보려고 활성화한 태그. |
 | Presigned URL | 제한된 시간 동안 유효한 서명 URL. 외부 공유에 쓴다. |
-| Requester pays | 접근 비용을 요청자(다운로드자)가 부담하는 S3 설정. |
+| Requester pays | 데이터를 요청한 계정이 요청과 전송 요금을 내는 S3 버킷 설정. |
