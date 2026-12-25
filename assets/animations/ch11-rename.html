@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>파일 이름 바꾸기가 S3 범용 버킷과 디렉터리 버킷에서 처리되는 과정</title>
+</head>
+<body>
+<noscript><img src="ch11-rename.png" alt="범용 버킷에서는 조각 12개를 새 키로 복사한 뒤 원래 객체를 지우고, 디렉터리 버킷에서는 키만 바뀐 모습" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 11장. 파일 이름 바꾸기와 버킷 유형.
+ *
+ * 같은 mv 명령을 두 버킷에서 실행한다. 위쪽은 범용 버킷을 s3fs-fuse로 마운트한 경우다. 6 GiB 객체를
+ * 512 MiB 조각 12개로 나누어 최대 10개씩 새 키로 복사하고(UploadPartCopy), 조각이 다 모이면 새 객체를
+ * 완성하고(CompleteMultipartUpload), 원래 객체를 지운다(DeleteObject). 아래쪽은 S3 Express One Zone의
+ * 디렉터리 버킷을 Mountpoint로 마운트한 경우다. RenameObject 한 번으로 키만 바뀌고 조각은 움직이지 않는다.
+ * 수치는 s3fs-fuse의 기본값(multipart_copy_size 512, max_thread_count 10)이다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const TEAL = [45, 106, 106]
+  const BLUE = [92, 126, 178]
+  const RED = [214, 106, 84]
+  const MONO = 'ui-monospace, Menlo, Consolas, monospace'
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+
+  const N = 12 // 512 MiB 조각의 수
+  const LANES = 10 // 동시에 복사하는 수
+
+  // 시각(초)
+  const TYPE = 0.8
+  const COPY = 4
+  const JOIN = 13.6
+  const DROP = 17
+  const SWAP = 21.6
+  const END = 26
+
+  // 조각마다 복사를 시작하고 끝내는 때. 앞의 10개가 함께 출발하고, 먼저 끝난 줄에서 나머지를 이어 복사한다.
+  const span = (() => {
+    const rnd = seeded(7)
+    const free = Array.from({ length: LANES }, (_, i) => COPY + 0.07 * i)
+    return Array.from({ length: N }, () => {
+      const k = free.indexOf(Math.min(...free))
+      const from = free[k]
+      const to = from + 3.4 + rnd() * 1.6
+      free[k] = to + 0.1
+      return [from, to]
+    })
+  })()
+
+  const grain = Array.from({ length: N }, (_, i) => {
+    const rnd = seeded(40 + i)
+    return Array.from({ length: 6 }, () => [rnd() * 0.3, 0.35 + rnd() * 0.35])
+  })
+
+  let P
+  function setup({ narrow, font }) {
+    P = narrow
+      ? {
+          narrow, font, W: 350, H: 446, bx: 19, bw: 26, bh: 34,
+          cmd: { x: 57, y: 8, w: 236, h: 28 },
+          a: { x: 8, y: 46, w: 334, h: 238, title: [19, 67], state: [19, 86, 'left'], tags: [[19, 96], [19, 220]], rows: [124, 180], sum: [19, 268] },
+          b: { x: 8, y: 294, w: 334, h: 144, title: [19, 315], state: [19, 334, 'left'], tags: [[19, 344]], rows: [372], sum: [19, 427] },
+        }
+      : {
+          narrow, font, W: 722, H: 414, bx: 186, bw: 42, bh: 48,
+          cmd: { x: 236, y: 10, w: 250, h: 30 },
+          a: { x: 16, y: 52, w: 690, h: 216, title: [32, 76], state: [690, 76, 'right'], tags: [[32, 102], [32, 184]], rows: [91, 173], sum: [186, 249] },
+          b: { x: 16, y: 280, w: 690, h: 124, title: [32, 304], state: [690, 304, 'right'], tags: [[32, 330]], rows: [319], sum: [186, 391] },
+        }
+  }
+
+  /* ---- 그리는 도구 ---- */
+  function text(pen, x, y, str, alpha, { size = 12.5, weight = 400, align = 'left', color = INK, font = P.font } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+  function paper(pen, x, y, w, h, r, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.shadowColor = 'rgba(28,52,56,0.22)'
+    pen.shadowBlur = 8
+    pen.shadowOffsetY = 2
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+  }
+  function dashed(pen, x, y, w, h, r, alpha) {
+    if (alpha <= 0) return
+    pen.strokeStyle = rgba(INK, alpha)
+    pen.lineWidth = 1
+    pen.setLineDash([4, 3])
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.stroke()
+    pen.setLineDash([])
+  }
+  function glow(pen, x, y, w, h, alpha, r = 3) {
+    if (alpha <= 0) return
+    pen.fillStyle = rgba(MARK, alpha)
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+  }
+  /** 512 MiB 조각 하나. 줄무늬는 조각마다 달라서 어느 조각의 복사본인지 보인다 */
+  function part(pen, i, x, y, { alpha = 1, mark = 0, lift = 0 } = {}) {
+    if (alpha <= 0) return
+    const { bw, bh } = P
+    pen.save()
+    pen.globalAlpha *= alpha
+    if (lift > 0) {
+      pen.shadowColor = `rgba(28,52,56,${0.35 * lift})`
+      pen.shadowBlur = 9
+      pen.shadowOffsetY = 3
+    }
+    pen.fillStyle = '#dfe8f3'
+    pen.fillRect(x + 1, y + 1, bw - 2, bh - 2)
+    pen.shadowColor = 'transparent'
+    if (mark > 0) {
+      pen.fillStyle = rgba(MARK, 0.75 * mark)
+      pen.fillRect(x + 1, y + 1, bw - 2, bh - 2)
+    }
+    pen.strokeStyle = rgba(BLUE, 0.9)
+    pen.lineWidth = 0.9
+    pen.strokeRect(x + 1, y + 1, bw - 2, bh - 2)
+    pen.fillStyle = rgba(BLUE, 0.95)
+    const step = (bh - 10) / 6
+    grain[i].forEach(([a, w], k) => pen.fillRect(x + 4 + a * (bw - 8), y + 5.5 + k * step, w * (bw - 8), Math.max(2, step * 0.5)))
+    pen.restore()
+  }
+  /** 객체의 키. cut은 뒤의 .tmp가 사라진 정도다 */
+  function tag(pen, [x, y], name, { solid = 1, mark = 0, cut = 0, gone = 0 } = {}) {
+    const size = 12.5
+    const h = 24
+    pen.font = `600 ${size}px ${MONO}`
+    const base = name.replace('.tmp', '')
+    const full = pen.measureText(name).width
+    const w = mix(full, pen.measureText(base).width, phase(cut, 0.4, 1)) + 16
+    const shown = solid * (1 - gone)
+    if (shown < 1) {
+      pen.fillStyle = 'rgba(244,247,246,0.94)' // 조각이 뒤로 지나가도 이름을 읽을 수 있게 한다
+      pen.fillRect(x, y, w, h)
+    }
+    paper(pen, x, y, w, h, 4, shown)
+    dashed(pen, x, y, w, h, 4, 0.45 * (1 - shown))
+    glow(pen, x, y, w, h, mark * shown, 4)
+    const a = mix(0.6, 1, shown)
+    text(pen, x + 8, y + 16.5, base, a, { size, weight: 600, font: MONO })
+    if (name !== base) {
+      const bw = pen.measureText(base).width
+      text(pen, x + 8 + bw, y + 16.5 - 9 * phase(cut, 0, 0.6), '.tmp', a * (1 - phase(cut, 0, 0.6)), { size, weight: 600, font: MONO, color: RED })
+    }
+  }
+  function panel(pen, b, title) {
+    pen.fillStyle = 'rgba(255,255,255,0.55)'
+    pen.beginPath()
+    pen.roundRect(b.x, b.y, b.w, b.h, 10)
+    pen.fill()
+    pen.strokeStyle = rgba(TEAL, 0.4)
+    pen.lineWidth = 1.1
+    pen.stroke()
+    text(pen, ...b.title, title, 1, { size: 13.5, weight: 600, color: TEAL })
+  }
+  const lit = (time, from, to) => phase(time, from, from + 0.3) * (1 - phase(time, to, to + 0.4))
+
+  function state(pen, b, str, alpha, mark = 1) {
+    if (alpha <= 0) return
+    const [x, y, align] = b.state
+    pen.font = `600 12.5px ${MONO}`
+    const w = pen.measureText(str).width
+    glow(pen, (align === 'right' ? x - w : x) - 5, y - 13, w + 10, 18, 0.85 * alpha * mark)
+    text(pen, x, y, str, alpha, { size: 12.5, weight: 600, align, font: mark ? MONO : P.font })
+  }
+  function sum(pen, b, share) {
+    const [x, y] = b.sum
+    const label = '복사한 데이터'
+    text(pen, x, y, label, 1, { size: 12.5 })
+    const lw = pen.measureText(label).width + 10
+    const w = P.narrow ? 120 : 250
+    pen.fillStyle = rgba(INK, 0.12)
+    pen.fillRect(x + lw, y - 9, w, 9)
+    pen.fillStyle = rgba(RED, 0.9)
+    pen.fillRect(x + lw, y - 9, w * share, 9)
+    const v = share * 6
+    text(pen, x + lw + w + 10, y, `${v >= 5.99 ? 6 : v <= 0 ? 0 : v.toFixed(1)} GiB`, 1, { size: 12.5, weight: 600 })
+  }
+
+  /* ---- 위쪽: 범용 버킷 ---- */
+  function general(pen, time) {
+    const { a, bx, bw, bh } = P
+    panel(pen, a, '범용 버킷, s3fs-fuse')
+    const [y1, y2] = a.rows
+    const join = phase(time, JOIN, JOIN + 0.7)
+    const gone = phase(time, DROP, DROP + 1)
+    const both = lit(time, JOIN + 0.6, DROP - 0.3)
+
+    paper(pen, bx - 3, y1 - 3, bw * N + 6, bh + 6, 4, 1 - gone)
+    dashed(pen, bx - 3, y1 - 3, bw * N + 6, bh + 6, 4, 0.35 * gone)
+    text(pen, bx + (bw * N) / 2, y1 + bh / 2 + 4.5, '삭제됨', phase(time, DROP + 0.7, DROP + 1.3), { align: 'center', size: 13 })
+    const show = phase(time, COPY - 0.6, COPY)
+    paper(pen, bx - 3, y2 - 3, bw * N + 6, bh + 6, 4, join)
+    dashed(pen, bx - 3, y2 - 3, bw * N + 6, bh + 6, 4, 0.45 * show * (1 - join))
+
+    for (let i = 0; i < N; i++) {
+      const [from, to] = span[i]
+      const busy = lit(time, from, to - 0.3)
+      part(pen, i, bx + i * bw, y1, { alpha: 1 - gone, mark: busy })
+    }
+    for (let i = 0; i < N; i++) {
+      const [from, to] = span[i]
+      const t = clamp((time - from) / (to - from))
+      if (t <= 0) continue
+      const y = mix(y1, y2, phase(t, 0.04, 1))
+      part(pen, i, bx + i * bw, y, { alpha: t < 1 ? 0.92 : 1, lift: t < 1 ? 1 : 0 })
+    }
+    tag(pen, a.tags[0], 'sample.bam.tmp', { gone, mark: 0.7 * both })
+    if (show > 0) {
+      pen.save()
+      pen.globalAlpha = show
+      tag(pen, a.tags[1], 'sample.bam', { solid: join, mark: 0.7 * both })
+      pen.restore()
+    }
+    state(pen, a, 'UploadPartCopy', lit(time, COPY, JOIN - 0.7))
+    state(pen, a, 'CompleteMultipartUpload', lit(time, JOIN, DROP - 0.6))
+    state(pen, a, 'DeleteObject', lit(time, DROP, DROP + 2.4))
+    state(pen, a, '요청: 시작 1번, 복사 12번, 완성 1번, 삭제 1번', phase(time, DROP + 2.8, DROP + 3.3), 0)
+    sum(pen, a, span.reduce((n, [f, t]) => n + clamp((time - f) / (t - f)), 0) / N)
+  }
+
+  /* ---- 아래쪽: 디렉터리 버킷 ---- */
+  function directory(pen, time) {
+    const { b, bx, bw, bh } = P
+    panel(pen, b, '디렉터리 버킷, Mountpoint')
+    const y = b.rows[0]
+    paper(pen, bx - 3, y - 3, bw * N + 6, bh + 6, 4)
+    for (let i = 0; i < N; i++) part(pen, i, bx + i * bw, y)
+    tag(pen, b.tags[0], 'sample.bam.tmp', { cut: clamp((time - SWAP) / 1), mark: 0.8 * lit(time, SWAP - 0.2, SWAP + 2.2) })
+    state(pen, b, 'RenameObject', lit(time, SWAP - 0.4, SWAP + 2.4))
+    state(pen, b, '요청: RenameObject 1번', phase(time, SWAP + 2.8, SWAP + 3.3), 0)
+    sum(pen, b, 0)
+  }
+
+  function command(pen, time) {
+    const { x, y, w, h } = P.cmd
+    pen.fillStyle = '#26383a'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 5)
+    pen.fill()
+    const str = 'mv sample.bam.tmp sample.bam'
+    const n = Math.round(str.length * clamp((time - TYPE) / 1.8))
+    text(pen, x + 12, y + h / 2 + 4.5, '$ ' + str.slice(0, n), 1, { size: P.narrow ? 11.8 : 12.5, font: MONO, color: [235, 243, 242] })
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 446] : [722, 414]),
+    setup,
+    paint(pen, time) {
+      pen.fillStyle = '#e9eeee'
+      pen.fillRect(0, 0, P.W, P.H)
+      command(pen, time)
+      general(pen, time)
+      directory(pen, time)
+    },
+    caption(time) {
+      if (time < COPY - 0.3) return '두 버킷에 6 GiB 파일이 하나씩 있다. 같은 명령으로 이름을 바꾸는 과정을 차례로 보인다.'
+      if (time < JOIN) return '범용 버킷에서 s3fs-fuse는 객체를 512 MiB 조각 12개로 나누어 새 키로 복사한다. 최대 10개를 동시에 복사한다.'
+      if (time < DROP) return '모든 조각이 모이면 새 객체가 완성된다. 이때 버킷에는 두 이름의 객체가 함께 있다.'
+      if (time < SWAP - 0.6) return '원래 객체를 지우면 이름 바꾸기가 끝난다. 이름을 바꾸는 데 6 GiB를 모두 복사했다.'
+      return '디렉터리 버킷에서 Mountpoint는 RenameObject 요청 한 번으로 키를 바꾼다. 데이터는 복사하지 않는다.'
+    },
+    alt: () => '같은 mv 명령을 두 버킷에서 실행한다. 범용 버킷에서는 6 GiB 객체를 조각 12개로 새 키에 복사하고 원래 객체를 지운다. 디렉터리 버킷에서는 데이터를 옮기지 않고 키만 바꾼다.',
+  })
+})()
+</script>
+</body>
+</html>
