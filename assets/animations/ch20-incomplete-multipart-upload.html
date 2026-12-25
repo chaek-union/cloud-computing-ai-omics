@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>끊긴 multipart upload의 part와 lifecycle rule</title>
+</head>
+<body>
+<noscript><img src="ch20-incomplete-multipart-upload.png" alt="끊긴 업로드의 part가 지워지고 완성된 객체 하나만 있는 S3 버킷" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 20장 `완료되지 않은 multipart upload`.
+ *
+ * 연구실 서버의 FASTQ 파일이 여덟 part로 나뉘어 S3 버킷으로 간다. 다섯 개가 도착했을 때 서버가
+ * 꺼진다. 다시 올린 여덟 part는 객체 하나로 합쳐지고 객체 목록에 파일이 나타난다. 날짜가 지나는
+ * 동안 청구되는 저장량에는 첫 업로드의 part가 더해져 있고, 7일이 지나면 lifecycle rule이 지운다.
+ * 노란색은 지금 움직이거나 지워지는 부분만 가리킨다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const LEFT = [214, 106, 84] // 끊긴 업로드의 part
+  const DONE = [58, 142, 128] // 두 번째 업로드와 완성된 객체
+  const BASE = { A: [58, 142, 128], C: [92, 126, 178], G: [214, 150, 60], T: [214, 106, 84] }
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const MONO = "ui-monospace, Menlo, Consolas, 'PyeojinGothic', 'Apple SD Gothic Neo', monospace"
+
+  // 시각(초)
+  const PARTS = 8
+  const SENT = 5 // 서버가 꺼지기 전에 도착한 part
+  const SEND1 = 2.4
+  const GAP1 = 0.75
+  const FLY = 0.9
+  const OFF = SEND1 + GAP1 * SENT + 0.45 // 여섯 번째 part가 가는 도중
+  const ON = 9.4
+  const SEND2 = 10.3
+  const GAP2 = 0.42
+  const JOIN = SEND2 + GAP2 * (PARTS - 1) + FLY + 0.4
+  const LIST = JOIN + 1.0
+  const DAY0 = LIST + 1.4
+  const PER = 1.05 // 하루에 해당하는 시간
+  const RULE = DAY0 + 7 * PER
+  const WIPE = 1.6 // 지우는 동안 날짜를 멈춘다
+  const END = RULE + WIPE + 3 * PER + 1.2
+
+  const day = (time) => (time < RULE ? clamp((time - DAY0) / (7 * PER)) * 7 : 7 + clamp((time - RULE - WIPE) / (3 * PER)) * 3)
+
+  let P
+
+  function setup({ narrow }) {
+    const random = seeded(20)
+    const reads = Array.from({ length: PARTS }, () => Array.from({ length: 13 }, () => 'ACGT'[Math.floor(random() * 4)]))
+    P = narrow
+      ? {
+          W: 350, H: 640, reads,
+          server: { x: 18, y: 34, w: 88, h: 92 },
+          file: { x: 196, y: 34, w: 112, h: 108 },
+          bucket: { x: 12, y: 166, w: 326, h: 172 },
+          slot: { w: 29, h: 40, gx: 4, gy: 6 },
+          a: { x: 28, y: 232 }, b: { x: 192, y: 232 },
+          list: { x: 12, y: 354, w: 326, h: 82 },
+          chart: { x: 12, y: 456, w: 326, h: 172 },
+        }
+      : {
+          W: 722, H: 452, reads,
+          server: { x: 30, y: 42, w: 96, h: 74 },
+          file: { x: 26, y: 146, w: 118, h: 112 },
+          bucket: { x: 214, y: 30, w: 484, h: 228 },
+          slot: { w: 44, h: 60, gx: 6, gy: 8 },
+          a: { x: 236, y: 98 }, b: { x: 480, y: 98 },
+          list: { x: 26, y: 290, w: 262, h: 148 },
+          chart: { x: 306, y: 290, w: 392, h: 148 },
+        }
+  }
+
+  const slotAt = (tray, i) => {
+    const { w, h, gx, gy } = P.slot
+    return { x: tray.x + (i % 4) * (w + gx), y: tray.y + Math.floor(i / 4) * (h + gy), w, h }
+  }
+  const bandAt = (i) => {
+    const f = P.file
+    const top = f.y + 12
+    const h = (f.h - 20) / PARTS
+    return { x: f.x + 8, y: top + i * h, w: f.w - 16, h: h - 1.5 }
+  }
+
+  function sheet(pen, r, alpha = 1, shadow = 0.16) {
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.shadowColor = rgba(INK, shadow)
+    pen.shadowBlur = 12
+    pen.shadowOffsetY = 3
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(r.x, r.y, r.w, r.h, 4)
+    pen.fill()
+    pen.restore()
+  }
+  function say(pen, text, x, y, { size = 12, weight = 400, color = INK, align = 'left', alpha = 1, mono = false } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.font = `${weight} ${size}px ${mono ? MONO : P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color)
+    pen.fillText(text, x, y)
+    pen.restore()
+  }
+
+  /** 서버. 전원이 꺼지면 어두워지고 표시등이 사라진다. */
+  function drawServer(pen, time) {
+    const s = P.server
+    const on = time < OFF ? 1 : phase(time, ON, ON + 0.4)
+    const n = 3
+    const h = (s.h - 4 * (n - 1)) / n
+    for (let i = 0; i < n; i++) {
+      const y = s.y + i * (h + 4)
+      pen.fillStyle = rgba([mix(150, 62, on), mix(158, 84, on), mix(160, 88, on)])
+      pen.beginPath()
+      pen.roundRect(s.x, y, s.w, h, 3)
+      pen.fill()
+      pen.fillStyle = 'rgba(255,255,255,0.28)'
+      for (let k = 0; k < 7; k++) pen.fillRect(s.x + 9 + k * 6, y + h / 2 - 5, 2.4, 10)
+      const busy = on && Math.sin(time * 9 + i * 2) > -0.3
+      pen.fillStyle = on > 0.5 ? (busy ? 'rgb(140,226,190)' : 'rgb(70,140,120)') : 'rgb(116,122,124)'
+      for (let k = 0; k < 2; k++) {
+        pen.beginPath()
+        pen.arc(s.x + s.w - 12 - k * 11, y + h / 2, 2.8, 0, 7)
+        pen.fill()
+      }
+    }
+    say(pen, on > 0.5 ? '연구실 서버' : '서버 꺼짐', s.x, s.y - 9, { weight: 600, color: on > 0.5 ? INK : LEFT })
+  }
+
+  /** 염기 한 줄. part의 내용이다. */
+  function strip(pen, i, r, alpha) {
+    const read = P.reads[i]
+    const n = Math.min(read.length, Math.max(4, Math.round(r.w / 7.4)))
+    const w = r.w / n
+    pen.save()
+    pen.globalAlpha *= alpha
+    for (let k = 0; k < n; k++) {
+      pen.fillStyle = rgba(BASE[read[k]], 0.75)
+      pen.fillRect(r.x + k * w, r.y, w - 1, r.h)
+    }
+    pen.restore()
+  }
+
+  function drawFile(pen) {
+    const f = P.file
+    sheet(pen, f)
+    for (let i = 0; i < PARTS; i++) strip(pen, i, bandAt(i), 1)
+    say(pen, 'FASTQ 40 GB', f.x, f.y - 9, { weight: 600 })
+  }
+
+  /** 도착한 part 한 개. 위쪽은 번호, 아래쪽은 염기 몇 개다. */
+  function drawPart(pen, i, r, color, alpha = 1, hot = 0) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha = alpha
+    if (hot > 0) {
+      pen.fillStyle = rgba(MARK, hot)
+      pen.beginPath()
+      pen.roundRect(r.x - 3.5, r.y - 3.5, r.w + 7, r.h + 7, 5)
+      pen.fill()
+    }
+    pen.fillStyle = '#fff'
+    pen.strokeStyle = rgba(color)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.roundRect(r.x, r.y, r.w, r.h, 3)
+    pen.fill()
+    pen.stroke()
+    if (r.h > 22) {
+      strip(pen, i, { x: r.x + 5, y: r.y + r.h - 13, w: r.w - 9, h: 7 }, 1)
+      pen.font = `600 13px ${P.font}`
+      pen.textAlign = 'center'
+      pen.fillStyle = rgba(INK)
+      pen.fillText(i + 1, r.x + r.w / 2, r.y + (r.h - 13) / 2 + 5)
+    } else strip(pen, i, { x: r.x + 3, y: r.y + 3, w: r.w - 6, h: r.h - 6 }, 1)
+    pen.restore()
+  }
+
+  /** 서버의 파일에서 버킷까지 가는 part의 위치 */
+  function fly(i, tray, t) {
+    const from = bandAt(i)
+    const to = slotAt(tray, i)
+    const k = phase(t, 0, 1)
+    const lift = Math.sin(Math.PI * k) * (P.W < 400 ? 0 : 26)
+    return { x: mix(from.x, to.x, k), y: mix(from.y, to.y, k) - lift, w: mix(from.w, to.w, k), h: mix(from.h, to.h, k) }
+  }
+
+  function drawTray(pen, tray, alpha) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.setLineDash([3, 3])
+    pen.strokeStyle = rgba(INK, 0.3)
+    pen.lineWidth = 1
+    for (let i = 0; i < PARTS; i++) {
+      const r = slotAt(tray, i)
+      pen.beginPath()
+      pen.roundRect(r.x, r.y, r.w, r.h, 3)
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  function drawBucket(pen, time) {
+    const { bucket: b, a, b: second, slot } = P
+    sheet(pen, b)
+    say(pen, 'S3 버킷', b.x + 16, b.y + 24, { size: 14, weight: 600 })
+    const gone = phase(time, RULE + WIPE * 0.7, RULE + WIPE)
+    drawTray(pen, a, phase(time, 1.6, 2.2))
+    say(pen, '첫 번째 업로드', a.x, a.y - 11, { alpha: phase(time, 1.6, 2.2) * (1 - gone) })
+    const open = phase(time, ON + 0.3, ON + 0.8)
+    const join = phase(time, JOIN, JOIN + 0.8)
+    drawTray(pen, second, open * (1 - join))
+    say(pen, '두 번째 업로드', second.x, second.y - 11, { alpha: open * (1 - join) })
+
+    // 첫 업로드. 도착한 다섯 part는 규칙이 지울 때까지 그대로 있다.
+    for (let i = 0; i < SENT; i++) {
+      const at = SEND1 + i * GAP1
+      if (time < at + FLY) continue
+      const cut = phase(time, RULE + 0.12 * i, RULE + 0.12 * i + 0.8)
+      const hot = Math.max(phase(time, RULE - 0.5, RULE) * (1 - cut), 1 - phase(time, at + FLY, at + FLY + 0.5))
+      const r = slotAt(a, i)
+      const s = 1 - 0.7 * cut
+      drawPart(pen, i, { x: r.x + (r.w * (1 - s)) / 2, y: r.y + (r.h * (1 - s)) / 2, w: r.w * s, h: r.h * s }, LEFT, 1 - cut, hot)
+    }
+    // 두 번째 업로드. 다 모이면 한 파일로 합쳐진다.
+    const whole = { x: second.x, y: second.y, w: 4 * slot.w + 3 * slot.gx, h: 2 * slot.h + slot.gy }
+    const k = (P.W < 400 ? 0.62 : 0.6)
+    const goal = { w: whole.w * k, h: whole.h, x: second.x + (whole.w * (1 - k)) / 2, y: second.y }
+    if (join < 1) {
+      for (let i = 0; i < PARTS; i++) {
+        const at = SEND2 + i * GAP2
+        if (time < at + FLY) continue
+        const r = slotAt(second, i)
+        const band = { x: goal.x + 6, y: goal.y + 8 + i * ((goal.h - 14) / PARTS), w: goal.w - 12, h: (goal.h - 14) / PARTS - 2 }
+        const c = (n) => mix(r[n], band[n], join)
+        drawPart(pen, i, { x: c('x'), y: c('y'), w: c('w'), h: c('h') }, DONE, 1 - phase(time, JOIN + 0.6, JOIN + 0.8), 1 - phase(time, at + FLY, at + FLY + 0.4))
+      }
+    }
+    const whole1 = phase(time, JOIN + 0.5, JOIN + 0.85)
+    if (whole1 > 0) {
+      pen.save()
+      pen.globalAlpha = whole1
+      const lit = 1 - phase(time, JOIN + 1, JOIN + 1.8)
+      if (lit > 0) {
+        pen.fillStyle = rgba(MARK, lit)
+        pen.beginPath()
+        pen.roundRect(goal.x - 5, goal.y - 5, goal.w + 10, goal.h + 10, 6)
+        pen.fill()
+      }
+      pen.fillStyle = '#fff'
+      pen.strokeStyle = rgba(DONE)
+      pen.lineWidth = 2
+      pen.beginPath()
+      pen.roundRect(goal.x, goal.y, goal.w, goal.h, 4)
+      pen.fill()
+      pen.stroke()
+      const h = (goal.h - 14) / PARTS
+      for (let i = 0; i < PARTS; i++) strip(pen, i, { x: goal.x + 8, y: goal.y + 8 + i * h, w: goal.w - 16, h: h - 2 }, 1)
+      pen.restore()
+      say(pen, '완성된 객체', goal.x + goal.w / 2, goal.y - 11, { weight: 600, color: DONE, align: 'center', alpha: whole1 })
+    }
+    say(pen, '첫 번째 업로드의 part 삭제됨', a.x, a.y - 11, { alpha: gone })
+  }
+
+  function drawFlying(pen, time) {
+    for (let i = 0; i <= SENT; i++) {
+      const t = (time - SEND1 - i * GAP1) / FLY
+      if (t < 0 || t >= 1) continue
+      const lost = i === SENT ? 1 - phase(time, OFF, OFF + 0.5) : 1
+      const stop = i === SENT ? Math.min(t, (OFF - SEND1 - i * GAP1) / FLY) : t
+      drawPart(pen, i, fly(i, P.a, stop), LEFT, lost, 1)
+    }
+    for (let i = 0; i < PARTS; i++) {
+      const t = (time - SEND2 - i * GAP2) / FLY
+      if (t >= 0 && t < 1) drawPart(pen, i, fly(i, P.b, t), DONE, 1, 1)
+    }
+  }
+
+  /** `aws s3 ls`로 뽑은 목록 */
+  function drawList(pen, time) {
+    const r = P.list
+    sheet(pen, r)
+    const small = r.h < 100
+    say(pen, '객체 목록', r.x + 14, r.y + 22, { size: 13, weight: 600 })
+    const on = phase(time, LIST, LIST + 0.5)
+    const y = r.y + (small ? 43 : 56)
+    const lit = on * (1 - phase(time, LIST + 0.9, LIST + 1.6))
+    if (lit > 0) {
+      pen.fillStyle = rgba(MARK, lit * 0.8)
+      pen.fillRect(r.x + 10, y - 12, r.w - 20, 17)
+    }
+    say(pen, 'sample01.fastq.gz', r.x + 14, y, { mono: true, size: 12, alpha: on })
+    say(pen, '40 GB', r.x + r.w - 14, y, { mono: true, size: 12, align: 'right', alpha: on })
+    if (on < 1) say(pen, '파일 없음', r.x + 14, y, { alpha: 0.55 * (1 - on) })
+    const by = r.y + r.h - (small ? 11 : 22)
+    pen.fillStyle = rgba(INK, 0.25)
+    pen.fillRect(r.x + 14, by - 17, r.w - 28, 1)
+    say(pen, '합계', r.x + 14, by, { size: 13 })
+    say(pen, `${on > 0.5 ? 40 : 0} GB`, r.x + r.w - 14, by, { size: 14, weight: 600, align: 'right', color: DONE })
+  }
+
+  /** 날짜에 따른 청구 저장량. 완성된 객체 위에 끊긴 업로드의 part가 더해진다. */
+  function drawChart(pen, time) {
+    const r = P.chart
+    sheet(pen, r)
+    say(pen, '청구되는 저장량', r.x + 14, r.y + 22, { size: 13, weight: 600 })
+    const x0 = r.x + 52
+    const x1 = r.x + r.w - 18
+    const y0 = r.y + r.h - 30
+    const y1 = r.y + 42
+    const px = (d) => mix(x0, x1, d / 10)
+    const py = (g) => mix(y0, y1, g / 70)
+    const d = day(time)
+    // 업로드하는 동안에도 도착한 part의 용량이 더해진다. part 하나는 5 GB다.
+    const arrived = (from, gap, n) => 5 * Array.from({ length: n }, (_, i) => phase(time, from + i * gap + FLY - 0.05, from + i * gap + FLY + 0.15)).reduce((a, b) => a + b, 0)
+    const good = arrived(SEND2, GAP2, PARTS)
+    const stale = arrived(SEND1, GAP1, SENT) * (1 - phase(time, RULE + 0.3, RULE + WIPE * 0.7))
+    const wide = Math.max(px(d) - x0, 6)
+    for (const g of [0, 40, 65]) {
+      pen.fillStyle = rgba(INK, g ? 0.14 : 0.5)
+      pen.fillRect(x0, py(g), x1 - x0, 1)
+      say(pen, `${g} GB`, x0 - 7, py(g) + 4, { size: 11, align: 'right' })
+    }
+    for (let i = 0; i <= 10; i++) {
+      pen.fillStyle = rgba(INK, 0.5)
+      pen.fillRect(px(i), y0, 1, i === 7 || i === 0 ? 6 : 3)
+    }
+    say(pen, '0일', px(0), y0 + 19, { size: 11, align: 'center' })
+    say(pen, '7일', px(7), y0 + 19, { size: 11, align: 'center' })
+    say(pen, '10일', px(10), y0 + 19, { size: 11, align: 'center' })
+    if (good + stale > 0) {
+      pen.fillStyle = rgba(DONE, 0.75)
+      pen.fillRect(x0, py(good), wide, y0 - py(good))
+      pen.fillStyle = rgba(LEFT, 0.85)
+      if (time < DAY0) pen.fillRect(x0, py(good + stale), wide, py(good) - py(good + stale))
+      else pen.fillRect(x0, py(65), Math.min(wide, px(7) - x0), py(40) - py(65))
+      const seen = phase(px(d) - x0, 106, 126)
+      say(pen, '완성된 객체 40 GB', x0 + 8, mix(py(40), y0, 0.5) + 4, { size: 12, alpha: seen })
+      say(pen, '끊긴 part 25 GB', x0 + 8, mix(py(65), py(40), 0.5) + 4, { size: 12, color: INK, alpha: seen })
+      const total = 5 * Math.round((good + stale) / 5)
+      const lit = phase(time, RULE - 0.3, RULE) * (1 - phase(time, RULE + WIPE, RULE + WIPE + 0.8))
+      if (lit > 0) {
+        pen.fillStyle = rgba(MARK, lit)
+        pen.fillRect(px(7) - 2, y1 - 2, 4, y0 - y1 + 2)
+      }
+      if (time >= DAY0) {
+        pen.fillStyle = rgba(INK)
+        pen.fillRect(px(d) - 0.75, y1 - 2, 1.5, y0 - y1 + 2)
+      }
+      say(pen, `${Math.floor(d + 1e-6)}일째 ${total} GB`, r.x + r.w - 14, r.y + 22, { size: 14, weight: 600, align: 'right', color: stale > 2 ? LEFT : DONE })
+    }
+  }
+
+  conceptAnimation({
+    seconds: Math.round(END * 10) / 10,
+    size: ({ narrow }) => (narrow ? [350, 640] : [722, 452]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint(pen, time) {
+      pen.globalAlpha = 1
+      pen.fillStyle = '#e9eeee'
+      pen.fillRect(0, 0, P.W, P.H)
+      drawServer(pen, time)
+      drawFile(pen)
+      drawBucket(pen, time)
+      drawList(pen, time)
+      drawChart(pen, time)
+      drawFlying(pen, time)
+    },
+    caption(time) {
+      if (time < SEND1) return '40 GB FASTQ 파일을 S3에 올린다. AWS CLI는 큰 파일을 여러 part로 나누어 보낸다.'
+      if (time < OFF) return 'S3는 도착한 part를 하나씩 보관한다. 모든 part가 도착하고 완료 요청을 받으면 객체 하나로 합친다.'
+      if (time < ON) return 'part 다섯 개가 도착한 뒤 서버가 꺼졌다. 객체 목록은 비어 있지만 part는 버킷에 있다.'
+      if (time < LIST - 0.2) return '서버를 켜고 같은 명령을 다시 실행했다. AWS CLI는 첫 part부터 새로 보낸다.'
+      if (time < DAY0) return '두 번째 업로드가 끝나 part가 객체 하나로 합쳐졌다. 객체 목록에는 이 파일만 보인다.'
+      if (time < RULE - 0.3) return '목록의 합계는 40 GB이지만 청구되는 저장량은 65 GB다. 첫 업로드의 part 25 GB가 더해졌다.'
+      if (time < RULE + WIPE) return '업로드를 시작한 지 7일이 지나자 lifecycle rule이 첫 업로드를 중단하고 part를 지운다.'
+      return '완성된 객체는 그대로 있고, 청구되는 저장량은 목록의 합계와 같은 40 GB가 되었다.'
+    },
+    alt: () =>
+      '연구실 서버의 FASTQ 파일이 여덟 part로 나뉘어 S3 버킷으로 간다. 다섯 개가 도착한 뒤 서버가 꺼지고, 다시 올린 part는 객체 하나로 합쳐진다. 첫 업로드의 part 25 GB는 저장 요금에 더해지다가 7일이 지나 lifecycle rule이 지운다.',
+  })
+})()
+</script>
+</body>
+</html>
