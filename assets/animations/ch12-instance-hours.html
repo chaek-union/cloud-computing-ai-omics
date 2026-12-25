@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실행 방식에 따라 인스턴스가 켜져 있는 시간</title>
+</head>
+<body>
+<noscript><img src="ch12-instance-hours.png" alt="JupyterLab, 학습 작업, 실시간 endpoint의 인스턴스가 하루 동안 켜져 있는 시간" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 12장. 실행 방식마다 인스턴스가 켜져 있는 시간.
+ *
+ * 가상의 하루가 왼쪽에서 오른쪽으로 흐른다. 세 줄은 JupyterLab space, 학습 작업, 실시간 endpoint다.
+ * 줄마다 인스턴스 한 대를 그리고, 켜져 있는 동안 아래 띠가 자란다. 실제로 계산하는 동안에는 띠가
+ * 짙어지고 인스턴스 안의 막대가 움직인다. 오른쪽 숫자는 그때까지 켜져 있던 시간이다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const GREY = [168, 178, 180]
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+  const blend = (a, b, t) => a.map((v, i) => mix(v, b[i], t))
+
+  const SPAN = 28 // 재생 시간(초)
+  const DAY = [9, 33] // 그리는 구간. 09시부터 다음 날 09시까지
+  const hourOf = (time) => mix(DAY[0], DAY[1], clamp(time / SPAN))
+  const clock = (h) => `${String(Math.floor(h) % 24).padStart(2, '0')}시`
+
+  // on: 인스턴스가 켜져 있는 구간, busy: 실제로 계산하는 구간 (단위: 시)
+  const ROWS = [
+    {
+      name: 'JupyterLab space', note: '멈출 때까지',
+      on: [[10, 33.4]], busy: [[10, 12]],
+      hint: { at: 13, text: 'idle shutdown을 켰다면 여기서 멈춘다' },
+    },
+    { name: '학습 작업', note: '실행하는 동안만', on: [[12, 15]], busy: [[12, 15]] },
+    {
+      name: '실시간 endpoint', note: '지울 때까지',
+      on: [[16, 33.4]], busy: [[17, 17.3], [19.5, 19.8], [22, 22.3], [26, 26.3]],
+    },
+  ]
+
+  const spans = (list, now) => list.map(([a, b]) => [a, Math.min(b, now)]).filter(([a, b]) => b > a)
+  const total = (list, now) => spans(list, now).reduce((s, [a, b]) => s + Math.min(b, DAY[1]) - a, 0)
+  const inside = (list, now) => list.some(([a, b]) => now >= a && now < b)
+
+  let P
+
+  function dims(view) {
+    const narrow = view.narrow
+    const W = narrow ? 350 : 722
+    const rowH = narrow ? 128 : 116
+    const top = narrow ? 56 : 54
+    const axisY = top + rowH * 3 + (narrow ? 10 : 12)
+    const H = axisY + (narrow ? 44 : 46)
+    const x0 = narrow ? 86 : 236
+    const x1 = W - (narrow ? 44 : 92)
+    return { narrow, W, H, rowH, top, axisY, x0, x1, boxW: narrow ? 52 : 62, boxH: narrow ? 34 : 38 }
+  }
+
+  function setup(view) {
+    P = dims(view)
+  }
+
+  const xOf = (h) => mix(P.x0, P.x1, (clamp((h - DAY[0]) / (DAY[1] - DAY[0]))))
+
+  /** 서버 한 대. 켜져 있으면 테두리가 짙고 안의 막대가 움직인다. */
+  function server(pen, cx, cy, on, work, time) {
+    const w = P.boxW
+    const h = P.boxH
+    const x = cx - w / 2
+    const y = cy - h / 2
+    pen.fillStyle = on ? '#ffffff' : 'rgba(255,255,255,0.55)'
+    pen.strokeStyle = on ? rgba(INK, 1) : rgba(GREY, 0.9)
+    pen.lineWidth = on ? 1.6 : 1
+    pen.setLineDash(on ? [] : [4, 3])
+    pen.beginPath()
+    pen.rect(x, y, w, h)
+    pen.fill()
+    pen.stroke()
+    pen.setLineDash([])
+    if (!on) return
+    for (let i = 0; i < 3; i++) {
+      const by = y + 8 + i * ((h - 14) / 2.6)
+      const run = work ? 0.3 + 0.7 * Math.abs(Math.sin(time * 2.4 + i * 1.3)) : 0.22
+      pen.fillStyle = rgba(work ? TEAL : GREY, work ? 0.85 : 0.6)
+      pen.fillRect(x + 8, by, (w - 20) * run, 3.4)
+    }
+    pen.fillStyle = rgba(work ? MARK : TEAL, 1)
+    pen.beginPath()
+    pen.arc(x + w - 7, y + 7, 2.6, 0, 7)
+    pen.fill()
+  }
+
+  function paint(pen, time, view) {
+    const { W, H, rowH, top, axisY, x0, x1, narrow } = P
+    const now = hourOf(time)
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+    pen.textBaseline = 'alphabetic'
+
+    // 하루를 담은 흰 판
+    pen.fillStyle = '#ffffff'
+    pen.shadowColor = 'rgba(38,56,58,0.14)'
+    pen.shadowBlur = 10
+    pen.shadowOffsetY = 2
+    pen.beginPath()
+    pen.roundRect(14, 24, W - 28, H - 40, 8)
+    pen.fill()
+    pen.shadowColor = 'transparent'
+    pen.shadowBlur = 0
+    pen.shadowOffsetY = 0
+
+    pen.font = `600 ${narrow ? 13 : 14}px ${view.font}`
+    pen.fillStyle = rgba(INK, 1)
+    pen.textAlign = 'left'
+    pen.fillText('가상의 하루', 26, 16)
+    pen.font = `${narrow ? 12 : 13}px ${view.font}`
+    pen.textAlign = 'right'
+    pen.fillText(`${clock(now)}`, W - 20, 16)
+
+    // 시간 눈금
+    pen.strokeStyle = rgba(GREY, 0.75)
+    pen.lineWidth = 1
+    pen.font = `${narrow ? 11 : 12}px ${view.font}`
+    pen.textAlign = 'center'
+    for (let h = DAY[0]; h <= DAY[1]; h += narrow ? 6 : 3) {
+      const x = xOf(h)
+      pen.beginPath()
+      pen.moveTo(x, top - 14)
+      pen.lineTo(x, axisY)
+      pen.stroke()
+      pen.fillStyle = rgba(INK, 0.75)
+      pen.fillText(clock(h), x, axisY + 16)
+    }
+
+    ROWS.forEach((row, i) => {
+      const cy = top + rowH * i + rowH / 2 - (narrow ? 12 : 10)
+      const barY = cy + (narrow ? 26 : 28)
+      const on = inside(row.on, now)
+      const work = inside(row.busy, now)
+
+      // 이름
+      pen.textAlign = 'left'
+      const lx = narrow ? 26 : 106
+      pen.font = `600 ${narrow ? 12 : 13}px ${view.font}`
+      pen.fillStyle = rgba(INK, 1)
+      pen.fillText(row.name, lx, narrow ? cy - 18 : cy - 2)
+      pen.font = `${narrow ? 11 : 12}px ${view.font}`
+      pen.fillStyle = rgba(INK, 0.66)
+      pen.fillText(row.note, lx, narrow ? cy - 4 : cy + 15)
+
+      // 인스턴스
+      server(pen, narrow ? 50 : 62, cy + (narrow ? 22 : 4), on, work, time)
+
+      // 켜져 있는 시간의 띠
+      const h = narrow ? 15 : 16
+      pen.fillStyle = rgba(GREY, 0.22)
+      pen.fillRect(x0, barY, x1 - x0, h)
+      for (const [a, b] of spans(row.on, now)) {
+        pen.fillStyle = rgba(TEAL, 0.32)
+        pen.fillRect(xOf(a), barY, xOf(b) - xOf(a), h)
+      }
+      for (const [a, b] of spans(row.busy, now)) {
+        pen.fillStyle = rgba(TEAL, 0.95)
+        pen.fillRect(xOf(a), barY, Math.max(1.6, xOf(b) - xOf(a)), h)
+      }
+      if (work) {
+        pen.fillStyle = rgba(MARK, 0.85)
+        pen.fillRect(xOf(now) - 2.5, barY - 3, 5, h + 6)
+      }
+
+      // idle shutdown을 켰다면 멈추는 때
+      if (row.hint && now > row.hint.at - 0.6) {
+        const x = xOf(row.hint.at)
+        const t = phase(now, row.hint.at - 0.6, row.hint.at + 0.8)
+        pen.strokeStyle = rgba(INK, 0.5 * t)
+        pen.setLineDash([4, 3])
+        pen.beginPath()
+        pen.moveTo(x, barY - 5)
+        pen.lineTo(x, barY + h + 5)
+        pen.stroke()
+        pen.setLineDash([])
+        pen.font = `${narrow ? 10 : 11}px ${view.font}`
+        pen.fillStyle = rgba(INK, 0.66 * t)
+        pen.textAlign = 'left'
+        pen.fillText(row.hint.text, x + 6, barY + h + 15)
+      }
+
+      // 켜져 있던 시간
+      const hours = total(row.on, now)
+      const busy = total(row.busy, now)
+      pen.textAlign = narrow ? 'right' : 'left'
+      const rx = narrow ? W - 22 : x1 + 12
+      pen.font = `600 ${narrow ? 12 : 13}px ${view.font}`
+      pen.fillStyle = rgba(TEAL, 1)
+      pen.fillText(`${hours.toFixed(1)}시간`, rx, barY - (narrow ? 20 : -12))
+      pen.font = `${narrow ? 10 : 11}px ${view.font}`
+      pen.fillStyle = rgba(INK, 0.6)
+      pen.fillText(`계산 ${busy.toFixed(1)}시간`, rx, barY - (narrow ? 7 : -26))
+    })
+
+    // 지금 시각
+    const nx = xOf(now)
+    pen.strokeStyle = rgba(INK, 0.45)
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.moveTo(nx, top - 18)
+    pen.lineTo(nx, axisY)
+    pen.stroke()
+    pen.fillStyle = rgba(INK, 0.9)
+    pen.beginPath()
+    pen.moveTo(nx, top - 18)
+    pen.lineTo(nx - 4, top - 25)
+    pen.lineTo(nx + 4, top - 25)
+    pen.closePath()
+    pen.fill()
+  }
+
+  function caption(time) {
+    const now = hourOf(time)
+    if (now < 12) return 'JupyterLab space를 켜고 변이 표를 살펴본다. 인스턴스는 켠 때부터 요금이 매겨진다.'
+    if (now < 15) return '학습 작업을 제출한다. 사람이 일을 끝내도 JupyterLab 애플리케이션은 멈추기 전까지 실행된다.'
+    if (now < 16) return '학습 작업은 모델을 S3에 저장하고 인스턴스를 반납한다. 켜져 있던 시간은 3시간이다.'
+    if (now < 22) return '실시간 endpoint를 배포했다. 요청이 올 때만 계산하지만 인스턴스는 계속 켜져 있다.'
+    if (now < 31) return '밤에는 아무도 쓰지 않는다. JupyterLab과 endpoint의 요금은 그동안에도 쌓인다.'
+    return '하루가 끝났다. 켜져 있던 시간은 JupyterLab 23시간, 학습 작업 3시간, endpoint 17시간이고 계산한 시간은 그보다 짧다.'
+  }
+
+  conceptAnimation({
+    seconds: SPAN,
+    size: (view) => {
+      const d = dims(view)
+      return [d.W, d.H]
+    },
+    setup,
+    paint,
+    caption,
+    alt: () => 'JupyterLab space, 학습 작업, 실시간 endpoint의 인스턴스가 가상의 하루 동안 켜져 있는 시간을 나란히 비교한다. 학습 작업만 계산이 끝나면 인스턴스를 반납한다.',
+  })
+})()
+</script>
+</body>
+</html>
