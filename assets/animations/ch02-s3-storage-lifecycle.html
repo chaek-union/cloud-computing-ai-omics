@@ -3,20 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>1,000 GB FASTQ의 12개월 S3 스토리지 클래스 전환과 재분석 복원 비용 비교</title>
+<title>1,000 GB FASTQ의 12개월 S3 스토리지 클래스 전환과 재분석 복원 지연 비교</title>
 </head>
 <body>
-<noscript><img src="ch02-s3-storage-lifecycle.png" alt="1,000 GB WGS FASTQ가 12개월 동안 S3 Standard, Standard-IA, Glacier Deep Archive로 이동하며 월 보관료가 내려가고 11월 리뷰어 재분석 요청 시 즉시 읽기와 12시간 복원 및 20달러 꺼내기 요금을 비교하는 모습" style="width:100%"></noscript>
+<noscript><img src="ch02-s3-storage-lifecycle.png" alt="1,000 GB WGS FASTQ가 12개월 동안 S3 Standard, Standard-IA, Glacier Deep Archive로 이동하며 활성 표준 스토리지 점유가 줄어들고 11월 리뷰어 재분석 요청 시 즉시 읽기와 12시간 RestoreObject 복원 대기를 비교하는 모습" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
- * 2장. S3 스토리지 클래스 전환과 재분석 복원 비용 비교.
+ * 2장. S3 스토리지 클래스 전환과 재분석 복원 지연 비교.
  *
- * 1,000 GB WGS FASTQ 코호트가 12개월 동안 S3 Standard(1~3개월, 월 23.00달러) ->
- * S3 Standard-IA(4~6개월, 월 12.50달러) -> S3 Glacier Deep Archive(7~12개월, 월 0.99달러)로
- * 이동하며 월 보관료가 크게 줄어든다. 11월에 리뷰어 재분석 요청이 도착하면
- * S3 Standard의 즉시 읽기(0달러)와 Glacier Deep Archive의 12시간 복원(+20.00달러)을 나란히 대조한다.
- * 요금은 2026년 12월 us-east-1 공식 단가 기준(임시 사본 보관료와 API 요청 요금 제외).
+ * 1,000 GB WGS FASTQ 코호트가 12개월 동안 S3 Standard(1~3개월, 즉시 읽기) ->
+ * S3 Standard-IA(4~6개월, 최소 보관 30일) -> S3 Glacier Deep Archive(7~12개월, 최소 보관 180일)로
+ * 이동하며 활성 표준 스토리지 점유를 줄인다. 11월에 리뷰어 재분석 요청이 도착하면
+ * S3 Standard의 밀리초 즉시 읽기와 Glacier Deep Archive의 12시간 RestoreObject 복원 대기를 대조한다.
  */
 (() => {
   const { clamp, mix, phase } = motion
@@ -30,15 +29,16 @@
   const MONO = 'ui-monospace, Menlo, Consolas, monospace'
   const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
 
-  // AWS 공식 S3 아이콘(80 x 80)
+  // S3 서비스 아이콘(80 x 80)
   const ICON = {
     s3: ['#7AA116', 12.9999, 11.9996, new Path2D('M47.836,30.893 L48.22,28.189 C51.761,30.31 51.807,31.186 51.8060132,31.21 C51.8,31.215 51.196,31.719 47.836,30.893 L47.836,30.893 Z M45.893,30.353 C39.773,28.501 31.25,24.591 27.801,22.961 C27.801,22.947 27.805,22.934 27.805,22.92 C27.805,21.595 26.727,20.517 25.401,20.517 C24.077,20.517 22.999,21.595 22.999,22.92 C22.999,24.245 24.077,25.323 25.401,25.323 C25.983,25.323 26.511,25.106 26.928,24.761 C30.986,26.682 39.443,30.535 45.608,32.355 L43.17,49.561 C43.163,49.608 43.16,49.655 43.16,49.702 C43.16,51.217 36.453,54 25.494,54 C14.419,54 7.641,51.217 7.641,49.702 C7.641,49.656 7.638,49.611 7.632,49.566 L2.538,12.359 C6.947,15.394 16.43,17 25.5,17 C34.556,17 44.023,15.4 48.441,12.374 L45.893,30.353 Z M2,8.478 C2.072,7.162 9.634,2 25.5,2 C41.364,2 48.927,7.161 49,8.478 L49,8.927 C48.13,11.878 38.33,15 25.5,15 C12.648,15 2.843,11.868 2,8.913 L2,8.478 Z M51,8.5 C51,5.035 41.066,0 25.5,0 C9.934,0 0,5.035 0,8.5 L0.094,9.254 L5.642,49.778 C5.775,54.31 17.861,56 25.494,56 C34.966,56 45.029,53.822 45.159,49.781 L47.555,32.884 C48.888,33.203 49.985,33.366 50.866,33.366 C52.049,33.366 52.849,33.077 53.334,32.499 C53.732,32.025 53.884,31.451 53.77,30.84 C53.511,29.456 51.868,27.964 48.522,26.055 L50.898,9.293 L51,8.5 Z')],
   }
 
+  // 스토리지 클래스 사양 (최소 보관 기간, 접근 지연)
   const CLASSES = [
-    { name: 'S3 Standard', rate: 23.0, note: '1~3개월 (활성 분석)', sub: '즉시 읽기, 꺼내기 0달러', color: BLUE },
-    { name: 'S3 Standard-IA', rate: 12.5, note: '4~6개월 (최소 30일)', sub: '즉시 읽기, 꺼내기 10달러', color: GREEN },
-    { name: 'Glacier Deep Archive', rate: 0.99, note: '7~12개월 (최소 180일)', sub: '복원 12시간, 꺼내기 20달러', color: PURPLE },
+    { name: 'S3 Standard', minDays: 0, period: '1~3개월 (활성 분석)', minLbl: '최소 보관 없음', latLbl: '밀리초 즉시 읽기', color: BLUE },
+    { name: 'S3 Standard-IA', minDays: 30, period: '4~6개월 (검증 대기)', minLbl: '최소 보관 30일', latLbl: '밀리초 즉시 읽기', color: GREEN },
+    { name: 'Glacier Deep Archive', minDays: 180, period: '7~12개월 (장기 보존)', minLbl: '최소 보관 180일', latLbl: '복원 보통 12시간 이내', color: PURPLE },
   ]
 
   const T_START = 1.6
@@ -60,15 +60,6 @@
     return mix(11, 12, clamp((time - T_RESTORE_END) / (T_M12 - T_RESTORE_END)))
   }
 
-  function tieredCost(m, restoreFrac = 0) {
-    let c = 0
-    c += Math.min(m, 3) * 23.0
-    if (m > 3) c += Math.min(m - 3, 3) * 12.5
-    if (m > 6) c += Math.max(0, m - 6) * 0.99
-    c += 20.0 * clamp(restoreFrac)
-    return c
-  }
-
   let P
 
   function setup({ narrow }) {
@@ -76,13 +67,13 @@
       ? {
           W: 350, H: 760, narrow,
           top: { x: 14, y: 12, w: 322, h: 222 },
-          chart: { x: 14, y: 246, w: 322, h: 242 },
+          occ: { x: 14, y: 246, w: 322, h: 242 },
           cmp: { x: 14, y: 500, w: 322, h: 246 },
         }
       : {
           W: 722, H: 478, narrow,
           top: { x: 16, y: 14, w: 690, h: 174 },
-          chart: { x: 16, y: 200, w: 368, h: 264 },
+          occ: { x: 16, y: 200, w: 368, h: 264 },
           cmp: { x: 396, y: 200, w: 310, h: 264 },
         }
   }
@@ -154,7 +145,6 @@
     return { x: t.x + 13 + idx * (w + gap), y: t.y + 78, w, h: 86 }
   }
 
-  /** 상단 전용 레일을 따라 이동하는 1,000 GB FASTQ 코호트 묶음 (클래스 이름과 분리) */
   function drawCohortToken(pen, cx, cy, hot = 0) {
     const w = 118
     const h = 22
@@ -179,12 +169,11 @@
     icon(pen, 's3', t.x + 12, t.y + 10, 30)
     say(pen, 'WGS 코호트 FASTQ 1,000 GB 스토리지 클래스 이동', t.x + 50, t.y + 23, { size: P.narrow ? 11.5 : 13, weight: 600 })
     const activeIdx = m < 3 ? 0 : m < 6 ? 1 : 2
-    const curRate = CLASSES[activeIdx].rate
-    say(pen, `${Math.max(1, Math.min(12, Math.ceil(m || 0.1)))}개월째, 현재 월 보관료 ${curRate.toFixed(2)}달러`, t.x + 50, t.y + 40, { size: 11.5, color: CLASSES[activeIdx].color, weight: 600 })
+    const curCls = CLASSES[activeIdx]
+    say(pen, `${Math.max(1, Math.min(12, Math.ceil(m || 0.1)))}개월째, 현재 배치: ${curCls.name}`, t.x + 50, t.y + 40, { size: 11.5, color: curCls.color, weight: 600 })
 
-    // 넓은 화면: 상단 전용 이동 레일(y = t.y + 58)
     if (!P.narrow) {
-      const b0 = classBox(0), b1 = classBox(1), b2 = classBox(2)
+      const b0 = classBox(0), b2 = classBox(2)
       const railY = t.y + 59
       pen.strokeStyle = rgba(INK, 0.22)
       pen.lineWidth = 2
@@ -213,28 +202,33 @@
 
       if (P.narrow) {
         say(pen, c.name, box.x + 10, box.y + 18, { size: 11.5, weight: 600, color: isCur ? c.color : INK })
-        say(pen, c.note, box.x + 10, box.y + 36, { size: 11, color: INK, alpha: 0.78 })
+        say(pen, c.period, box.x + 10, box.y + 36, { size: 11, color: INK, alpha: 0.78 })
         const maxW = 92
-        const bw = Math.max(5, (c.rate / 23.0) * maxW)
+        const bw = c.minDays ? Math.max(12, (c.minDays / 180) * maxW) : 0
         const bx = box.x + box.w - maxW - 10
         pen.fillStyle = rgba(INK, 0.08)
         pen.fillRect(bx, box.y + 26, maxW, 12)
-        pen.fillStyle = rgba(c.color, isCur ? 0.95 : 0.45)
-        pen.fillRect(bx, box.y + 26, bw, 12)
-        say(pen, `월 ${c.rate.toFixed(2)}달러`, box.x + box.w - 10, box.y + 18, { size: 11, weight: 600, align: 'right', color: c.color })
+        if (bw > 0) {
+          pen.fillStyle = rgba(c.color, isCur ? 0.95 : 0.45)
+          pen.fillRect(bx, box.y + 26, bw, 12)
+        }
+        say(pen, c.minLbl, box.x + box.w - 10, box.y + 18, { size: 11, weight: 600, align: 'right', color: c.color })
       } else {
         say(pen, c.name, box.x + 10, box.y + 20, { size: 12, weight: 600, color: isCur ? c.color : INK })
-        say(pen, c.note, box.x + 10, box.y + 37, { size: 11, color: INK, alpha: 0.82 })
+        say(pen, c.period, box.x + 10, box.y + 37, { size: 11, color: INK, alpha: 0.82 })
+        // 최소 보관 기간 비례 막대 (0 / 30 / 180일)
         const barX = box.x + 10
         const barY = box.y + 46
-        const maxW = box.w - 86
-        const bw = Math.max(5, (c.rate / 23.0) * maxW)
+        const maxW = box.w - 110
+        const bw = c.minDays ? Math.max(16, (c.minDays / 180) * maxW) : 0
         pen.fillStyle = rgba(INK, 0.08)
         pen.fillRect(barX, barY, maxW, 12)
-        pen.fillStyle = rgba(c.color, isCur ? 0.95 : 0.45)
-        pen.fillRect(barX, barY, bw, 12)
-        say(pen, `월 ${c.rate.toFixed(2)}달러`, box.x + box.w - 10, barY + 10, { size: 11, weight: 600, align: 'right', color: c.color })
-        say(pen, c.sub, box.x + 10, box.y + 75, { size: 11, color: INK, alpha: 0.78 })
+        if (bw > 0) {
+          pen.fillStyle = rgba(c.color, isCur ? 0.95 : 0.45)
+          pen.fillRect(barX, barY, bw, 12)
+        }
+        say(pen, c.minLbl, box.x + box.w - 10, barY + 10, { size: 11, weight: 600, align: 'right', color: c.color })
+        say(pen, c.latLbl, box.x + 10, box.y + 75, { size: 11, color: INK, alpha: 0.82 })
       }
     }
 
@@ -274,125 +268,113 @@
     }
   }
 
-  function drawChart(pen, time, m) {
-    const r = P.chart
+  /** 하단 왼쪽: 12개월 활성 표준 스토리지 점유 vs 단계별 아카이브 배치 타임라인 게이지 */
+  function drawOccupancyPanel(pen, time, m) {
+    const r = P.occ
     card(pen, r, 8, 10)
-    say(pen, '12개월 누적 비용 (달러, 1,000 GB, us-east-1)', r.x + 14, r.y + 22, { size: P.narrow ? 11.5 : 12.5, weight: 600 })
+    say(pen, '12개월 스토리지 계층 점유 대조 (1,000 GB)', r.x + 14, r.y + 22, { size: P.narrow ? 11.5 : 12.5, weight: 600 })
 
-    // 범례 (축 숫자와 겹치지 않게 위쪽에 독립 배치)
-    const ly = r.y + 40
-    pen.strokeStyle = rgba(BLUE, 0.85)
-    pen.lineWidth = 2
-    pen.setLineDash([4, 3])
-    pen.beginPath()
-    pen.moveTo(r.x + 14, ly)
-    pen.lineTo(r.x + 34, ly)
-    pen.stroke()
-    pen.setLineDash([])
-    say(pen, 'Standard 유지', r.x + 40, ly + 4, { size: 11, color: BLUE, weight: 600 })
-
-    pen.strokeStyle = rgba(TEAL, 1)
-    pen.lineWidth = 2.4
-    pen.beginPath()
-    pen.moveTo(r.x + 132, ly)
-    pen.lineTo(r.x + 152, ly)
-    pen.stroke()
-    say(pen, '단계별 전환 + 11월 복원', r.x + 158, ly + 4, { size: 11, color: TEAL, weight: 600 })
-
-    const x0 = r.x + 42
-    const x1 = r.x + r.w - 20
-    const y0 = r.y + r.h - 32
-    const y1 = r.y + 58
-    const maxY = 300
-    const px = (mo) => mix(x0, x1, mo / 12)
-    const py = (usd) => mix(y0, y1, usd / maxY)
-
-    const bands = [[0, 3, BLUE], [3, 6, GREEN], [6, 12, PURPLE]]
-    for (const [a, b, col] of bands) {
-      pen.fillStyle = rgba(col, 0.06)
-      pen.fillRect(px(a), y1, px(b) - px(a), y0 - y1)
+    // 범례
+    const ly = r.y + 41
+    const items = [
+      [BLUE, 'Standard'],
+      [GREEN, 'Standard-IA'],
+      [PURPLE, 'Deep Archive'],
+    ]
+    let lx = r.x + 14
+    for (const [col, lbl] of items) {
+      pen.fillStyle = rgba(col, 0.9)
+      pen.beginPath()
+      pen.roundRect(lx, ly - 8, 11, 10, 2)
+      pen.fill()
+      say(pen, lbl, lx + 15, ly + 1, { size: 11, weight: 600, color: col })
+      lx += P.narrow ? 96 : 104
     }
 
-    for (const val of [0, 100, 200, 300]) {
-      const yy = py(val)
-      pen.fillStyle = rgba(INK, val ? 0.14 : 0.55)
-      pen.fillRect(x0, yy, x1 - x0, 1)
-      say(pen, `${val}`, x0 - 6, yy + 4, { size: 11, align: 'right' })
+    const x0 = r.x + 14
+    const barW = r.w - 28
+    const curFrac = clamp(m / 12)
+
+    // 트랙 1: S3 Standard 그대로 유지 (12개월 내내 활성 Standard 1,000 GB 점유)
+    const y1 = r.y + 68
+    say(pen, 'S3 Standard 유지 (12개월 내내 1,000 GB)', x0, y1 - 8, { size: 11, weight: 600, color: BLUE })
+    pen.fillStyle = rgba(INK, 0.08)
+    pen.beginPath()
+    pen.roundRect(x0, y1, barW, 28, 4)
+    pen.fill()
+    if (curFrac > 0.01) {
+      const fillW = barW * curFrac
+      pen.fillStyle = rgba(BLUE, 0.82)
+      pen.beginPath()
+      pen.roundRect(x0, y1, fillW, 28, 4)
+      pen.fill()
+      if (fillW >= 122) {
+        say(pen, 'Standard 1,000 GB', x0 + fillW / 2, y1 + 18, { size: 11, weight: 600, align: 'center', color: [255, 255, 255] })
+      }
     }
 
+    // 트랙 2: 단계별 전환 (1~3월 Standard -> 4~6월 IA -> 7~12월 Deep Archive)
+    const y2 = r.y + 126
+    say(pen, '단계별 전환 (활성 표준 점유 축소)', x0, y2 - 8, { size: 11, weight: 600, color: TEAL })
+    pen.fillStyle = rgba(INK, 0.08)
+    pen.beginPath()
+    pen.roundRect(x0, y2, barW, 28, 4)
+    pen.fill()
+
+    const drawSeg = (mStart, mEnd, col, label) => {
+      if (m <= mStart) return
+      const s = x0 + (mStart / 12) * barW
+      const e = x0 + (Math.min(m, mEnd) / 12) * barW
+      const sw = e - s
+      if (sw <= 1) return
+      pen.fillStyle = rgba(col, 0.88)
+      pen.fillRect(s, y2, sw, 28)
+      if (sw > 48) {
+        say(pen, label, s + sw / 2, y2 + 18, { size: 11, weight: 600, align: 'center', color: [255, 255, 255] })
+      }
+    }
+    drawSeg(0, 3, BLUE, 'Standard')
+    drawSeg(3, 6, GREEN, 'IA')
+    drawSeg(6, 12, PURPLE, 'Deep Archive')
+
+    // 11월 임시 복원 사본 마커 (막대 안쪽 상단 띠 + 제목 줄 오른쪽 끝 라벨)
+    const restoreReady = phase(time, T_RESTORE_END - 1.2, T_RESTORE_END)
+    if (restoreReady > 0.05) {
+      const mx = x0 + (10.5 / 12) * barW
+      const mw = barW / 12
+      pen.fillStyle = rgba(MARK, 0.95 * restoreReady)
+      pen.fillRect(mx, y2, mw, 7)
+      pen.strokeStyle = rgba(RED, 0.85 * restoreReady)
+      pen.lineWidth = 1.2
+      pen.strokeRect(mx, y2, mw, 7)
+      say(pen, '11월 임시 사본', x0 + barW, y2 - 8, { size: 11, weight: 600, align: 'right', color: RED, alpha: restoreReady })
+    }
+
+    // 월 눈금 (0, 3, 6, 9, 12월)
+    const axisY = y2 + 34
+    pen.fillStyle = rgba(INK, 0.35)
+    pen.fillRect(x0, axisY, barW, 1)
     for (const mo of [0, 3, 6, 9, 12]) {
-      const xx = px(mo)
-      pen.fillStyle = rgba(INK, 0.55)
-      pen.fillRect(xx, y0, 1, 5)
-      say(pen, `${mo}월`, xx, y0 + 18, { size: 11, align: 'center' })
+      const xx = x0 + (mo / 12) * barW
+      pen.fillRect(xx, axisY, 1, 5)
+      say(pen, `${mo}월`, xx, axisY + 18, { size: 11, align: mo === 0 ? 'left' : mo === 12 ? 'right' : 'center' })
     }
-    pen.fillStyle = rgba(INK, 0.55)
-    pen.fillRect(x0, y1, 1, y0 - y1)
 
-    const restoreFrac = phase(time, T_REQ + 0.8, T_REQ + 2.4)
-    if (m > 0.01) {
-      pen.strokeStyle = rgba(BLUE, 0.85)
-      pen.lineWidth = 2
-      pen.setLineDash([5, 4])
-      pen.beginPath()
-      pen.moveTo(px(0), py(0))
-      pen.lineTo(px(m), py(m * 23.0))
-      pen.stroke()
-      pen.setLineDash([])
-
-      pen.fillStyle = rgba(BLUE, 1)
-      pen.beginPath()
-      pen.arc(px(m), py(m * 23.0), 3.4, 0, Math.PI * 2)
-      pen.fill()
-
-      const pts = [[0, 0]]
-      if (m > 3) pts.push([3, 69.0])
-      if (m > 6) pts.push([6, 106.5])
-      if (m >= 11 && time >= T_REQ) {
-        pts.push([11, 111.45])
-        pts.push([11, 111.45 + 20.0 * restoreFrac])
-      }
-      if (m > 11) pts.push([m, tieredCost(m, restoreFrac)])
-      else if (time < T_REQ) pts.push([m, tieredCost(m, 0)])
-
-      pen.strokeStyle = rgba(TEAL, 1)
-      pen.lineWidth = 2.6
-      pen.lineCap = 'round'
-      pen.lineJoin = 'round'
-      pen.beginPath()
-      pts.forEach(([mx, cy], idx) => (idx === 0 ? pen.moveTo(px(mx), py(cy)) : pen.lineTo(px(mx), py(cy))))
-      pen.stroke()
-
-      if (time >= T_REQ) {
-        const jumpHot = phase(time, T_REQ + 0.5, T_REQ + 1.2) * (1 - phase(time, T_REQ + 2.8, T_REQ + 3.6))
-        if (jumpHot > 0) glow(pen, px(11) - 4, py(131.45) - 2, 8, py(111.45) - py(131.45) + 4, jumpHot, 4)
-        pen.strokeStyle = rgba(RED, 0.95)
-        pen.lineWidth = 2.8
-        pen.beginPath()
-        pen.moveTo(px(11), py(111.45))
-        pen.lineTo(px(11), py(111.45 + 20.0 * restoreFrac))
-        pen.stroke()
-        say(pen, '복원 +20달러', px(11) - 8, py(138), { size: 11, weight: 600, align: 'right', color: RED, alpha: restoreFrac })
-      }
-
-      const last = pts[pts.length - 1]
-      pen.fillStyle = rgba(TEAL, 1)
-      pen.beginPath()
-      pen.arc(px(last[0]), py(last[1]), 3.6, 0, Math.PI * 2)
-      pen.fill()
-
-      const stdNow = m * 23.0
-      const tierNow = tieredCost(m, time >= T_REQ ? restoreFrac : 0)
-      pen.fillStyle = 'rgba(255,255,255,0.92)'
-      pen.strokeStyle = 'rgba(38,56,58,0.16)'
-      pen.lineWidth = 0.8
-      pen.beginPath()
-      pen.roundRect(x0 + 8, y1 + 6, 152, 44, 5)
-      pen.fill()
-      pen.stroke()
-      say(pen, `Standard 유지: ${stdNow.toFixed(1)}달러`, x0 + 16, y1 + 23, { size: 11, weight: 600, color: BLUE })
-      say(pen, `단계 전환 누적: ${tierNow.toFixed(1)}달러`, x0 + 16, y1 + 40, { size: 11, weight: 600, color: TEAL })
-    }
+    // 하단 현재 시점 점유 요약 박스
+    const activeStd = m <= 3 ? 1000 : 0
+    const activeIA = m > 3 && m <= 6 ? 1000 : 0
+    const activeArc = m > 6 ? 1000 : 0
+    const boxY = r.y + r.h - 56
+    pen.fillStyle = '#f4f7f7'
+    pen.strokeStyle = 'rgba(38,56,58,0.16)'
+    pen.lineWidth = 0.8
+    pen.beginPath()
+    pen.roundRect(x0, boxY, barW, 44, 5)
+    pen.fill()
+    pen.stroke()
+    say(pen, `현재 활성 Standard 점유: ${activeStd.toLocaleString('en-US')} GB`, x0 + 10, boxY + 18, { size: 11.5, weight: 600, color: activeStd ? BLUE : TEAL })
+    const line2 = activeArc ? '장기 아카이브 배치: 1,000 GB (최소 보관 180일)' : activeIA ? '저빈도 접근 배치: 1,000 GB (최소 보관 30일)' : '초기 분석 기간: 모든 리드 즉시 접근 가능'
+    say(pen, line2, x0 + 10, boxY + 36, { size: 11, color: activeArc ? PURPLE : activeIA ? GREEN : INK })
   }
 
   function drawComparePanel(pen, time) {
@@ -420,7 +402,7 @@
     pen.stroke()
 
     say(pen, 'S3 Standard', box1.x + 10, box1.y + 20, { size: 12, weight: 600, color: BLUE })
-    say(pen, '꺼내기 0달러', box1.x + box1.w - 10, box1.y + 20, { size: 11.5, weight: 600, align: 'right', color: TEAL })
+    say(pen, '대기 0 (즉시 읽기)', box1.x + box1.w - 10, box1.y + 20, { size: 11.5, weight: 600, align: 'right', color: TEAL })
 
     const stdRead = phase(time, T_REQ + 0.4, T_REQ + 1.5)
     const b1x = box1.x + 10, b1y = box1.y + 34, b1w = box1.w - 20, b1h = 18
@@ -436,7 +418,7 @@
     }
     say(pen, stdRead >= 0.99 ? '밀리초 만에 즉시 읽기 시작' : '요청 대기 중', b1x, box1.y + 70, { size: 11.5, weight: stdRead >= 0.99 ? 600 : 400, color: stdRead >= 0.99 ? BLUE : INK, alpha: stdRead >= 0.99 ? 1 : 0.65 })
 
-    // 하단 트랙: S3 Glacier Deep Archive (12시간 복원 + 20달러)
+    // 하단 트랙: S3 Glacier Deep Archive (12시간 RestoreObject 복원)
     const box2 = { x: r.x + 14, y: r.y + 138, w: r.w - 28, h: r.h - 150 }
     const restoring = time >= T_REQ + 0.5 && time < T_RESTORE_END
     pen.fillStyle = '#f8f3f9'
@@ -448,7 +430,7 @@
     pen.stroke()
 
     say(pen, 'Glacier Deep Archive', box2.x + 10, box2.y + 20, { size: 12, weight: 600, color: PURPLE })
-    say(pen, '꺼내기 +20.00달러', box2.x + box2.w - 10, box2.y + 20, { size: 11.5, weight: 600, align: 'right', color: RED })
+    say(pen, 'RestoreObject 필요', box2.x + box2.w - 10, box2.y + 20, { size: 11, weight: 600, align: 'right', color: RED, mono: true })
 
     const restProg = phase(time, T_REQ + 0.6, T_RESTORE_END - 1.4)
     const readAfter = phase(time, T_RESTORE_END - 1.2, T_RESTORE_END)
@@ -465,12 +447,12 @@
       pen.fill()
     }
     const hrs = Math.round(restProg * 12)
-    const barMsg = restProg <= 0.01 ? '대기 중' : readAfter >= 0.98 ? '복원 완료 (임시 사본 읽기)' : `Standard 복원 중 (${hrs} / 12시간)`
+    const barMsg = restProg <= 0.01 ? '아카이브 대기 중' : readAfter >= 0.98 ? '복원 완료 (임시 사본 읽기)' : `Standard 복원 중 (${hrs} / 12시간)`
     say(pen, barMsg, b2x + b2w / 2, b2y + 13, { size: 11, weight: 600, align: 'center', color: restProg > 0.45 ? [255, 255, 255] : INK })
 
     if (readAfter >= 0.95) {
-      say(pen, '12시간 대기 후 읽기 완료 (임시 사본 요금 별도)', b2x, box2.y + 71, { size: 11, weight: 600, color: TEAL })
-      say(pen, '12개월 총비: 132.4달러 (Standard 대비 52% 절감)', b2x, box2.y + 92, { size: 11, weight: 600, color: INK })
+      say(pen, '12시간 대기 후 임시 사본으로 읽기 완료', b2x, box2.y + 71, { size: 11, weight: 600, color: TEAL })
+      say(pen, '유지 기간 종료 시 임시 사본 자동 만료', b2x, box2.y + 92, { size: 11, color: INK })
     } else if (restProg > 0.05) {
       say(pen, '복원 완료 전까지 분석 서버가 직접 읽지 못한다', b2x, box2.y + 71, { size: 11, color: RED })
     } else {
@@ -491,18 +473,18 @@
       pen.fillRect(0, 0, P.W, P.H)
       const m = monthAt(time)
       drawTopPanel(pen, time, m)
-      drawChart(pen, time, m)
+      drawOccupancyPanel(pen, time, m)
       drawComparePanel(pen, time)
     },
     caption(time) {
-      if (time < T_M3) return '초기 3개월 동안 정렬과 QC를 반복하는 1,000 GB FASTQ를 S3 Standard(월 23.00달러)에 보관한다.'
-      if (time < T_M6) return '4개월째에 S3 Standard-IA로 옮기면 월 보관료가 12.50달러로 줄고 누적 비용 곡선의 기울기가 완만해진다.'
-      if (time < T_REQ) return '7개월째에 논문 투고 뒤 S3 Glacier Deep Archive로 옮기면 월 보관료가 0.99달러까지 내려간다.'
-      if (time < T_RESTORE_END) return '11월에 리뷰어 재분석 요청이 도착했다. S3 Standard는 밀리초 만에 읽고, Deep Archive는 보통 12시간 복원과 20.00달러 꺼내기 요금이 든다.'
-      return '12개월 총비용은 Standard 유지 276.0달러, 단계 전환과 1회 복원 합계 132.4달러(임시 사본 보관료 제외)다.'
+      if (time < T_M3) return '초기 3개월 동안 정렬과 QC를 반복하는 1,000 GB FASTQ를 S3 Standard에 두고 밀리초 단위로 즉시 읽는다.'
+      if (time < T_M6) return '4개월째에 S3 Standard-IA로 옮기면 활성 표준 스토리지 점유가 줄어들며 최소 30일 보관 조건으로 즉시 읽기를 유지한다.'
+      if (time < T_REQ) return '7개월째에 논문 투고 뒤 S3 Glacier Deep Archive로 옮기면 최소 180일 장기 아카이브 상태로 보존된다.'
+      if (time < T_RESTORE_END) return '11월에 리뷰어 재분석 요청이 도착했다. S3 Standard는 밀리초 만에 읽고 Deep Archive는 RestoreObject 요청 뒤 보통 12시간을 기다린다.'
+      return '복원이 끝나 임시 사본을 읽고 나면 지정 기간 뒤 사본이 자동 만료되며 원본은 계속 장기 아카이브에 보관된다.'
     },
     alt: () =>
-      '1,000 GB WGS FASTQ 코호트가 12개월 동안 S3 Standard, Standard-IA, Glacier Deep Archive로 이동하며 월 보관료가 23달러, 12.5달러, 0.99달러로 줄어든다. 11월에 재분석 요청이 오면 Standard의 즉시 읽기(0달러)와 Deep Archive의 12시간 복원(20달러)을 비교한다.',
+      '1,000 GB WGS FASTQ 코호트가 12개월 동안 S3 Standard, Standard-IA, Glacier Deep Archive로 이동하며 활성 표준 스토리지 점유를 줄인다. 11월에 재분석 요청이 오면 Standard의 즉시 읽기와 Deep Archive의 12시간 복원 대기를 비교한다.',
   })
 })()
 </script>

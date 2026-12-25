@@ -32,11 +32,11 @@
 ## Part 4. 실제 연구 워크플로
 
 * [18장. 시퀀싱 데이터에서 변이 해석까지 - 통합 예제](part4/chapter18.md)
-* [19장. 비용, 보안, 재현성의 통합 설계](part4/chapter19.md)
+* [19장. 자원 관리, 보안, 재현성의 통합 설계](part4/chapter19.md)
 * [20장. 한국 연구실을 위한 AWS 운영 기준](part4/chapter20.md)
 * [21장. Bedrock으로 하는 유전체 질의와 변이 해석](part4/chapter21.md)
 * [22장. 산업계 사례와 데이터 브로커로 배우는 AWS 오믹스 운영](part4/chapter22.md)
-* [23장. 비용이 새는 지점과 해결 전략 - 1PB WGS 운영 사례](part4/chapter23.md)
+* [23장. 대규모 스토리지와 자원 낭비의 진단 - 1PB WGS 운영 사례](part4/chapter23.md)
 
 ## 부록
 

@@ -223,11 +223,11 @@
 
   function caption(time) {
     const now = hourOf(time)
-    if (now < 12) return 'JupyterLab space를 켜고 변이 표를 살펴본다. 인스턴스는 켠 때부터 요금이 매겨진다.'
+    if (now < 12) return 'JupyterLab space를 켜고 변이 표를 살펴본다. 인스턴스는 켠 때부터 계산 자원을 점유한다.'
     if (now < 15) return '학습 작업을 제출한다. 사람이 일을 끝내도 JupyterLab 애플리케이션은 멈추기 전까지 실행된다.'
     if (now < 16) return '학습 작업은 모델을 S3에 저장하고 인스턴스를 반납한다. 켜져 있던 시간은 3시간이다.'
     if (now < 22) return '실시간 endpoint를 배포했다. 요청이 올 때만 계산하지만 인스턴스는 계속 켜져 있다.'
-    if (now < 31) return '밤에는 아무도 쓰지 않는다. JupyterLab과 endpoint의 요금은 그동안에도 쌓인다.'
+    if (now < 31) return '밤에는 아무도 쓰지 않는다. JupyterLab과 endpoint의 유휴 가동 시간은 그동안에도 계속 쌓인다.'
     return '하루가 끝났다. 켜져 있던 시간은 JupyterLab 23시간, 학습 작업 3시간, endpoint 17시간이고 계산한 시간은 그보다 짧다.'
   }
 

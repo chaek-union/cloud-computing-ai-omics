@@ -6,14 +6,14 @@
 <title>각자 내려받는 방식과 데이터 브로커 접근 방식의 비교</title>
 </head>
 <body>
-<noscript><img src="ch22-data-broker-access.png" alt="세 기관이 50 TB 코호트를 각자 내려받을 때 저장량이 150 TB로 늘고 전송 요금이 반복되는 방식과 데이터 브로커가 단일 50 TB 원본에 임시 토큰으로 현장 분석을 허용하는 방식의 비교" style="width:100%"></noscript>
+<noscript><img src="ch22-data-broker-access.png" alt="세 기관이 50 TB 코호트를 각자 내려받을 때 저장량이 150 TB로 늘고 외부 복제 전송이 반복되는 방식과 데이터 브로커가 단일 50 TB 원본에 임시 토큰으로 현장 분석을 허용하는 방식의 비교" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
  * 22장. 각자 내려받는 방식과 데이터 브로커 접근 방식의 비교.
  *
  * 왼쪽(좁은 화면 위쪽): 세 기관(A, B, C)이 50 TB 바이오뱅크 코호트를 각자 내려받아 사본이 150 TB로
- * 세 배가 되고 외부 전송 요금이 세 번 청구되며, 원본이 v1.1로 갱신된 뒤 버전 불일치가 생긴다.
+ * 세 배가 되고 50 TB 외부 전송이 세 번 반복되며, 원본이 v1.1로 갱신된 뒤 버전 불일치가 생긴다.
  * 오른쪽(좁은 화면 아래쪽): 데이터 브로커가 S3의 단일 50 TB 원본에 범위와 만료 시각이 있는 임시 토큰을
  * 발급해 세 기관이 같은 리전에서 직접 분석한다. 외부 전송 0 TB, 저장 50 TB 1벌, 모든 접근은 감사 로그에 기록된다.
  */
@@ -202,7 +202,7 @@
         const bh = compact ? 34 : 38
         datasetBox(pen, ix + 7, iy + 26, bw, bh, 'v1.0', updated ? '#fdece8' : '#eef3f7', 0)
         text(pen, ix + iw / 2, iy + (compact ? 78 : 84), updated ? '버전 불일치' : '사본 저장', 1, { size: 11, weight: updated ? 600 : 400, align: 'center', color: updated ? RED_DARK : [84, 102, 104] })
-        if (!compact && !updated) text(pen, ix + iw / 2, iy + 100, '전송 과금', 1, { size: 11, align: 'center', color: RED_DARK })
+        if (!compact && !updated) text(pen, ix + iw / 2, iy + 100, '외부 복제 전송', 1, { size: 11, align: 'center', color: RED_DARK })
       } else {
         text(pen, ix + iw / 2, iy + ih / 2 + 6, u > 0 ? '내려받는 중' : '대기', 0.6, { size: 11, align: 'center' })
       }
@@ -226,7 +226,7 @@
     pen.stroke()
     const cCount = copied / 50
     text(pen, x + 24, my + (compact ? 22 : 26), `기관 사본 합계: ${copied} TB (${cCount}벌)`, 1, { size: 12, weight: 600, color: copied >= 150 ? RED_DARK : INK })
-    text(pen, x + 24, my + (compact ? 41 : 48), `외부 전송(egress): ${egress} TB (반복 과금)`, 1, { size: 11.5, color: egress > 0 ? RED_DARK : [84, 102, 104] })
+    text(pen, x + 24, my + (compact ? 41 : 48), `외부 전송(egress): ${egress} TB (기관마다 반복)`, 1, { size: 11.5, color: egress > 0 ? RED_DARK : [84, 102, 104] })
     text(pen, x + 24, my + (compact ? 58 : 68), updated ? '버전 상태: 원본 v1.1 ≠ 사본 v1.0' : '버전 상태: 사본별 수동 갱신 필요', 1, { size: 11, weight: updated ? 600 : 400, color: updated ? RED_DARK : [84, 102, 104] })
   }
 
@@ -340,7 +340,7 @@
     pen.fill()
     pen.stroke()
     text(pen, x + 24, my + (compact ? 22 : 26), '총 저장량: 50 TB (단일 원본 1벌)', 1, { size: 12, weight: 600, color: TEAL })
-    text(pen, x + 24, my + (compact ? 41 : 48), '외부 전송(egress): 0 TB (전송 요금 0원)', 1, { size: 11.5, color: TEAL })
+    text(pen, x + 24, my + (compact ? 41 : 48), '외부 전송(egress): 0 TB (같은 리전 직접 읽기)', 1, { size: 11.5, color: TEAL })
     text(pen, x + 24, my + (compact ? 58 : 68), `버전과 감사: 모두 v1.1, 로그 ${logCnt}건 기록`, 1, { size: 11, color: INK })
   }
 
@@ -362,10 +362,10 @@
     paint,
     caption(time) {
       if (time < DL[1]) return '세 기관이 50 TB 바이오뱅크 코호트를 각자 내려받으면 같은 데이터의 사본이 기관마다 쌓인다. 수치는 가상의 예다.'
-      if (time < DRIFT) return '기관 세 곳이 모두 받으면 사본 저장량은 150 TB로 세 배가 되고 50 TB 외부 전송 요금도 세 번 청구된다.'
+      if (time < DRIFT) return '기관 세 곳이 모두 받으면 사본 저장량은 150 TB로 세 배가 되고 50 TB 외부 전송도 세 번 반복된다.'
       if (time < TOKEN[0]) return '원본이 v1.1로 갱신되어도 먼저 받은 기관은 옛 v1.0 사본을 그대로 써서 분석 버전이 어긋난다.'
       if (time < READ[0]) return '데이터 브로커는 원본 1벌을 S3에 그대로 두고 기관마다 범위와 만료 시각을 정한 임시 토큰을 발급한다.'
-      if (time < EXPIRE) return '세 기관의 계산 작업이 같은 리전에서 단일 원본(50 TB)을 직접 읽으므로 외부 전송 요금이 없고 모두 v1.1을 쓴다.'
+      if (time < EXPIRE) return '세 기관의 계산 작업이 같은 리전에서 단일 원본(50 TB)을 직접 읽으므로 외부 전송이 없고 모두 v1.1을 쓴다.'
       return '접근 내역은 감사 로그에 기록되고 토큰이 만료되면 접근이 끊긴다. 저장량은 50 TB 1벌로 유지된다.'
     },
     alt: () =>

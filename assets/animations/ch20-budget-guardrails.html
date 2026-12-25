@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>과제별 태그 예산 알림과 SCP 차단 과정</title>
+<title>과제별 태그 사용량 한도 알림과 SCP 차단 과정</title>
 </head>
 <body>
-<noscript><img src="ch20-budget-guardrails.png" alt="세 과제의 비용이 월 예산 50%, 80%, 100%를 넘을 때 알림과 SCP 차단이 순서대로 동작하는 모습" style="width:100%"></noscript>
+<noscript><img src="ch20-budget-guardrails.png" alt="세 과제의 누적 사용량이 월 할당 한도의 50%, 80%, 100%를 넘을 때 알림과 SCP 차단이 순서대로 동작하는 모습" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
- * 20장. 과제별 태그 예산 알림과 SCP 차단.
+ * 20장. 과제별 태그 사용량 한도 알림과 SCP 차단.
  *
- * 세 과제(proj-wgs, proj-rna, proj-test)가 project_id 태그를 달고 월 예산 4,000달러 안에서 실행된다.
+ * 세 과제(proj-wgs, proj-rna, proj-test)가 project_id 태그를 달고 월 할당 한도(100%) 안에서 실행된다.
  * 50%에서 일반 알림, 80%에서 급증한 proj-test 태그 경고, 100%에서 관리 계정의 budget action이
  * 연구 계정에 SCP를 적용해 새 EC2 생성을 차단한다. 진행 중인 WGS와 RNA-seq 작업은 그대로 유지되고
- * 담당자가 시험용 EC2를 중지한다. 금액과 작업은 가상의 예다.
+ * 담당자가 시험용 EC2를 중지한다. 비율과 작업은 가상의 예다.
  */
 (() => {
   const { clamp, mix, phase } = motion
@@ -26,7 +26,6 @@
   const RED_DARK = [176, 66, 46]
   const BLUE = [92, 126, 178]
   const GREEN = [58, 142, 128]
-  const PURPLE = [150, 112, 168]
   const MONO = 'ui-monospace, Menlo, Consolas, monospace'
   const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
 
@@ -37,9 +36,9 @@
     ec2: ['#ED7100', 0, 0, new Path2D('M27,53 L52,53 L52,28 L27,28 L27,53 Z M54,28 L58,28 L58,30 L54,30 L54,34 L58,34 L58,36 L54,36 L54,39 L58,39 L58,41 L54,41 L54,45 L58,45 L58,47 L54,47 L54,51 L58,51 L58,53 L54,53 L54,53.136 C54,54.164 53.164,55 52.136,55 L52,55 L52,59 L50,59 L50,55 L46,55 L46,59 L44,59 L44,55 L41,55 L41,59 L39,59 L39,55 L35,55 L35,59 L33,59 L33,55 L29,55 L29,59 L27,59 L27,55 L26.864,55 C25.836,55 25,54.164 25,53.136 L25,53 L22,53 L22,51 L25,51 L25,47 L22,47 L22,45 L25,45 L25,41 L22,41 L22,39 L25,39 L25,36 L22,36 L22,34 L25,34 L25,30 L22,30 L22,28 L25,28 L25,27.864 C25,26.836 25.836,26 26.864,26 L27,26 L27,22 L29,22 L29,26 L33,26 L33,22 L35,22 L35,26 L39,26 L39,22 L41,22 L41,26 L44,26 L44,22 L46,22 L46,26 L50,26 L50,22 L52,22 L52,26 L52.136,26 C53.164,26 54,26.836 54,27.864 L54,28 Z M41,65.876 C41,65.944 40.944,66 40.876,66 L14.124,66 C14.056,66 14,65.944 14,65.876 L14,39.124 C14,39.056 14.056,39 14.124,39 L20,39 L20,37 L14.124,37 C12.953,37 12,37.953 12,39.124 L12,65.876 C12,67.047 12.953,68 14.124,68 L40.876,68 C42.047,68 43,67.047 43,65.876 L43,61 L41,61 L41,65.876 Z M68,14.124 L68,40.876 C68,42.047 67.047,43 65.876,43 L60,43 L60,41 L65.876,41 C65.944,41 66,40.944 66,40.876 L66,14.124 C66,14.056 65.944,14 65.876,14 L39.124,14 C39.056,14 39,14.056 39,14.124 L39,20 L37,20 L37,14.124 C37,12.953 37.953,12 39.124,12 L65.876,12 C67.047,12 68,12.953 68,14.124 L68,14.124 Z')],
   }
 
-  // 월 예산(달러)과 주요 시각(초)
-  const BUDGET = 4000
-  const MAX_BAR = 4400
+  // 월 할당 한도(100% 기준)와 주요 시각(초)
+  const QUOTA = 100
+  const MAX_BAR = 110
   const T50 = 6.5
   const T80 = 13.5
   const T100 = 20.5
@@ -47,37 +46,33 @@
   const TSTOP = 25.5
   const END = 30
 
-  // 시각에 따른 과제별 누적 비용(달러). T50에서 정확히 2000, T80에서 3200, T100에서 4000이 된다.
-  function spendAt(time) {
-    // 0 -> T50: wgs 1000, rna 700, test 300 (합 2000)
-    // T50 -> T80: wgs 1250, rna 850, test 1100 (합 3200)
-    // T80 -> T100: wgs 1400, rna 920, test 1680 (합 4000)
-    // T100 -> TSTOP: wgs 1500, rna 980, test 1720 (합 4200 -> 중지 후 안정)
-    // TSTOP -> END: wgs 1560, rna 1020, test 1720 (합 4300, test 멈춤)
+  // 시각에 따른 과제별 월 할당 한도 점유율(%). T50에서 50%, T80에서 80%, T100에서 100%가 된다.
+  function usageAt(time) {
     const seg = (a, b, t0, t1) => mix(a, b, clamp((time - t0) / (t1 - t0)))
     let wgs, rna, tst
     if (time < T50) {
-      wgs = seg(120, 1000, 0, T50)
-      rna = seg(80, 700, 0, T50)
-      tst = seg(40, 300, 0, T50)
+      wgs = seg(3, 25, 0, T50)
+      rna = seg(2, 17, 0, T50)
+      tst = seg(1, 8, 0, T50)
     } else if (time < T80) {
-      wgs = seg(1000, 1250, T50, T80)
-      rna = seg(700, 850, T50, T80)
-      tst = seg(300, 1100, T50, T80)
+      wgs = seg(25, 31, T50, T80)
+      rna = seg(17, 21, T50, T80)
+      tst = seg(8, 28, T50, T80)
     } else if (time < T100) {
-      wgs = seg(1250, 1400, T80, T100)
-      rna = seg(850, 920, T80, T100)
-      tst = seg(1100, 1680, T80, T100)
+      wgs = seg(31, 35, T80, T100)
+      rna = seg(21, 23, T80, T100)
+      tst = seg(28, 42, T80, T100)
     } else if (time < TSTOP) {
-      wgs = seg(1400, 1500, T100, TSTOP)
-      rna = seg(920, 980, T100, TSTOP)
-      tst = seg(1680, 1720, T100, TSTOP)
+      wgs = seg(35, 37, T100, TSTOP)
+      rna = seg(23, 24, T100, TSTOP)
+      tst = seg(42, 43, T100, TSTOP)
     } else {
-      wgs = seg(1500, 1560, TSTOP, END)
-      rna = seg(980, 1020, TSTOP, END)
-      tst = 1720
+      wgs = seg(37, 39, TSTOP, END)
+      rna = seg(24, 25, TSTOP, END)
+      tst = 43
     }
-    return { wgs: Math.round(wgs), rna: Math.round(rna), tst: Math.round(tst), total: Math.round(wgs + rna + tst) }
+    const rw = Math.round(wgs), rr = Math.round(rna), rt = Math.round(tst)
+    return { wgs: rw, rna: rr, tst: rt, total: rw + rr + rt }
   }
 
   let P
@@ -155,20 +150,20 @@
 
   function paint(pen, time) {
     const { W, H, top, bar, left, right, narrow } = P
-    const sp = spendAt(time)
-    const pct = Math.round((sp.total / BUDGET) * 100)
+    const sp = usageAt(time)
+    const pct = sp.total
     pen.globalAlpha = 1
     pen.fillStyle = '#e9eeee'
     pen.fillRect(0, 0, W, H)
 
-    /* ==== 1. 상단: AWS Budgets 월 예산 막대 ==== */
+    /* ==== 1. 상단: AWS Budgets 월 할당 한도 막대 ==== */
     paper(pen, ...top, 8, 11)
     icon(pen, 'budgets', top[0] + 12, top[1] + 11, 28)
-    text(pen, top[0] + 48, top[1] + 24, 'AWS Budgets (월 예산 4,000달러)', 1, { size: narrow ? 12.5 : 13.5, weight: 600 })
+    text(pen, top[0] + 48, top[1] + 24, 'AWS Budgets (월 할당 한도)', 1, { size: narrow ? 12.5 : 13.5, weight: 600 })
     const pctColor = pct >= 100 ? RED_DARK : pct >= 80 ? [184, 120, 12] : TEAL
-    text(pen, top[0] + top[2] - 14, top[1] + (narrow ? 44 : 25), `누적 $${sp.total.toLocaleString()} (${pct}%)`, 1, { size: narrow ? 12.5 : 14, weight: 600, align: 'right', color: pctColor })
+    text(pen, top[0] + top[2] - 14, top[1] + (narrow ? 44 : 25), `누적 사용률 ${pct}%`, 1, { size: narrow ? 12.5 : 14, weight: 600, align: 'right', color: pctColor })
     if (!narrow) {
-      text(pen, top[0] + 48, top[1] + 41, '비용 할당 태그(project_id)별 누적 사용액', 1, { size: 11.5, color: [96, 114, 116] })
+      text(pen, top[0] + 48, top[1] + 41, '할당 태그(project_id)별 월간 한도 점유율', 1, { size: 11.5, color: [96, 114, 116] })
     }
 
     // 막대 배경과 3개 과제 구간
@@ -199,7 +194,7 @@
       { frac: 1.0, label: '100%', t: T100, col: RED_DARK },
     ]
     for (const m of marks) {
-      const mx = bx + ((BUDGET * m.frac) / MAX_BAR) * bw
+      const mx = bx + ((QUOTA * m.frac) / MAX_BAR) * bw
       const hit = time >= m.t
       pen.strokeStyle = hit ? rgba(m.col, 0.95) : rgba(INK, 0.35)
       pen.lineWidth = hit ? 2 : 1.2
@@ -215,9 +210,9 @@
     // 범례
     const ly = top[1] + top[3] - 11
     const items = [
-      [GREEN, `proj-wgs $${sp.wgs.toLocaleString()}`],
-      [BLUE, `proj-rna $${sp.rna.toLocaleString()}`],
-      [RED, `proj-test $${sp.tst.toLocaleString()}`],
+      [GREEN, `proj-wgs ${sp.wgs}%`],
+      [BLUE, `proj-rna ${sp.rna}%`],
+      [RED, `proj-test ${sp.tst}%`],
     ]
     const gap = narrow ? 104 : 156
     const lx0 = narrow ? top[0] + 10 : bx
@@ -235,9 +230,9 @@
     text(pen, left[0] + 48, left[1] + 40, '실행 중인 작업은 SCP로 멈추지 않는다', 1, { size: 11, color: [96, 114, 116] })
 
     const jobs = [
-      { tag: 'proj-wgs', name: 'WGS 정렬 파이프라인', col: GREEN, amt: sp.wgs, keep: true },
-      { tag: 'proj-rna', name: 'RNA-seq 정량 작업', col: BLUE, amt: sp.rna, keep: true },
-      { tag: 'proj-test', name: '시험용 대형 EC2', col: RED, amt: sp.tst, keep: false },
+      { tag: 'proj-wgs', name: 'WGS 정렬 파이프라인', col: GREEN, pct: sp.wgs, keep: true },
+      { tag: 'proj-rna', name: 'RNA-seq 정량 작업', col: BLUE, pct: sp.rna, keep: true },
+      { tag: 'proj-test', name: '시험용 대형 EC2', col: RED, pct: sp.tst, keep: false },
     ]
     const cx = left[0] + 12
     const cw = left[2] - 24
@@ -263,7 +258,7 @@
       pen.fill()
 
       text(pen, cx + 15, cy + 20, j.name, stopped ? 0.55 : 1, { size: 12, weight: 600 })
-      text(pen, cx + 15, cy + 38, `tag: ${j.tag} ($${j.amt.toLocaleString()})`, stopped ? 0.55 : 1, { size: 11, font: MONO, color: spike ? RED_DARK : [84, 102, 104] })
+      text(pen, cx + 15, cy + 38, `tag: ${j.tag} (한도의 ${j.pct}%)`, stopped ? 0.55 : 1, { size: 11, font: MONO, color: spike ? RED_DARK : [84, 102, 104] })
 
       // 상태 배지
       if (stopped) {
@@ -271,7 +266,7 @@
       } else if (kept) {
         pill(pen, cx + cw - 78, cy + 14, 68, 22, rgba(GREEN, 0.95), '실행 유지')
       } else if (spike) {
-        pill(pen, cx + cw - 78, cy + 14, 68, 22, rgba(RED, 0.95), '비용 급증')
+        pill(pen, cx + cw - 82, cy + 14, 72, 22, rgba(RED, 0.95), '사용량 급증')
       } else {
         pill(pen, cx + cw - 68, cy + 14, 58, 22, 'rgba(45,106,106,0.14)', '실행 중', TEAL)
       }
@@ -312,7 +307,7 @@
         t: T50,
         badge: '50%',
         col: BLUE,
-        title: '예산 절반 알림 발송',
+        title: '한도 절반 알림 발송',
         desc: 'PI, 운영 담당자, 과제 연구원에게 메일',
       },
       {
@@ -320,7 +315,7 @@
         badge: '80%',
         col: [204, 136, 16],
         title: '과제 태그 급증 경고',
-        desc: 'proj-test 사용액 급증 확인 요청',
+        desc: 'proj-test 사용률 급증 확인 요청',
       },
       {
         t: T100,
@@ -394,14 +389,14 @@
     },
     paint,
     caption(time) {
-      if (time < T50) return '세 과제의 작업이 project_id 태그를 달고 실행되며 월 예산 4,000달러 안에서 비용이 쌓인다. 금액은 가상의 예다.'
-      if (time < T80) return '누적 비용이 50%(2,000달러)를 넘자 AWS Budgets가 PI, 운영 담당자, 과제 연구원에게 알림 메일을 보낸다.'
-      if (time < T100) return '시험용 대형 EC2가 켜진 proj-test 비용이 급증해 80%(3,200달러)를 넘는다. 태그별 집계에서 원인이 된 과제를 바로 찾는다.'
-      if (time < TSTOP) return '100%(4,000달러)에 이르자 관리 계정의 budget action이 연구 계정에 SCP를 적용해 새 EC2 생성을 차단한다.'
-      return '진행 중인 WGS와 RNA-seq 작업은 멈추지 않고 이어진다. 담당자가 원인이 된 시험용 EC2를 중지해 비용을 잡는다.'
+      if (time < T50) return '세 과제의 작업이 project_id 태그를 달고 실행되며 월 할당 한도 안에서 사용량이 쌓인다. 비율은 가상의 예다.'
+      if (time < T80) return '누적 사용률이 월 할당 한도의 50%를 넘자 AWS Budgets가 PI, 운영 담당자, 과제 연구원에게 알림 메일을 보낸다.'
+      if (time < T100) return '시험용 대형 EC2가 켜진 proj-test 사용률이 급증해 80%를 넘는다. 태그별 집계에서 원인이 된 과제를 바로 찾는다.'
+      if (time < TSTOP) return '월 할당 한도의 100%에 이르자 관리 계정의 budget action이 연구 계정에 SCP를 적용해 새 EC2 생성을 차단한다.'
+      return '진행 중인 WGS와 RNA-seq 작업은 멈추지 않고 이어진다. 담당자가 원인이 된 시험용 EC2를 중지해 자원 사용을 안정시킨다.'
     },
     alt: () =>
-      '세 과제의 누적 비용이 월 예산 4,000달러의 50%, 80%, 100%를 차례로 넘을 때 AWS Budgets 알림과 관리 계정의 SCP 차단이 동작하는 과정. 새 EC2 생성은 차단되고 진행 중인 WGS와 RNA-seq 작업은 유지된다.',
+      '세 과제의 누적 사용량이 월 할당 한도의 50%, 80%, 100%를 차례로 넘을 때 AWS Budgets 알림과 관리 계정의 SCP 차단이 동작하는 과정. 새 EC2 생성은 차단되고 진행 중인 WGS와 RNA-seq 작업은 유지된다.',
   })
 })()
 </script>

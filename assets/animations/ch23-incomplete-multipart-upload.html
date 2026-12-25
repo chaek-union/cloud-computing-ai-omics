@@ -14,7 +14,7 @@
  *
  * 연구실 서버의 FASTQ 파일이 여덟 part로 나뉘어 S3 버킷으로 간다. 다섯 개가 도착했을 때 서버가
  * 꺼진다. 다시 올린 여덟 part는 객체 하나로 합쳐지고 객체 목록에 파일이 나타난다. 날짜가 지나는
- * 동안 청구되는 저장량에는 첫 업로드의 part가 더해져 있고, 7일이 지나면 lifecycle rule이 지운다.
+ * 동안 실제 점유 저장량에는 첫 업로드의 part가 더해져 있고, 7일이 지나면 lifecycle rule이 지운다.
  * 노란색은 지금 움직이거나 지워지는 부분만 가리킨다.
  */
 (() => {
@@ -308,11 +308,11 @@
     say(pen, `${on > 0.5 ? 40 : 0} GB`, r.x + r.w - 14, by, { size: 14, weight: 600, align: 'right', color: DONE })
   }
 
-  /** 날짜에 따른 청구 저장량. 완성된 객체 위에 끊긴 업로드의 part가 더해진다. */
+  /** 날짜에 따른 실제 점유 저장량. 완성된 객체 위에 끊긴 업로드의 part가 더해진다. */
   function drawChart(pen, time) {
     const r = P.chart
     sheet(pen, r)
-    say(pen, '청구되는 저장량', r.x + 14, r.y + 22, { size: 13, weight: 600 })
+    say(pen, '실제 점유 저장량', r.x + 14, r.y + 22, { size: 13, weight: 600 })
     const x0 = r.x + 52
     const x1 = r.x + r.w - 18
     const y0 = r.y + r.h - 30
@@ -384,12 +384,12 @@
       if (time < ON) return 'part 다섯 개가 도착한 뒤 서버가 꺼졌다. 객체 목록은 비어 있지만 part는 버킷에 있다.'
       if (time < LIST - 0.2) return '서버를 켜고 같은 명령을 다시 실행했다. AWS CLI는 첫 part부터 새로 보낸다.'
       if (time < DAY0) return '두 번째 업로드가 끝나 part가 객체 하나로 합쳐졌다. 객체 목록에는 이 파일만 보인다.'
-      if (time < RULE - 0.3) return '목록의 합계는 40 GB이지만 청구되는 저장량은 65 GB다. 첫 업로드의 part 25 GB가 더해졌다.'
+      if (time < RULE - 0.3) return '목록의 합계는 40 GB이지만 실제 점유 저장량은 65 GB다. 첫 업로드의 part 25 GB가 더해졌다.'
       if (time < RULE + WIPE) return '업로드를 시작한 지 7일이 지나자 lifecycle rule이 첫 업로드를 중단하고 part를 지운다.'
-      return '완성된 객체는 그대로 있고, 청구되는 저장량은 목록의 합계와 같은 40 GB가 되었다.'
+      return '완성된 객체는 그대로 있고 실제 점유 저장량은 목록의 합계와 같은 40 GB가 되었다.'
     },
     alt: () =>
-      '연구실 서버의 FASTQ 파일이 여덟 part로 나뉘어 S3 버킷으로 간다. 다섯 개가 도착한 뒤 서버가 꺼지고, 다시 올린 part는 객체 하나로 합쳐진다. 첫 업로드의 part 25 GB는 저장 요금에 더해지다가 7일이 지나 lifecycle rule이 지운다.',
+      '연구실 서버의 FASTQ 파일이 여덟 part로 나뉘어 S3 버킷으로 간다. 다섯 개가 도착한 뒤 서버가 꺼지고 다시 올린 part는 객체 하나로 합쳐진다. 첫 업로드의 part 25 GB는 버킷 실제 저장량에 누적되다가 7일이 지나 lifecycle rule이 지운다.',
   })
 })()
 </script>

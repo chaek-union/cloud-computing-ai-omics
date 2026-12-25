@@ -26,7 +26,7 @@ aws s3 cp s3://sra-pub-run-odp/sra/SRR10173704/SRR10173704 \
   SRR10173704/SRR10173704.sra --no-sign-request
 ```
 
-이 버킷에서 파일을 받는 데는 요금이 없다. S3 URL로 읽으면 다른 리전의 EC2에서 받아도 리전 간 전송 요금이 붙지 않는다. NCBI는 데이터가 있는 `us-east-1`에 EC2 인스턴스를 만들도록 권한다 ([NCBI 2026, Download SRA sequence data using Amazon Web Services (AWS)](https://www.ncbi.nlm.nih.gov/sra/docs/sra-aws-download/)). EC2와 AWS Batch의 작업은 연구실 버킷에 사본을 두지 않고 각자 필요한 run만 이 버킷에서 바로 읽는다. 원본 버킷의 FASTQ와 BAM은 형식을 바꾸지 않고 분석 도구에 넣을 수 있다. 다만 객체 이름이 `sample.bam.1`처럼 번호로 끝나므로 받을 때 번호를 떼고 저장한다. `sra-pub-run-odp`에서 받은 파일은 SRA 고유 형식이어서 정렬 도구에 넣기 전에 SRA Toolkit으로 FASTQ나 SAM으로 바꾼다. 공개 버킷에 없는 제출 원본은 Cloud Data Delivery로 신청한다. 그림 12-1에 공개 버킷을 직접 읽는 경로, SRA Toolkit으로 변환하는 경로, 연구실 버킷으로 전달받는 경로를 함께 그렸다.
+공개 버킷은 AWS Open Data로 제공되어 AWS 계정이 없어도 서명 없는 요청으로 바로 읽는다. 다른 리전의 EC2에서도 S3 URL로 읽을 수 있으나 네트워크 지연이 커진다. 그래서 NCBI는 데이터가 있는 `us-east-1`에 EC2 인스턴스를 만들도록 권한다 ([NCBI 2026, Download SRA sequence data using Amazon Web Services (AWS)](https://www.ncbi.nlm.nih.gov/sra/docs/sra-aws-download/)). EC2와 AWS Batch의 작업은 연구실 버킷에 사본을 두지 않고 각자 필요한 run만 이 버킷에서 바로 읽는다. 원본 버킷의 FASTQ와 BAM은 형식을 바꾸지 않고 분석 도구에 넣을 수 있다. 다만 객체 이름이 `sample.bam.1`처럼 번호로 끝나므로 받을 때 번호를 떼고 저장한다. `sra-pub-run-odp`에서 받은 파일은 SRA 고유 형식이어서 정렬 도구에 넣기 전에 SRA Toolkit으로 FASTQ나 SAM으로 바꾼다. 공개 버킷에 없는 제출 원본은 Cloud Data Delivery로 신청한다. 그림 12-1에 공개 버킷을 직접 읽는 경로, SRA Toolkit으로 변환하는 경로, 연구실 버킷으로 전달받는 경로를 함께 그렸다.
 
 ![그림 12-1. SRA 데이터를 읽는 세 경로](../assets/figures/ch12_fig01_sra-access-routes.png)
 
@@ -36,7 +36,7 @@ aws s3 cp s3://sra-pub-run-odp/sra/SRR10173704/SRR10173704 \
 
 ## Athena를 이용한 메타데이터 질의와 코호트 선별
 
-SRA는 리드 파일과 별도로 run의 정보를 정리한 `metadata` 테이블을 매일 S3에 올린다. 2026년 12월 24일 배포본은 열 단위로 저장하는 형식인 Parquet 파일 30개로 이루어졌고 전체 크기는 14.4 GB다. 한 행이 run 하나이며 accession(`acc`), 생물종(`organism`), 실험 종류(`assay_type`), 시퀀싱 플랫폼(`platform`), single-end와 paired-end의 구분(`librarylayout`), 이용 동의 범위(`consent`), 100만 염기 단위의 염기 수(`mbases`), MB 단위의 파일 크기(`mbytes`), 연구 번호(`bioproject`)가 열로 들어 있다. 조직, 성별, 질병처럼 제출자가 자유롭게 적은 항목은 이름과 값의 쌍으로 `attributes` 배열에 모여 있고 Athena에서는 `CROSS JOIN UNNEST(attributes)`로 펼쳐 검색한다 ([NCBI 2020, Cloud-based Metadata Table](https://www.ncbi.nlm.nih.gov/sra/docs/sra-cloud-based-metadata-table/)). Amazon Athena는 S3에 있는 파일을 SQL로 질의하는 서비스여서 이 테이블을 연구실 버킷으로 복사하지 않고 조회한다. 먼저 AWS Glue crawler를 실행한다. Crawler는 `s3://sra-pub-metadata-us-east-1/sra/metadata/`의 파일을 읽어 열 이름과 자료형을 알아내고 자기 계정의 Glue Data Catalog에 테이블 정의를 등록한다. NCBI는 이 crawler 요금이 대개 1달러보다 적다고 안내한다. 질의 결과를 저장할 버킷도 `us-east-1`에 만든다 ([NCBI 2026, Get Started in Athena](https://www.ncbi.nlm.nih.gov/sra/docs/sra-athena/)). 테이블 이름 `metadata`는 NCBI가 정했고 데이터베이스 이름은 등록할 때 사용자가 정한다 ([NCBI 2026, Search in Athena](https://www.ncbi.nlm.nih.gov/sra/docs/sra-athena-examples/)). 아래 질의는 데이터베이스 이름을 `sra_meta`로 정했을 때 도입에서 말한 17,362개의 run을 고른다.
+SRA는 리드 파일과 별도로 run의 정보를 정리한 `metadata` 테이블을 매일 S3에 올린다. 2026년 12월 24일 배포본은 열 단위로 저장하는 형식인 Parquet 파일 30개로 이루어졌고 전체 크기는 14.4 GB다. 한 행이 run 하나이며 accession(`acc`), 생물종(`organism`), 실험 종류(`assay_type`), 시퀀싱 플랫폼(`platform`), single-end와 paired-end의 구분(`librarylayout`), 이용 동의 범위(`consent`), 100만 염기 단위의 염기 수(`mbases`), MB 단위의 파일 크기(`mbytes`), 연구 번호(`bioproject`)가 열로 들어 있다. 조직, 성별, 질병처럼 제출자가 자유롭게 적은 항목은 이름과 값의 쌍으로 `attributes` 배열에 모여 있고 Athena에서는 `CROSS JOIN UNNEST(attributes)`로 펼쳐 검색한다 ([NCBI 2020, Cloud-based Metadata Table](https://www.ncbi.nlm.nih.gov/sra/docs/sra-cloud-based-metadata-table/)). Amazon Athena는 S3에 있는 파일을 SQL로 질의하는 서비스여서 이 테이블을 연구실 버킷으로 복사하지 않고 조회한다. 먼저 AWS Glue crawler를 실행한다. Crawler는 `s3://sra-pub-metadata-us-east-1/sra/metadata/`의 파일을 읽어 열 이름과 자료형을 알아내고 자기 계정의 Glue Data Catalog에 테이블 정의를 등록한다. Glue crawler는 메타데이터 구조가 바뀔 때 한 번씩만 실행하면 된다. 질의 결과를 저장할 버킷도 `us-east-1`에 만든다 ([NCBI 2026, Get Started in Athena](https://www.ncbi.nlm.nih.gov/sra/docs/sra-athena/)). 테이블 이름 `metadata`는 NCBI가 정했고 데이터베이스 이름은 등록할 때 사용자가 정한다 ([NCBI 2026, Search in Athena](https://www.ncbi.nlm.nih.gov/sra/docs/sra-athena-examples/)). 아래 질의는 데이터베이스 이름을 `sra_meta`로 정했을 때 도입에서 말한 17,362개의 run을 고른다.
 
 ```sql
 SELECT acc, bioproject, mbases, mbytes
@@ -59,7 +59,7 @@ WHERE organism = 'Homo sapiens'
 
 **애니메이션 12-1. SQL 조건에 따른 코호트 선별.** 표의 행은 2026년 12월 24일 SRA 메타데이터에서 뽑은 실제 run이다. 격자는 전체 run을 나타내며 칸 하나가 run 10만 개다. 조건을 더할 때마다 그 조건에서 처음 탈락한 행이 흐려지고 탈락하게 한 값이 붉게 표시되며 색칠한 칸이 줄어든다. 마지막에 청록 띠를 두른 행이 모든 조건을 만족한 run이다.
 
-Athena는 질의가 스캔한 데이터의 양으로 요금을 매기며 요금 페이지의 예에서는 1 TB에 5달러이고 질의마다 최소 10 MB로 계산한다 ([AWS 2026, Amazon Athena pricing](https://aws.amazon.com/athena/pricing/)). Parquet은 같은 열의 값을 모아 저장하므로 Athena는 질의에 쓴 열만 읽는다. `metadata` 테이블에서는 제출자가 적은 항목을 배열과 JSON으로 담은 `attributes`와 `jattr` 두 열이 전체 크기의 81%를 차지한다(그림 12-2). 위 질의에 나온 아홉 열의 크기를 더하면 0.57 GB여서 스캔 요금이 1센트보다 적다. `SELECT *`로 모든 열을 읽으면 14.4 GB를 스캔한다. 고른 run의 파일이 어디에 있는지는 `datastore_region` 열로 확인한다. 17,362개 가운데 17,350개에 `s3.us-east-1`이 적혀 있어 같은 리전의 계산 작업이 바로 읽을 수 있다. 나머지 12개는 ENA에만 CRAM 파일이 있어 SRA 버킷에서 읽을 수 없다. 저장한 `acc` 목록은 다음 단계의 입력 파일이 된다. 목록의 한 줄을 작업 하나에 맡기면 run마다 독립적으로 내려받고 변환할 수 있으며 이런 작업 묶음을 실행하는 방법은 7장과 8장에서 설명한다.
+Athena는 질의를 실행할 때 필요한 열과 파일만 S3에서 읽어 들인다. Parquet은 같은 열의 값을 모아 저장하므로 질의에 적은 열만 선택해 스캔한다. `metadata` 테이블에서는 제출자가 적은 항목을 배열과 JSON으로 담은 `attributes`와 `jattr` 두 열이 전체 크기의 81%를 차지한다(그림 12-2). 위 질의에 나온 아홉 열의 크기를 더하면 0.57 GB로 전체 14.4 GB의 약 4%에 불과해 스캔량을 96% 줄인다. 반대로 `SELECT *`로 모든 열을 읽으면 불필요한 열까지 포함한 14.4 GB 전체를 스캔하므로 응답 시간과 읽기량이 크게 늘어난다. 고른 run의 파일이 어디에 있는지는 `datastore_region` 열로 확인한다. 17,362개 가운데 17,350개에 `s3.us-east-1`이 적혀 있어 같은 리전의 계산 작업이 바로 읽을 수 있다. 나머지 12개는 ENA에만 CRAM 파일이 있어 SRA 버킷에서 읽을 수 없다. 저장한 `acc` 목록은 다음 단계의 입력 파일이 된다. 목록의 한 줄을 작업 하나에 맡기면 run마다 독립적으로 내려받고 변환할 수 있으며 이런 작업 묶음을 실행하는 방법은 7장과 8장에서 설명한다.
 
 ![그림 12-2. SRA 메타데이터 질의와 분석 작업의 연결](../assets/figures/ch12_fig02_metadata-query-to-jobs.png)
 
@@ -78,13 +78,13 @@ fasterq-dump SRR10173704 --threads 8 --temp /scratch --outdir fastq
 gzip fastq/SRR10173704*.fastq
 ```
 
-큰 run을 받을 때는 크기 제한과 디스크 공간을 먼저 확인한다. `prefetch`는 기본으로 20 GB보다 큰 파일을 받지 않는다. 앞에서 고른 WGS run은 평균 44 GB이고 약 73%가 20 GB를 넘으며 가장 큰 파일은 약 490 GB다. 이럴 때는 `--max-size 500g`처럼 상한을 올리거나 `--max-size u`로 제한을 없앤다. NCBI는 FASTQ가 SRA 파일의 약 7배이고 변환 중에는 임시 파일까지 합쳐 약 17배의 공간이 필요하다고 안내한다 ([NCBI 2026, prefetch and fasterq-dump](https://github.com/ncbi/sra-tools/wiki/08.-prefetch-and-fasterq-dump)). 44 GB인 run 하나라면 약 750 GB다. `fasterq-dump`는 2.11.4판부터 변환을 시작하기 전에 공간이 충분한지 검사한다. 사용자별 할당량이 있는 서버에서는 빈 공간을 잘못 읽을 수 있으므로 쓸 수 있는 양을 `--disk-limit`으로 직접 적는다 ([NCBI 2023, HowTo: fasterq-dump](https://github.com/ncbi/sra-tools/wiki/HowTo:-fasterq-dump)). `--temp`에는 출력과 다른 빠른 디스크를 지정하며 EC2에서 이런 디스크를 고르고 연결하는 방법은 6장에서 설명한다. EC2에서 Toolkit을 처음 쓸 때는 `vdb-config --interactive`를 열어 Remote Access를 켜고 AWS 항목의 `report cloud instance identity`를 허용한다. 이 설정은 계산이 AWS 안에서 실행된다는 사실만 NCBI에 알리고 Toolkit은 이 정보로 AWS에 있는 파일을 요금 없이 읽는다 ([NCBI 2021, Quick Toolkit Configuration](https://github.com/ncbi/sra-tools/wiki/03.-Quick-Toolkit-Configuration)).
+큰 run을 받을 때는 크기 제한과 디스크 공간을 먼저 확인한다. `prefetch`는 기본으로 20 GB보다 큰 파일을 받지 않는다. 앞에서 고른 WGS run은 평균 44 GB이고 약 73%가 20 GB를 넘으며 가장 큰 파일은 약 490 GB다. 이럴 때는 `--max-size 500g`처럼 상한을 올리거나 `--max-size u`로 제한을 없앤다. NCBI는 FASTQ가 SRA 파일의 약 7배이고 변환 중에는 임시 파일까지 합쳐 약 17배의 공간이 필요하다고 안내한다 ([NCBI 2026, prefetch and fasterq-dump](https://github.com/ncbi/sra-tools/wiki/08.-prefetch-and-fasterq-dump)). 44 GB인 run 하나라면 약 750 GB다. `fasterq-dump`는 2.11.4판부터 변환을 시작하기 전에 공간이 충분한지 검사한다. 사용자별 할당량이 있는 서버에서는 빈 공간을 잘못 읽을 수 있으므로 쓸 수 있는 양을 `--disk-limit`으로 직접 적는다 ([NCBI 2023, HowTo: fasterq-dump](https://github.com/ncbi/sra-tools/wiki/HowTo:-fasterq-dump)). `--temp`에는 출력과 다른 빠른 디스크를 지정하며 EC2에서 이런 디스크를 고르고 연결하는 방법은 6장에서 설명한다. EC2에서 Toolkit을 처음 쓸 때는 `vdb-config --interactive`를 열어 Remote Access를 켜고 AWS 항목의 `report cloud instance identity`를 허용한다. 이 설정은 계산이 AWS 안에서 실행된다는 사실만 NCBI에 알리고 Toolkit은 이 정보로 같은 클라우드 안에 있는 공개 버킷의 파일을 직접 읽는다 ([NCBI 2021, Quick Toolkit Configuration](https://github.com/ncbi/sra-tools/wiki/03.-Quick-Toolkit-Configuration)).
 
 ---
 
 ## Cloud Data Delivery와 접근 제한 데이터
 
-공개 버킷에는 제출 원본의 일부만 있고 SRA Toolkit으로도 모든 원본을 받을 수는 없다. Cloud Data Delivery Service는 이런 파일을 NCBI의 콜드 스토리지(꺼내는 데 시간이 걸리는 장기 보관 저장소)에서 꺼내 연구자의 AWS나 GCP 버킷으로 복사한다. MyNCBI 계정으로 로그인한 뒤 SRA Run Selector에서 run을 고르고 `Deliver Data`를 누르면 신청 화면이 열린다. 여기서 받을 버킷과 파일 종류를 정하고 파일 수와 크기를 확인한다. AWS에서는 `us-east-1` 리전의 버킷으로만 받을 수 있으며 버킷에 필요한 권한은 신청 화면의 안내에 따라 설정한다. 파일이 도착하기까지 최대 48시간이 걸린다. 한 사람이 30일 동안 받을 수 있는 양은 콜드 스토리지에서 5 TB, 일반 전달로 20 TB이고 공개 데이터와 dbGaP 데이터의 한도는 따로 계산한다 ([NCBI 2026, Cloud Data Delivery Service](https://www.ncbi.nlm.nih.gov/sra/docs/data-delivery/)). 전달 자체에는 요금이 없지만 도착한 파일의 저장 요금은 버킷 주인이 낸다. 신청하기 전에 원본 버킷인 `sra-pub-src-1`과 `sra-pub-src-2`에 같은 파일이 있는지 `aws s3 ls`로 확인하면 기다리는 시간을 줄일 수 있다.
+공개 버킷에는 제출 원본의 일부만 있고 SRA Toolkit으로도 모든 원본을 받을 수는 없다. Cloud Data Delivery Service는 이런 파일을 NCBI의 콜드 스토리지(꺼내는 데 시간이 걸리는 장기 보관 저장소)에서 꺼내 연구자의 AWS나 GCP 버킷으로 복사한다. MyNCBI 계정으로 로그인한 뒤 SRA Run Selector에서 run을 고르고 `Deliver Data`를 누르면 신청 화면이 열린다. 여기서 받을 버킷과 파일 종류를 정하고 파일 수와 크기를 확인한다. AWS에서는 `us-east-1` 리전의 버킷으로만 받을 수 있으며 버킷에 필요한 권한은 신청 화면의 안내에 따라 설정한다. 파일이 도착하기까지 최대 48시간이 걸린다. 한 사람이 30일 동안 받을 수 있는 양은 콜드 스토리지에서 5 TB, 일반 전달로 20 TB이고 공개 데이터와 dbGaP 데이터의 한도는 따로 계산한다 ([NCBI 2026, Cloud Data Delivery Service](https://www.ncbi.nlm.nih.gov/sra/docs/data-delivery/)). 전달이 끝나 연구실 버킷에 도착한 파일은 연구실이 직접 관리하는 사본이 되므로 분석 뒤 보관이나 삭제 정책도 버킷 주인이 정한다. 신청하기 전에 원본 버킷인 `sra-pub-src-1`과 `sra-pub-src-2`에 같은 파일이 있는지 `aws s3 ls`로 확인하면 기다리는 시간을 줄일 수 있다.
 
 사람의 유전체 데이터 가운데 접근을 제한해 공유하는 것은 dbGaP에서 이용 승인을 받아야 쓸 수 있다. 메타데이터의 `consent` 열이 `public`이면 승인 없이 쓴다. 다른 값은 승인받은 뒤에 허용되는 이용 범위를 나타낸다. `GRU`(General Research Use)는 연구 주제를 한정하지 않고 `HMB`(Health/Medical/Biomedical)는 보건과 의생명 연구로, `DS`(Disease-Specific)로 시작하는 값은 특정 질병 연구로 한정한다 ([NCBI 2026, dbGaP Study Submission Guide](https://www.ncbi.nlm.nih.gov/gap/docs/submissionguide/)). 승인을 받은 run은 AWS에서도 SRA Toolkit으로 읽는다. Run Selector에서 run을 골라 JWT cart 파일을 내려받고 EC2에서 `prefetch --perm jwt.cart`를 실행한다. JWT cart는 고른 run의 목록과 접근 권한을 담은 임시 파일이며 발급한 지 1시간이 지나면 만료된다. 기관 서버로 받을 때는 JWT cart 대신 승인받은 dbGaP 과제의 접근 권한을 담은 NGC 파일을 쓴다 ([NCBI 2020, Downloading dbGaP data with JWT or NGC](https://www.ncbi.nlm.nih.gov/sra/docs/sra-dbGAP-cloud-download/)). 승인받은 데이터의 제출 원본은 Cloud Data Delivery로도 받을 수 있다. 받은 파일을 담을 버킷의 권한과 암호화는 19장에서 설명한다. 표 12-2에 데이터의 종류에 따라 고를 경로를 정리했다.
 
@@ -121,15 +121,16 @@ aws datasync create-task \
 
 ---
 
-## 단계별 비용과 부담 주체
+## 공개 데이터 접근 권한과 운영 책임
 
-공개 SRA 파일을 보관하고 공유하는 비용은 AWS Open Data Sponsorship Program이 부담한다 ([AWS 2026, Open Data Sponsorship Program](https://aws.amazon.com/opendata/open-data-sponsorship-program/)). 이용자는 자기 계정에서 실행한 계산, 질의, 저장, 전송의 요금을 낸다(표 12-3). SRA 파일을 `us-east-1`의 EC2에서 읽고 결과 파일만 저장하면 요금은 대부분 EC2, EBS, S3 저장에서 나온다. Cloud Data Delivery로 받은 사본은 연구실 버킷에 있으므로 지울 때까지 저장 요금이 나오고 이 사본을 AWS 밖으로 내려받으면 전송 요금도 붙는다. NCBI는 AWS 밖으로 내보내는 요금의 예로 1 GB에 약 0.09달러, 1 TB에 약 90달러를 든다 ([NCBI 2026, SRA End User Cloud Access Costs](https://www.ncbi.nlm.nih.gov/sra/docs/sra-cloud-access-costs/)). 다른 기관이 공유한 버킷에는 다른 요금 규칙이 있을 수 있다. Requester Pays로 설정한 버킷에서는 파일을 요청한 사람이 요청과 다운로드 요금을 낸다. 이런 버킷은 서명 없는 요청을 받지 않으므로 `--no-sign-request`를 빼고 자기 자격 증명과 `--request-payer requester`로 접근한다 ([AWS 2026, Using Requester Pays general purpose buckets](https://docs.aws.amazon.com/AmazonS3/latest/userguide/RequesterPaysBuckets.html)). DataSync는 옮긴 데이터 1 GB마다 요금을 매기고 Enhanced 모드에서는 실행할 때마다 요금을 더한다. AWS가 요금 페이지에 든 예에서 10 TB를 Basic 모드로 미국 동부(오하이오)의 S3에 보내는 전송 요금은 128달러다 ([AWS 2026, AWS DataSync pricing](https://aws.amazon.com/datasync/pricing/)). SRA에서 만든 FASTQ는 accession과 변환 명령만 있으면 다시 만들 수 있으므로 분석이 끝나면 지우고 accession 목록, 명령, Toolkit의 판 번호를 보관하면 저장 요금을 줄일 수 있다. 오래된 파일을 자동으로 지우거나 옮기는 lifecycle 설정은 23장에서 설명한다.
+공개 SRA 파일의 보관과 공개 배포는 AWS Open Data Sponsorship Program이 맡는다 ([AWS 2026, Open Data Sponsorship Program](https://aws.amazon.com/opendata/open-data-sponsorship-program/)). 이용자는 자기 계정에서 실행하는 계산 환경, 질의 결과, 사본 버킷과 전송 작업의 운영 책임을 진다(표 12-3). SRA 파일을 `us-east-1`의 EC2에서 바로 읽고 최종 결과 파일만 연구실 버킷에 저장하면 연구실이 관리할 저장 공간과 데이터 이동 범위를 작게 유지할 수 있다. Cloud Data Delivery로 전달받은 사본은 연구실 버킷에 저장되므로 분석이 끝난 뒤 직접 정리하기 전까지 버킷 공간을 계속 차지한다. 이 사본을 AWS 밖의 기관 서버로 내려받으면 외부 네트워크 대역폭을 크게 쓰고 관리해야 할 사본이 한 벌 더 늘어난다. 다른 기관이 공유한 버킷에는 공개 Open Data 버킷과 다른 접근 규칙이 붙을 수 있다. Requester Pays로 설정한 버킷은 데이터를 요청하는 계정이 접근과 전송 책임을 지도록 정한 버킷이다. 이런 버킷은 서명 없는 요청을 받지 않으므로 `--no-sign-request`를 빼고 자기 계정의 자격 증명과 `--request-payer requester` 옵션을 함께 적어 접근한다 ([AWS 2026, Using Requester Pays general purpose buckets](https://docs.aws.amazon.com/AmazonS3/latest/userguide/RequesterPaysBuckets.html)). DataSync로 연구실의 대용량 데이터를 반입할 때는 agent 실행 환경, 전송 대상 버킷, 완료 뒤 무결성 검증과 재전송 규칙을 연구실이 관리한다. SRA에서 변환해 만든 FASTQ는 accession과 변환 명령만 있으면 언제든 다시 만들 수 있으므로 분석이 끝나면 중간 FASTQ를 지우고 accession 목록, 실행 명령, SRA Toolkit의 판 번호를 기록해 두어 저장 공간을 아낀다. 오래된 파일과 중간 사본을 자동으로 정리하거나 아카이브 클래스로 옮기는 lifecycle 설정은 23장에서 설명한다.
 
-**표 12-3. 공개 데이터와 연구실 데이터를 AWS에서 쓸 때 이용자가 내는 요금.**
+**표 12-3. 공개 데이터와 연구실 데이터 접근 단계별 운영 책임과 데이터 위치.**
 
-| 단계 | 이용자가 내는 요금 | 이용자가 내지 않는 요금 |
-|---|---|---|
-| 메타데이터 질의 | Athena 스캔, Glue crawler, 질의 결과의 S3 저장 | 메타데이터 원본의 저장 |
-| 공개 버킷 읽기 | EC2와 EBS, 결과 파일의 S3 요청과 저장 | 원본의 저장과 다운로드 |
-| Cloud Data Delivery | 도착한 파일의 S3 저장, AWS 밖으로 내보내는 전송 | 연구실 버킷까지의 전달 |
-| DataSync 반입 | 옮긴 용량의 DataSync 요금, S3 요청과 저장 | 인터넷에서 AWS로 들어오는 전송 |
+| 단계 | 데이터 위치 | 접근 방식 | 연구실이 관리할 자원 |
+|---|---|---|---|
+| 메타데이터 질의 | NCBI 공개 메타데이터 버킷(`us-east-1`) | Glue Data Catalog와 Athena SQL 조회 | Glue 테이블 정의, 질의 결과 버킷 |
+| 공개 버킷 읽기 | NCBI 공개 S3 버킷(`us-east-1`) | `--no-sign-request` 또는 SRA Toolkit 직접 읽기 | EC2와 EBS, 분석 결과 S3 버킷 |
+| Requester Pays 읽기 | 외부 기관 공유 S3 버킷 | 자격 증명과 `--request-payer requester` | 호출 계정의 IAM 권한, 분석 결과 버킷 |
+| Cloud Data Delivery | `us-east-1` 연구실 버킷으로 사본 전달 | Run Selector 신청 뒤 48시간 이내 수신 | 전달 버킷 권한, 도착한 사본의 보관과 삭제 |
+| DataSync 반입 | 기관 서버에서 연구실 S3 버킷으로 복사 | DataSync agent와 task 동기화 | agent 환경, 반입 버킷의 저장과 수명 주기 |

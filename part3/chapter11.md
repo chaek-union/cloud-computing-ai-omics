@@ -6,13 +6,13 @@
 
 ## 내려받는 방식과 S3에서 읽는 방식
 
-예전에는 공개 유전체 데이터를 쓰려면 FTP나 Globus로 파일을 기관 서버에 내려받고 그 복사본으로 분석했다. 파일이 작고 새 버전이 드물게 나오면 이 방식으로 충분하다. 코호트가 수십만 명으로 커지면 내려받는 시간과 저장 비용이 함께 늘고 연구실마다 받은 때가 달라 서로 다른 버전으로 분석하는 일도 생긴다. 2020년 10월에 gnomAD 팀은 AWS, Microsoft Azure, Google Cloud에서 모든 데이터를 무료로 읽을 수 있게 했다. 클라우드 안에 개인 복사본을 따로 두지 않아 장기 저장 비용과 복사 전송 요금이 들지 않고 같은 클라우드에 있는 다른 유전체 데이터와 함께 분석하기도 쉽다는 이유였다 ([gnomAD 2020, Open access to gnomAD data on multiple cloud providers](https://gnomad.broadinstitute.org/news/2020-10-open-access-to-gnomad-data-on-multiple-cloud-providers/)). Azure에서는 2025년 8월 15일에 제공이 끝났고 지금은 AWS와 Google Cloud에서 읽을 수 있다 ([gnomAD 2025, Deprecation of gnomAD Data on Azure Open Datasets](https://gnomad.broadinstitute.org/news/2025-07-azure-open-datasets-deprecation/)). AWS에서는 Open Data Sponsorship Program이 공개 버킷의 저장 비용과 인터넷이나 다른 리전으로 나가는 전송 비용을 부담한다 ([AWS 2026, AWS Open Data Sponsorship Program FAQs](https://aws.amazon.com/opendata/faqs/)). 연구자는 자기 계정에서 실행한 서버와 저장한 결과의 비용만 낸다. 그림 11-1은 세 연구실이 각자 파일을 내려받을 때와 같은 S3 경로를 읽을 때를 비교한다.
+예전에는 공개 유전체 데이터를 쓰려면 FTP나 Globus로 파일을 기관 서버에 내려받고 그 복사본으로 분석했다. 파일이 작고 새 버전이 드물게 나오면 이 방식으로 충분하다. 코호트가 수십만 명으로 커지면 내려받는 시간과 기관 저장 공간 점유가 함께 늘고 연구실마다 받은 때가 달라 서로 다른 버전으로 분석하는 일도 생긴다. 2020년 10월에 gnomAD 팀은 AWS, Microsoft Azure, Google Cloud의 공개 저장소에서 누구나 전체 데이터를 직접 읽을 수 있게 공개했다. 클라우드 안에 연구실별 복사본을 따로 쌓지 않아 중복 저장과 반복 전송을 줄이고 같은 클라우드에 있는 다른 유전체 데이터와 함께 분석하기도 쉽다는 이유였다 ([gnomAD 2020, Open access to gnomAD data on multiple cloud providers](https://gnomad.broadinstitute.org/news/2020-10-open-access-to-gnomad-data-on-multiple-cloud-providers/)). Azure에서는 2025년 8월 15일에 제공이 끝났고 지금은 AWS와 Google Cloud에서 읽을 수 있다 ([gnomAD 2025, Deprecation of gnomAD Data on Azure Open Datasets](https://gnomad.broadinstitute.org/news/2025-07-azure-open-datasets-deprecation/)). AWS에서는 Open Data Sponsorship Program이 공개 버킷의 호스팅과 데이터 배포를 운영한다 ([AWS 2026, AWS Open Data Sponsorship Program FAQs](https://aws.amazon.com/opendata/faqs/)). 연구자는 자기 계정에서 실행한 분석 서버와 저장한 조회 결과만 관리한다. 그림 11-1은 세 연구실이 각자 파일을 내려받을 때와 같은 S3 경로를 읽을 때를 비교한다.
 
 ![연구실마다 내려받은 복사본과 여러 계정이 함께 읽는 S3 경로](../assets/figures/ch11_fig01_copy-or-read.png)
 
 **그림 11-1. 전체 VCF를 내려받는 방식과 S3에서 읽는 방식.** (a) 연구실이 전체 파일을 내려받는 방식. 받은 때가 다르면 서버에 있는 버전도 다르다. 화살표의 굵기는 파일 크기에 비례한다. (b) 여러 AWS 계정의 EC2 인스턴스가 같은 S3 경로에서 필요한 줄만 읽는 방식. 연구실과 계정은 가상의 예이고 (a)의 크기는 버전마다 exome과 genome VCF를 더한 값이다.
 
-표 11-1은 두 방식에서 연구자가 하는 일을 비교한다. S3에서 읽으면 새 버전이 나와도 전체 파일을 다시 옮기지 않고 경로의 버전 번호만 바꾼다. 애니메이션 11-1은 v4.0, v4.1, v4.1.1이 나오는 동안 전송량이 어떻게 늘어나는지 보여 준다. 두 VCF(exome과 genome)의 크기는 v4.0이 1,195 GB, v4.1이 761 GB, v4.1.1이 765 GB다. 세 버전을 모두 내려받은 연구실은 약 2.7 TB를 전송하고 버전마다 PCSK9 구간의 exome 변이만 조회한 연구실은 모두 합쳐 약 39 MB를 전송한다. 전체 파일과 유전자 하나를 비교한 값이므로 조회할 유전자가 늘어나면 차이는 줄어든다. 인터넷이 막힌 서버에서 분석하거나 같은 파일을 처음부터 끝까지 여러 번 읽는 작업이라면 복사본을 하나 두면 더 빠를 수 있다. EC2에서 읽을 때는 버킷과 같은 us-east-1 리전에서 인스턴스를 켠다. 같은 리전 안에서는 S3와 EC2 사이의 전송 요금이 없고 버킷이 다른 계정에 있어도 마찬가지다 ([AWS 2026, Amazon S3 pricing](https://aws.amazon.com/s3/pricing/)).
+표 11-1은 두 방식에서 연구자가 하는 일을 비교한다. S3에서 읽으면 새 버전이 나와도 전체 파일을 다시 옮기지 않고 경로의 버전 번호만 바꾼다. 애니메이션 11-1은 v4.0, v4.1, v4.1.1이 나오는 동안 전송량이 어떻게 늘어나는지 보여 준다. 두 VCF(exome과 genome)의 크기는 v4.0이 1,195 GB, v4.1이 761 GB, v4.1.1이 765 GB다. 세 버전을 모두 내려받은 연구실은 약 2.7 TB를 전송하고 버전마다 PCSK9 구간의 exome 변이만 조회한 연구실은 모두 합쳐 약 39 MB를 전송한다. 전체 파일과 유전자 하나를 비교한 값이므로 조회할 유전자가 늘어나면 차이는 줄어든다. 인터넷이 막힌 서버에서 분석하거나 같은 파일을 처음부터 끝까지 여러 번 읽는 작업이라면 복사본을 하나 두면 더 빠를 수 있다. EC2에서 읽을 때는 버킷과 같은 us-east-1 리전에서 인스턴스를 켠다. 같은 리전 안에서는 S3와 EC2가 AWS 내부 고속 네트워크로 직접 연결되어 지연 시간이 짧으며 버킷이 다른 계정에 있어도 같은 경로로 읽는다 ([AWS 2026, AWS Open Data Sponsorship Program FAQs](https://aws.amazon.com/opendata/faqs/)).
 
 **표 11-1. 전체 VCF를 내려받을 때와 S3에서 직접 읽을 때의 비교.**
 
@@ -22,7 +22,7 @@
 | 연구실의 저장 공간 | 버전마다 전체 파일 크기만큼 쓴다 | 조회 결과만 저장한다 |
 | 새 버전이 나왔을 때 | 전체 파일을 다시 전송한다 | 경로의 버전 번호를 바꾼다 |
 | 공동 연구자와 맞추는 방법 | 서로 가진 버전을 확인한다 | 같은 경로를 알려 준다 |
-| 연구실이 내는 비용 | 저장 장치와 서버 | 분석에 쓴 서버와 결과 저장 |
+| 연구실이 관리할 자원 | 기관 저장 장치와 분석 서버 | 분석에 쓴 서버와 조회 결과 파일 |
 
 <iframe src="../assets/animations/ch11-copy-or-read.html" title="gnomAD의 새 버전이 나올 때마다 늘어나는 전송량" loading="lazy" style="display:block;width:100%;height:540px;margin:1.5em 0 1em;border:0">
 
