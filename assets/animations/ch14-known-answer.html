@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>답을 아는 시험 자료로 초안의 오류를 찾는 과정</title>
+</head>
+<body>
+<noscript><img src="ch14-known-answer.png" alt="시험용 VCF에서 사람이 센 값, 초안이 센 값, 고친 코드가 센 값의 비교" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 14장 `답을 아는 작은 시험 자료`.
+ *
+ * 사람이 시험용 VCF 다섯 줄에서 희귀 변이를 세어 적는다. 초안이 같은 줄을 위에서 아래로 읽으며 수를
+ * 더한다. 두 값이 다른 샘플에서 잘못 센 genotype을 찾고, 코드를 고친 뒤 다시 센다.
+ * 모든 수는 ROWS에서 계산한다. 노란색은 지금 읽는 칸과 그때 실행되는 코드 줄만 가리킨다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const DEEP = [214, 150, 20]
+  const WRONG = [214, 106, 84]
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+  const MONO = "ui-monospace, Menlo, Consolas, 'PyeojinGothic', 'Apple SD Gothic Neo', monospace"
+
+  /* ---- 표 14-1의 자료와 두 코드의 판정 ---- */
+
+  const MAX_AF = 0.001
+  const SAMPLES = ['S1', 'S2', 'S3']
+  const ROWS = [
+    { pos: '1000', alt: 'G', filter: 'PASS', af: ['0.0002'], gt: ['0/1', '0/0', './.'] },
+    { pos: '2000', alt: 'T', filter: 'PASS', af: ['0.15'], gt: ['0/1', '1/1', '0/0'] },
+    { pos: '3000', alt: 'A,T', filter: 'PASS', af: ['0.0004', '0.12'], gt: ['0/0', '0/2', '0/1'] },
+    { pos: '4000', alt: 'C', filter: 'q10', af: ['0.0001'], gt: ['0/1', '0/0', '0/0'] },
+    { pos: '5000', alt: 'C', filter: 'PASS', af: ['0.0003'], gt: ['0|1', '0|0', '0|0'] },
+  ]
+  const rareAlts = (row) => new Set(row.af.map((v, i) => (Number(v) < MAX_AF ? String(i + 1) : '')).filter(Boolean))
+  const draft = (row, s) => row.filter === 'PASS' && Number(row.af[0]) < MAX_AF && row.gt[s] !== '0/0'
+  const fixed = (row, s) => row.filter === 'PASS' && row.gt[s].split(/[/|]/).some((a) => rareAlts(row).has(a))
+  const why = (gt) => (gt === './.' ? '읽지 못함' : gt === '0|0' ? 'REF만' : 'AF 0.12')
+
+  /* ---- 시각(초) ---- */
+
+  const COUNT = [1.0, 4.2] // 사람이 센다
+  const COMPARE = 13.2
+  const CAUSE = [15.4, 17.3, 19.2] // 잘못 센 genotype을 원인별로 찾는다
+  const REWRITE = [21.2, 23.4]
+  const MATCH = 29.8
+  const END = 32
+
+  /** 코드 한 번의 실행. 줄마다 시작 시각과 길이를 정하고, 샘플마다 더하는 시각을 계산한다. */
+  const run = (start, lengths, rule) => {
+    let t = start
+    const rows = ROWS.map((row, r) => {
+      const at = t
+      const dur = lengths[r]
+      t += dur
+      return { at, dur, add: SAMPLES.map((_, s) => (rule(row, s) ? at + dur * (0.56 + 0.13 * s) : null)) }
+    })
+    return { rows, end: t }
+  }
+  const DRAFT = run(4.9, [2.2, 1.3, 1.9, 0.9, 1.6], draft)
+  const FIXED = run(23.7, [1.5, 0.9, 1.6, 0.7, 1.2], fixed)
+  const FLY = 0.45 // 더한 1이 표의 칸에서 결과 칸으로 가는 시간
+
+  // 사람은 맞는 칸을 줄 순서대로 센다.
+  const hits = ROWS.flatMap((row, r) => SAMPLES.map((_, s) => ({ r, s })).filter(({ s }) => fixed(row, s)))
+  hits.forEach((h, i) => (h.at = mix(COUNT[0] + 0.4, COUNT[1] - 0.5, i / (hits.length - 1))))
+  const CHECKED = COUNT[1] - 0.2 // 0도 이때 적는다
+  // 초안이 잘못 센 칸. 원인이 같은 칸은 함께 찾는다.
+  const errors = ROWS.flatMap((row, r) => SAMPLES.map((_, s) => ({ r, s, gt: row.gt[s] })).filter(({ s }) => draft(row, s) !== fixed(row, s)))
+  errors.forEach((e) => (e.at = CAUSE[e.gt === './.' ? 0 : e.gt === '0|0' ? 2 : 1]))
+
+  const humanCount = (s, time) => hits.filter((h) => h.s === s && h.at <= time).length
+  const runCount = (job, s, time) => job.rows.filter((r) => r.add[s] !== null && r.add[s] + FLY <= time).length
+
+  const OLD = () => [['if f[6] != "PASS": continue'], ['af = float(info["gnomAD_AF"].split(",")[0])'], ['if af < max_af and gt != "0/0": counts[s] += 1']]
+  const NEW = (narrow) => [
+    ['if f[6] != "PASS": continue'],
+    narrow
+      ? ['rare = {str(i) for i, af in enumerate(afs, 1)', '        if float(af) < max_af}']
+      : ['rare = {str(i) for i, af in enumerate(afs, 1) if float(af) < max_af}'],
+    ['if rare & set(alleles): counts[s] += 1'],
+  ]
+
+  /* ---- 배치 ---- */
+
+  let P
+  function setup({ narrow, font }) {
+    const W = narrow ? 350 : 722
+    const H = narrow ? 562 : 398
+    const vcf = narrow ? { x: 8, y: 32, w: 334, head: 24, row: 38 } : { x: 16, y: 34, w: 452, head: 27, row: 38 }
+    const widths = narrow ? [40, 32, 42, 58, 52, 52, 52] : [56, 48, 62, 106, 58, 58, 58]
+    let x = vcf.x + (vcf.w - widths.reduce((a, b) => a + b)) / 2
+    vcf.cols = widths.map((w) => ({ x: (x += w) - w, w, c: x - w / 2 }))
+    vcf.h = vcf.head + 5 * vcf.row + 6
+    const sum = narrow ? { x: 8, y: 288, w: 334, head: 24, row: 32, label: 14 } : { x: 484, y: 34, w: 222, head: 32, row: 60, label: 14 }
+    sum.h = sum.head + 3 * sum.row + (narrow ? 6 : 11)
+    const step = narrow ? 58 : 42
+    sum.cx = SAMPLES.map((_, s) => sum.x + sum.w - 14 - step * (2.5 - s))
+    const code = narrow ? { x: 8, y: 452, w: 334, h: 98, size: 11, line: 18 } : { x: 16, y: 300, w: 690, h: 84, size: 13, line: 22 }
+    P = { W, H, vcf, sum, code, narrow, font }
+  }
+  const rowY = (r) => P.vcf.y + P.vcf.head + P.vcf.row * r
+  const cell = (r, s) => ({ x: P.vcf.cols[4 + s].c, y: rowY(r) + P.vcf.row / 2 })
+  const box = (k, s) => ({ x: P.sum.cx[s], y: P.sum.y + P.sum.head + P.sum.row * (k + 0.5) })
+
+  /* ---- 그리기 도구 ---- */
+
+  function sheet(pen, { x, y, w, h }) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.2)'
+    pen.shadowBlur = 16
+    pen.shadowOffsetY = 4
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 3)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.16)'
+    pen.lineWidth = 0.8
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 3)
+    pen.stroke()
+  }
+  function text(pen, x, y, str, alpha = 1, { size = 12, weight = 400, align = 'left', color = INK, mono = false } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${mono ? MONO : P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+  function mark(pen, x, y, w, h, alpha, color = MARK) {
+    if (alpha <= 0) return
+    pen.fillStyle = rgba(color, alpha)
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 3)
+    pen.fill()
+  }
+  function ring(pen, x, y, w, h, alpha, color) {
+    if (alpha <= 0) return
+    pen.strokeStyle = rgba(color, alpha)
+    pen.lineWidth = 2
+    pen.beginPath()
+    pen.roundRect(x - w / 2, y - h / 2, w, h, h / 2)
+    pen.stroke()
+  }
+
+  /** 지금 실행 중인 줄과, 그 줄에서 보고 있는 것. part 0은 FILTER, 1은 AF, 2는 genotype이다. */
+  function reading(time) {
+    for (const job of [DRAFT, FIXED]) {
+      const r = job.rows.findIndex((row) => time >= row.at && time < row.at + row.dur)
+      if (r < 0) continue
+      const u = (time - job.rows[r].at) / job.rows[r].dur
+      const row = ROWS[r]
+      const rare = job === DRAFT ? Number(row.af[0]) < MAX_AF : rareAlts(row).size > 0
+      const stop = row.filter !== 'PASS' ? 0 : rare ? 2 : 1 // 판정이 끝나는 곳
+      const part = Math.min(stop, stop === 0 ? 0 : u < 0.18 ? 0 : u < (stop === 1 ? 1 : 0.5) ? 1 : 2)
+      // 초안은 AF 비교도 셋째 코드 줄에서 한다.
+      const line = job === DRAFT && stop === 1 && u > 0.6 ? 2 : part
+      return { job, r, u, part, line }
+    }
+    return null
+  }
+  const causeAt = (time) => (time < CAUSE[0] || time >= REWRITE[0] ? -1 : CAUSE.findLastIndex((t) => time >= t))
+
+  /* ---- 시험용 VCF ---- */
+
+  function drawVcf(pen, time) {
+    const { vcf, narrow } = P
+    const now = reading(time)
+    sheet(pen, vcf)
+    const names = [narrow ? '위치' : 'chr1 위치', 'ALT', 'FILTER', narrow ? 'AF' : 'gnomAD_AF', ...SAMPLES]
+    names.forEach((n, i) => text(pen, vcf.cols[i].c, vcf.y + vcf.head - 8, n, 0.75, { size: narrow ? 11 : 12, weight: 600, align: 'center' }))
+    ROWS.forEach((row, r) => {
+      const y = rowY(r)
+      pen.fillStyle = rgba(INK, 0.14)
+      pen.fillRect(vcf.x + 8, y, vcf.w - 16, 0.8)
+      const mid = y + P.vcf.row / 2 + 4.5
+      if (now && now.r === r) {
+        mark(pen, vcf.x + 4, y + 2, vcf.w - 8, vcf.row - 3, 0.16)
+        if (now.part === 0) mark(pen, vcf.cols[2].x + 2, y + 8, vcf.cols[2].w - 4, vcf.row - 15, 0.75)
+        if (now.part === 1) {
+          const col = vcf.cols[3]
+          const first = now.job === DRAFT && row.af.length > 1
+          if (narrow) mark(pen, col.x + 1, y + 5, col.w - 2, first ? 14 : vcf.row - 9, 0.75)
+          else {
+            // 초안은 첫 값만 읽는다. 칸 가운데에 놓인 글에서 첫 값의 폭만 칠한다.
+            pen.font = `400 13px ${MONO}`
+            const unit = pen.measureText('0').width
+            const all = unit * row.af.join(',').length
+            mark(pen, col.c - all / 2 - 3, y + 8, (first ? unit * row.af[0].length : all) + 6, vcf.row - 15, 0.75)
+          }
+        }
+        if (now.part === 2) {
+          const s = Math.min(2, Math.max(0, Math.floor((now.u - 0.5) / 0.13)))
+          mark(pen, vcf.cols[4 + s].x + 3, y + 5, vcf.cols[4 + s].w - 6, vcf.row - 9, 0.75)
+        }
+      }
+      const size = narrow ? 11 : 13
+      const put = (i, str, dy = 0) => text(pen, vcf.cols[i].c, mid + dy, str, 0.95, { size, align: 'center', mono: true })
+      put(0, row.pos)
+      put(1, row.alt)
+      put(2, row.filter)
+      if (narrow && row.af.length > 1) {
+        put(3, `${row.af[0]},`, -7)
+        put(3, row.af[1], 7)
+      } else put(3, row.af.join(','))
+    })
+    // genotype. 잘못 센 칸은 원인을 함께 적는다.
+    ROWS.forEach((row, r) =>
+      SAMPLES.forEach((_, s) => {
+        const c = cell(r, s)
+        const err = errors.find((e) => e.r === r && e.s === s)
+        const found = err ? phase(time, err.at, err.at + 0.4) : 0
+        if (err) {
+          mark(pen, c.x - vcf.cols[4].w / 2 + 2, c.y - vcf.row / 2 + 3, vcf.cols[4].w - 4, vcf.row - 5, 0.2 * found, WRONG)
+          text(pen, c.x, c.y + 14, why(err.gt), found, { size: 11, weight: 600, align: 'center', color: [168, 66, 46] })
+        }
+        text(pen, c.x, c.y + 4.5 - 7 * found, row.gt[s], 0.95, { size: narrow ? 12 : 14, weight: found > 0.5 ? 600 : 400, align: 'center', mono: true })
+        const hit = hits.find((h) => h.r === r && h.s === s)
+        if (hit) ring(pen, c.x, c.y, 44, 24, phase(time, hit.at - 0.25, hit.at), TEAL)
+      })
+    )
+  }
+
+  /* ---- 샘플마다 센 수 ---- */
+
+  function drawSum(pen, time) {
+    const { sum, narrow } = P
+    sheet(pen, sum)
+    SAMPLES.forEach((n, s) => text(pen, sum.cx[s], sum.y + sum.head - 8, n, 0.75, { size: 12, weight: 600, align: 'center' }))
+    const names = ['사람이 센 값', '초안', '고친 코드']
+    const shown = [phase(time, 0.6, 1), phase(time, DRAFT.rows[0].at - 0.5, DRAFT.rows[0].at), phase(time, REWRITE[1] - 0.2, REWRITE[1] + 0.2)]
+    const diff = phase(time, COMPARE, COMPARE + 0.5)
+    const same = phase(time, MATCH, MATCH + 0.5)
+    names.forEach((n, k) => {
+      const y = box(k, 0).y
+      pen.fillStyle = rgba(INK, 0.14)
+      pen.fillRect(sum.x + 8, sum.y + sum.head + sum.row * k, sum.w - 16, 0.8)
+      text(pen, sum.x + sum.label, y + 4.5, n, 0.95 * shown[k], { size: 13, weight: 600 })
+      SAMPLES.forEach((_, s) => {
+        const c = box(k, s)
+        const human = humanCount(s, time)
+        const v = k === 0 ? human : runCount(k === 1 ? DRAFT : FIXED, s, time)
+        const w = narrow ? 40 : 34
+        const h = narrow ? 24 : 34
+        if (k === 0) {
+          if (time < CHECKED && !human) return
+          text(pen, c.x, c.y + 6.5, String(v), 1, { size: 18, weight: 600, align: 'center', color: TEAL })
+          return
+        }
+        if (shown[k] <= 0) return
+        const ok = v === human
+        if (k === 1 && !ok) mark(pen, c.x - w / 2, c.y - h / 2, w, h, 0.32 * diff, WRONG)
+        if (k === 1 && !ok) {
+          pen.strokeStyle = rgba(WRONG, diff)
+          pen.lineWidth = 1.6
+          pen.beginPath()
+          pen.roundRect(c.x - w / 2, c.y - h / 2, w, h, 3)
+          pen.stroke()
+        }
+        if (k === 2 && ok) mark(pen, c.x - w / 2, c.y - h / 2, w, h, 0.2 * same, TEAL)
+        text(pen, c.x, c.y + 6.5, String(v), shown[k], { size: 18, weight: 600, align: 'center' })
+      })
+    })
+  }
+
+  /** 센 genotype에서 결과 칸으로 1이 건너간다. */
+  function drawFlights(pen, time) {
+    const fly = (from, to, at) => {
+      const t = (time - at) / FLY
+      if (t <= 0 || t >= 1) return
+      const e = phase(t, 0, 1)
+      const x = mix(from.x, to.x, e)
+      const y = mix(from.y, to.y, e) - 16 * Math.sin(Math.PI * e)
+      pen.fillStyle = rgba(DEEP, 1)
+      pen.beginPath()
+      pen.arc(x, y, 11, 0, Math.PI * 2)
+      pen.fill()
+      text(pen, x, y + 4, '+1', 1, { size: 11, weight: 600, align: 'center', color: [255, 255, 255] })
+    }
+    ;[DRAFT, FIXED].forEach((job, k) => job.rows.forEach((row, r) => row.add.forEach((at, s) => at !== null && fly(cell(r, s), box(k + 1, s), at))))
+  }
+
+  /* ---- 코드 ---- */
+
+  function drawCode(pen, time) {
+    const { code, narrow } = P
+    const come = phase(time, DRAFT.rows[0].at - 0.8, DRAFT.rows[0].at - 0.2)
+    if (come <= 0) return
+    pen.save()
+    pen.globalAlpha = come
+    sheet(pen, code)
+    const now = reading(time)
+    const cause = causeAt(time)
+    const active = now ? now.line : cause === 1 ? 1 : cause >= 0 ? 2 : -1
+    const swap = clamp((time - REWRITE[0]) / (REWRITE[1] - REWRITE[0]))
+    const lines = (list, alphaOf, typed) => {
+      let y = code.y + (narrow ? 22 : 24)
+      list.forEach((parts, i) => {
+        parts.forEach((str, j) => {
+          const alpha = alphaOf(i)
+          if (alpha > 0) {
+            pen.font = `400 ${code.size}px ${MONO}`
+            const lead = str.length - str.trimStart().length
+            const unit = pen.measureText('0').width
+            const x = code.x + 14 + unit * lead
+            const body = str.trimStart()
+            const w = unit * body.length
+            const fresh = i > 0 && typed < 1
+            if (active === i || (fresh && typed > 0)) mark(pen, x - 4, y - code.size + 0.5, (w + 8) * (fresh ? typed : 1), code.size + 5, 0.65)
+            pen.save()
+            if (fresh) {
+              pen.beginPath()
+              pen.rect(x - 4, y - 20, (w + 8) * typed, 30)
+              pen.clip()
+            }
+            text(pen, x, y, body, 0.95 * alpha, { size: code.size, mono: true })
+            pen.restore()
+          }
+          y += code.line
+        })
+      })
+    }
+    const gone = phase(swap, 0, 0.3)
+    if (swap < 0.3) lines(OLD(), (i) => (i ? 1 - gone : 1), 1)
+    else lines(NEW(narrow), () => 1, clamp((swap - 0.3) / 0.6))
+    pen.restore()
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 562] : [722, 398]),
+    setup,
+    paint(pen, time) {
+      pen.globalAlpha = 1
+      pen.fillStyle = '#e9eeee'
+      pen.fillRect(0, 0, P.W, P.H)
+      const label = { size: 12.5, weight: 600 }
+      text(pen, P.vcf.x + 1, P.vcf.y - 10, 'test.vcf', 0.95, { ...label, mono: true })
+      text(pen, P.sum.x + 1, P.sum.y - 10, '샘플마다 센 희귀 변이의 수', 0.95, label)
+      drawVcf(pen, time)
+      drawSum(pen, time)
+      const codeName = phase(time, DRAFT.rows[0].at - 0.8, DRAFT.rows[0].at - 0.2)
+      const isNew = time > REWRITE[0] + 0.3 * (REWRITE[1] - REWRITE[0])
+      text(pen, P.code.x + 1, P.code.y - 10, isNew ? '고친 코드' : '초안', 0.95 * codeName, label)
+      drawCode(pen, time)
+      drawFlights(pen, time)
+    },
+    caption(time) {
+      if (time < DRAFT.rows[0].at - 0.5) return '사람이 필터를 통과하고 AF가 0.001보다 작은 변이를 샘플마다 센다. 청록색 테두리가 센 genotype이다.'
+      if (time < COMPARE) return '초안이 같은 파일을 한 줄씩 읽는다. FILTER와 AF를 확인하고, genotype이 0/0과 다르면 1을 더한다.'
+      if (time < CAUSE[0]) return '초안은 오류 없이 끝났지만 S2와 S3의 수가 사람이 센 값과 다르다. S1만 보았다면 통과로 보았을 것이다.'
+      if (time < CAUSE[1]) return 'chr1:1000의 S3은 genotype을 읽지 못해 ./.로 적혀 있다. 초안은 0/0과 다르다고 보고 세었다.'
+      if (time < CAUSE[2]) return 'chr1:3000의 S2는 둘째 ALT를 가졌고 그 AF는 0.12다. 초안은 첫 ALT의 AF만 읽었다.'
+      if (time < REWRITE[0]) return 'chr1:5000의 0|0은 0/0처럼 REF만 있는 genotype이다. 초안은 글자가 다르다고 세었다.'
+      if (time < FIXED.rows[0].at) return '코드를 고친다. AF가 낮은 ALT의 번호를 모으고, genotype에 그 번호가 있을 때만 센다.'
+      if (time < MATCH) return '고친 코드로 같은 다섯 줄을 처음부터 다시 센다.'
+      return '세 샘플의 수가 사람이 센 값과 모두 같다. 붉은 칸은 초안이 잘못 센 genotype이다.'
+    },
+    alt: () =>
+      '시험용 VCF 다섯 줄에서 사람이 센 희귀 변이는 S1 2개, S2 0개, S3 1개다. 초안은 2개, 2개, 3개로 세었다. 읽지 못한 genotype, 둘째 ALT, 0|0을 잘못 센 것을 찾아 코드를 고치자 2개, 0개, 1개로 같아진다.',
+  })
+})()
+</script>
+</body>
+</html>
