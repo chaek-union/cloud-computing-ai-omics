@@ -1,190 +1,110 @@
-# 20장. 비용이 새는 지점과 해결 전략 - 1PB WGS 운영에서 배우기
+# 20장. 한국 연구실을 위한 운영 체크리스트
 
-논문을 투고하고 EC2 인스턴스를 모두 종료했는데 AWS 청구액이 거의 줄지 않는 달이 있다. 버킷에는 joint genotyping에 쓴 중간 데이터베이스가 그대로 있고, 납품을 받다가 끊긴 업로드의 조각도 쌓여 있다. 객체 목록을 뽑아 용량을 더해도 청구된 저장량보다 작게 나온다. 계산 요금은 인스턴스를 끄면 멈추지만 저장 요금은 객체를 지울 때까지 매달 청구된다. 약 1PB를 S3 Standard에 그대로 두면 저장 요금만 한 달에 25,000달러가 넘는다. 이 금액을 줄이려면 저장 용량, 요청 수, 인스턴스 시간, 전송량, 로그 가운데 어디에서 요금이 나왔는지부터 나누어 보아야 한다. 11,238명의 WGS를 분석한 연구의 실제 파일 크기에 AWS 단가를 곱해 항목마다 얼마가 나오는지 계산했다. 본문의 가격은 모두 서울 리전(`ap-northeast-2`)의 세금 전 달러 가격이고 2026년 12월 25일에 [S3](https://aws.amazon.com/s3/pricing/), [EC2](https://aws.amazon.com/ec2/pricing/on-demand/), [EBS](https://aws.amazon.com/ebs/pricing/), [VPC](https://aws.amazon.com/vpc/pricing/), [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) 가격 페이지의 값으로 확인했다. 1 TB는 S3 요금 구간과 같이 1,024 GB로 계산했다.
-
----
-
-## 1PB WGS 프로젝트의 파일 구성
-
-일본의 한 연구에서 기관 서버, 대학 슈퍼컴퓨터, 학술 클라우드, AWS를 함께 써서 11,238명의 WGS를 정렬부터 변이 annotation까지 분석했을 때 단계별 입력과 결과 파일은 모두 1,046.8 TB였다 ([Nagasaki et al. 2023, Human Genome Variation](https://doi.org/10.1038/s41439-023-00231-2)). 그림 20-1은 이 용량을 파일 종류별로 나눈 것이다. FASTQ가 480.2 TB로 가장 크고 CRAM이 240.4 TB, 샘플별 gVCF가 123.5 TB다. gVCF를 모아 만든 GenomicsDB는 186.8 TB로 gVCF보다 크다. 최종 결과인 코호트 VCF는 변이 품질 점수를 계산하기 전과 후의 파일을 합쳐 15.8 TB이고, annotation을 단 TSV는 0.1 TB다. 최종 결과는 전체의 1.5%다. 한 사람당 FASTQ가 약 44 GB, CRAM이 약 22 GB이고 모든 단계를 더하면 약 95 GB다. 같은 구성이라면 1,000명은 약 93 TB이고, 1PB는 약 11,000명 규모다. 이 합계에는 정렬 도중에 생겼다가 지워진 BAM과 임시 파일이 없으므로 분석이 진행되는 동안의 최대 용량은 더 클 수 있다. 한 사람의 용량은 시퀀싱 깊이와 염기 품질값을 저장하는 방식에 따라 달라지므로 자기 프로젝트의 파일 몇 개를 재서 다시 계산한다.
-
-![11,238명 WGS 분석의 파일 종류별 용량과 파일 수](../assets/figures/ch20_fig01_files-in-1pb.png)
-
-**그림 20-1. 11,238명 WGS 분석의 파일 구성.** (a) 파일 종류별 용량. 사각형의 넓이가 용량에 비례한다. 회색은 원본, 연한 파란색은 다시 쓰는 처리 결과, 남색은 최종 결과이고, 붉은색은 joint genotyping이 끝나면 다시 쓰지 않는 중간 파일이다. 사각형 안에는 파일의 내용을 단순하게 그렸다. FASTQ의 회색 막대는 염기 품질값, CRAM의 짙은 막대는 리드를 정렬한 참조 유전체, 흰 막대는 리드다. (b) 파일 종류별 파일 수. 가로축은 로그 눈금이다. 자료: Nagasaki et al. 2023.
-
-FASTQ는 정렬이 끝나면 정렬 방법이나 참조 유전체를 바꿀 때에야 다시 읽는다. CRAM은 새로운 variant caller를 시험하거나 특정 영역의 리드를 확인할 때 읽고, gVCF는 샘플을 더해 joint genotyping을 다시 할 때 읽는다. GenomicsDB는 GATK가 joint genotyping을 하려고 유전체 구간별로 gVCF를 모아 만든 데이터베이스이며, gVCF가 있으면 다시 만들 수 있다. 코호트 VCF와 TSV는 논문을 쓰는 동안 계속 읽는다. 그런데 버킷에 규칙을 정해 두지 않으면 다섯 종류가 모두 같은 단가로 매달 청구된다. 파일 수의 분포는 용량과 다르다. GenomicsDB의 용량은 전체의 17.8%이지만 파일 수는 28,269,278개로 전체의 98.9%를 차지한다. 용량은 저장 요금을, 파일 수는 요청 요금과 스토리지 클래스 전환 요금을 정한다.
+졸업한 학생이 만든 S3 버킷에 FASTQ 파일이 수백 개 있는데 어느 과제의 샘플인지 아는 사람이 없다. 같은 샘플이 한 표에는 `P012`로, 다른 표에는 `12_blood`로 적혀 있고 결과 폴더의 이름도 사람마다 다르다. 이런 연구실에서는 새 서비스를 들여와도 분석을 다시 실행하기 어렵다. PI와 운영 담당자는 데이터를 받는 방법, 분석을 실행하는 방법, 결과를 정리하는 규칙을 하나씩 먼저 정한다. 운영 담당자를 따로 둘 수 없는 연구실에서는 박사후 연구원이나 고년차 대학원생이 그 일을 맡는다. 세 가지를 정해 두면 사람이 바뀌어도 같은 위치에서 원본을 찾고 같은 명령으로 분석을 다시 실행할 수 있다. 한국의 대학 연구실은 여기에 기관생명윤리위원회(IRB)의 승인 범위, 개인정보를 보관하는 국가, 과제별 연구비 정산도 맞추어야 한다. 리전은 2장, IAM Role의 원리는 5장에서, 암호화와 접근 제어와 실행 기록의 원리는 19장에서 설명한다.
 
 ---
 
-## 완료되지 않은 multipart upload
+## 최소 시작 구성
 
-객체 목록의 합계보다 청구된 저장량이 크면 완료되지 않은 multipart upload부터 찾는다. 큰 파일을 S3에 올리면 AWS CLI와 콘솔은 파일을 여러 part로 나누어 올리고, 모든 part가 도착하면 CompleteMultipartUpload 요청을 보내 객체 하나로 합친다. 이 요청이 오지 않으면 S3는 객체를 만들지 않고 이미 받은 part를 보관하며, 업로드를 완료하거나 중단할 때까지 part의 저장 요금을 청구한다 ([AWS 2026, Uploading and copying objects using multipart upload](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html)). `aws s3 cp`는 시간 초과로 실패하거나 사용자가 취소하면 part를 스스로 정리한다. 프로세스가 `kill`로 종료되거나 서버가 꺼지면 정리하지 못하고 part가 버킷에 그대로 있다. AWS CLI는 끊긴 업로드를 이어서 올리지 못하므로 같은 명령을 다시 실행하면 처음부터 새로 올린다 ([AWS 2026, Using high-level S3 commands](https://docs.aws.amazon.com/cli/latest/userguide/cli-services-s3-commands.html)). 두 번째 업로드가 성공하면 객체 목록에는 정상 파일 하나가 보이고, 첫 번째 업로드의 part는 목록에 나오지 않지만 저장 요금은 계속 청구된다(애니메이션 20-1). 40 GB FASTQ를 절반쯤 올리다 끊긴 업로드가 1,000번 쌓였다고 가정하면 part는 20,000 GB이고 S3 Standard에서 한 달에 500달러다.
+처음에는 AWS 계정 두 개, S3 버킷 하나, 파이프라인 실행 방법 하나로 시작한다(그림 20-1). 관리 계정에는 여러 계정을 한 조직으로 묶는 AWS Organizations, 로그인을 맡는 IAM Identity Center, 비용을 감시하는 AWS Budgets를 두고, 데이터와 계산 작업은 연구 계정에 둔다. AWS도 관리 계정에는 분석 작업을 배포하지 않도록 권한다([AWS 2026, Best practices for the management account](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_best-practices_mgmt-acct.html)). 리전은 서울(`ap-northeast-2`)을 기본으로 정하고, 공개 데이터를 그 데이터가 있는 리전에서 읽을 때처럼 이유가 있을 때만 다른 리전을 쓴다. 파이프라인은 AWS HealthOmics와 AWS Batch에서 실행하는 Nextflow 가운데 하나를 고른다. 인스턴스 종류와 대기열을 직접 정하려면 Batch를, 서버와 워크플로 엔진의 관리를 맡기려면 HealthOmics를 고른다(7장, 10장). 구성을 정한 뒤에는 모든 구성원에게 원본이 들어오는 위치, 분석을 실행하는 서비스, 결과를 저장하는 위치를 물어 같은 답이 나오는지 확인한다. 표 20-1에 구성 요소마다 최소한으로 고를 것과 그 이유를 정리했다.
 
-<iframe src="../assets/animations/ch20-incomplete-multipart-upload.html" title="끊긴 multipart upload의 part가 쌓이고 lifecycle rule이 지우는 과정" loading="lazy" style="display:block;width:100%;height:527px;margin:1.5em 0 1em;border:0">
+![그림 20-1. 작은 연구실의 최소 시작 구성과 prefix별 권한](../assets/figures/ch20_fig01_minimum_setup.png)
 
-![끊긴 multipart upload의 part가 쌓이고 lifecycle rule이 지우는 과정](../assets/animations/ch20-incomplete-multipart-upload.png)
+**그림 20-1. 작은 연구실의 최소 시작 구성과 prefix별 권한.** (a) 시퀀싱 센터가 납품한 FASTQ 파일은 연구 계정의 S3 버킷에 있는 `incoming/`으로 들어온다. 운영 담당자가 검수한 파일을 `raw/`로 옮기면 파이프라인이 manifest(샘플 ID와 파일 경로를 적은 표)에 적힌 파일을 읽어 `processed/`에 결과를 쓰고 실행 기록을 만든다. Manifest와 사람이 확인한 결과는 `curated/`에, 공유할 보고서는 `reports/`에, 끝난 과제의 파일은 `archive/`에 둔다. AWS Organizations는 두 계정을 한 조직으로 묶고, 연구실 구성원은 관리 계정의 IAM Identity Center로 로그인한다. AWS Budgets는 PI, 운영 담당자, 과제를 맡은 연구원에게 비용 알림을 보낸다. (b) 역할마다 각 prefix에 허용할 작업의 예. 가로줄은 권한을 주지 않는다는 뜻이다. 연구실의 규칙에 맞게 바꾸어 쓴다.
 
-</iframe>
+**표 20-1. 작은 연구실을 위한 최소 시작 구성.**
 
-**애니메이션 20-1. 끊긴 업로드의 part와 lifecycle rule.** FASTQ 파일 하나를 올리다 서버가 꺼져 같은 날 다시 올린 경우다. 객체 목록에는 완성된 파일 하나만 있지만 첫 업로드의 part도 저장 요금에 들어간다. 업로드를 시작한 지 7일이 지나면 lifecycle rule이 part를 지운다. 파일 크기와 날짜는 가상의 예이고 part의 수는 줄여서 그렸다.
+| 구성 요소 | 최소 선택 | 이유 |
+|---|---|---|
+| 계정 | 관리 계정 1개와 연구 계정 1개 | 결제와 사용자 관리를 데이터와 분리한다 |
+| 공용 저장소 | S3 버킷 1개와 고정한 폴더 이름(prefix) 규칙. 과제별로 정산하면 과제마다 버킷 1개 | 원본, 중간 결과, 최종 결과의 위치를 모두가 안다 |
+| 파이프라인 실행 | AWS HealthOmics, 또는 AWS Batch에서 실행하는 Nextflow | 같은 분석을 같은 방법으로 다시 실행한다 |
+| 사용자 접근 | IAM Identity Center의 그룹과 권한 집합 | 구성원이 바뀔 때 권한을 한 곳에서 바꾼다 |
+| 비용 감시 | AWS Budgets의 월 예산과 이메일 알림 | 청구서를 받기 전에 비용이 늘어난 것을 안다 |
+| 데이터 전달 | 시퀀싱 센터의 S3 업로드 또는 AWS DataSync | 이메일 첨부와 수동 복사를 없앤다 |
+| 운영 문서 | 온보딩 문서, 이름 규칙, 실패 대응 절차서 | 새 구성원이 같은 절차로 시작한다 |
 
-진행 중인 업로드는 `list-multipart-uploads`로 확인한다. 버킷이 여러 개이면 S3 Storage Lens의 무료 지표에서 `Incomplete multipart upload bytes`를 보고 용량이 큰 버킷부터 확인한다 ([AWS 2026, S3 Storage Lens metrics glossary](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage_lens_metrics_glossary.html)). 지울 때는 버킷에 `AbortIncompleteMultipartUpload` 규칙을 하나 만든다. 이 규칙은 업로드를 시작한 날부터 정한 일수가 지난 미완료 업로드를 중단하고 part를 지우며, 이미 쌓인 업로드에도 적용된다. 완성된 객체는 건드리지 않고, part에는 조기 삭제 요금도 없다 ([AWS 2026, Configuring a bucket lifecycle configuration to delete incomplete multipart uploads](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpu-abort-incomplete-mpu-lifecycle-config.html)). AWS 문서의 예시는 7일이다. 시퀀싱 센터의 납품처럼 업로드 하나가 며칠씩 걸리면 가장 오래 걸리는 업로드보다 긴 기간으로 정한다. 기간이 짧으면 진행 중인 업로드가 중단된다. 버킷에 lifecycle rule이 있는지는 AWS Config의 관리형 규칙 [`s3-lifecycle-policy-check`](https://docs.aws.amazon.com/config/latest/developerguide/s3-lifecycle-policy-check.html)로 계정 전체에서 검사할 수 있다.
+HealthOmics를 고를 때는 리전마다 제공하는 기능부터 확인한다. 2026년 12월 현재 서울 리전에는 워크플로 엔드포인트(프로그램이 서비스에 접속하는 주소)만 있고 저장과 분석 기능의 엔드포인트는 없다([AWS 2026, Service quotas and endpoints for AWS HealthOmics](https://docs.aws.amazon.com/general/latest/gr/healthomics-quotas.html)). 그래서 서울에 데이터를 두는 연구실은 FASTQ와 BAM을 S3에 저장하고 HealthOmics에서는 워크플로만 실행한다. 샘플 단위로 접근을 나누는 sequence store를 쓰려면 싱가포르처럼 저장 기능이 있는 리전으로 데이터를 보내야 하는데, 사람에게서 얻은 데이터라면 표 20-3의 국외 이전부터 점검한다. Annotation은 변이마다 유전자 이름 같은 설명을 적은 데이터다. 변이와 annotation을 저장하는 HealthOmics의 variant store와 annotation store는 2025년 11월 7일부터 신규 고객을 받지 않는다([AWS 2025, AWS HealthOmics variant store and annotation store availability change](https://docs.aws.amazon.com/omics/latest/dev/variant-store-availability-change.html)). 변이는 S3의 테이블에 저장하고 Athena에서 SQL로 질의하도록 계획한다(18장). 원본을 받는 방법도 하나로 정한다. 시퀀싱 센터가 S3에 직접 올릴 수 있으면 `incoming/`으로 받고, 납품 파일이 센터나 학교의 파일 서버에 있으면 DataSync로 옮긴다(12장). DataSync 작업은 한 시간 이상의 간격으로 예약할 수 있어 정기 납품에 맞추어 실행할 수 있다([AWS 2026, Scheduling when your AWS DataSync task runs](https://docs.aws.amazon.com/datasync/latest/userguide/task-scheduling.html)).
 
-```bash
-# my-lab-wgs는 가상의 버킷 이름이다. 시작 시각, 객체 키, 업로드 ID를 출력한다
-aws s3api list-multipart-uploads \
-  --bucket my-lab-wgs \
-  --query 'Uploads[].[Initiated,Key,UploadId]' \
-  --output table
+---
+
+## 저장 규칙과 태그
+
+S3 버킷에는 `incoming/`, `raw/`, `processed/`, `curated/`, `reports/`, `archive/`의 여섯 prefix를 둔다. 시퀀싱 센터가 납품한 파일은 `incoming/`에 들어오고, 운영 담당자는 checksum(파일이 전송 중에 바뀌었는지 확인하는 값)과 샘플 이름을 확인한 파일만 `raw/`로 옮긴다. 파이프라인은 `raw/`에서 읽고 `processed/`에 쓴다. `curated/`에는 manifest와 사람이 확인한 질의용 테이블을, `reports/`에는 공유할 보고서를, `archive/`에는 끝난 과제의 파일을 둔다. Prefix는 객체 키의 앞부분에 있는 문자열이므로([AWS 2026, Organizing objects using prefixes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-prefixes.html)), 이름을 나누는 것만으로는 분석 결과가 원본을 덮어쓰는 사고를 막지 못한다. `raw/`에 쓰는 권한은 운영 담당자에게만 주고 버킷의 S3 Versioning을 켠다. Versioning은 기본으로 꺼져 있으며, 켜면 덮어쓰거나 지운 객체의 이전 버전을 되살릴 수 있다([AWS 2026, Retaining multiple versions of objects with S3 Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html)). 이전 버전에도 객체 전체 크기만큼 저장 비용이 들기 때문에, 파일을 자주 옮기고 지우는 `incoming/`과 `processed/`에는 이전 버전을 일정 기간 뒤에 지우는 lifecycle 규칙을 함께 둔다.
+
+파일 이름과 manifest에는 연구실이 정한 `subject_id`와 `sample_id`를 쓴다. `subject_id`는 사람을, `sample_id`는 그 사람에게서 얻은 시료를 가리킨다. 이름, 생년월일, 병원 등록번호는 ID, 파일 이름, 태그에 넣지 않는다. AWS 태그는 청구를 포함한 여러 서비스에서 읽을 수 있어 AWS도 태그에 개인정보를 넣지 않도록 안내한다([AWS 2026, Best practices and strategies](https://docs.aws.amazon.com/tag-editor/latest/userguide/best-practices-and-strats.html)). 버킷과 계산 자원에는 `project_id`, `grant_id`, `owner`, `data_class`의 네 태그를 단다. 태그 키는 대소문자를 구별하므로 `grant_id`와 `Grant_ID`를 섞어 쓰면 비용이 두 항목으로 나뉜다. 태그로 비용을 나누려면 관리 계정의 Billing and Cost Management 콘솔에서 태그 키를 비용 할당 태그로 활성화해야 하고, 새 키가 활성화 화면에 나오기까지 최대 24시간이 걸린다([AWS 2026, Activating user-defined cost allocation tags](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/activating-tags.html)). 활성화는 지난 12개월까지 소급할 수 있지만 태그를 달기 전에 쓴 비용은 나눌 수 없으므로([AWS 2026, Backfill cost allocation tags](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/cost-allocation-backfill.html)) 버킷을 만드는 날 태그를 단다. S3에서 비용 할당 태그는 버킷에만 달 수 있다([AWS 2026, Using cost allocation S3 bucket tags](https://docs.aws.amazon.com/AmazonS3/latest/userguide/CostAllocTagging.html)). 과제별로 저장 비용을 정산해야 하면 과제마다 버킷을 따로 만든다. 저장 기능이 있는 리전에서 HealthOmics sequence store를 쓴다면, S3 URI로 읽는 파일에 `omics:subjectId`와 `omics:sampleId` 태그가 있어 IAM 정책에서 샘플 단위로 접근을 나눌 수 있다([AWS 2026, Accessing HealthOmics read sets with Amazon S3 URIs](https://docs.aws.amazon.com/omics/latest/dev/s3-access.html)).
+
+---
+
+## 계정, 예산, 권한 분리
+
+구성원은 IAM Identity Center로 로그인하고, 자신이 속한 그룹에 배정된 권한 집합(permission set)으로 연구 계정에 들어간다. 이때 받는 자격 증명은 정해진 시간이 지나면 만료되며, 권한 집합의 세션은 기본 1시간이고 12시간까지 늘릴 수 있다([AWS 2026, Set session duration for AWS accounts](https://docs.aws.amazon.com/singlesignon/latest/userguide/howtosessionduration.html)). IAM user의 액세스 키는 누군가 지우거나 비활성화할 때까지 쓸 수 있으므로 새로 만들지 않고, 이미 만든 키도 개인 노트북에 저장하지 않는다. 학생이 졸업하면 운영 담당자가 Identity Center에서 그 사용자를 비활성화해 AWS 계정에 새로 로그인하지 못하게 한다([AWS 2026, Disable user access to AWS accounts and applications](https://docs.aws.amazon.com/singlesignon/latest/userguide/disableuser.html)). Identity Center에는 조직 인스턴스와 계정 인스턴스가 있는데, AWS 계정에 접근할 권한을 주는 권한 집합은 조직 인스턴스에서만 쓸 수 있다([AWS 2026, Account instances of IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/account-instances-identity-center.html)). 단독 계정에서 조직 인스턴스를 켜면 AWS가 새 조직을 만들고 그 계정을 관리 계정으로 정한다([AWS 2026, Organization and account instances of IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/identity-center-instances.html)). 이미 데이터를 둔 계정이 있으면 새 계정에서 조직을 만들고 기존 계정을 연구 계정으로 초대한다([AWS 2026, Managing account invitations with AWS Organizations](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_accounts_invites.html)). 대학 본부나 재판매 회사의 조직에 속한 계정을 받았다면 그 조직의 관리자에게 권한 집합의 배정과 비용 할당 태그의 활성화를 요청한다. 루트 사용자는 일상 업무에 쓰지 않으며, 다중 인증(MFA)을 등록하고 액세스 키를 만들지 않는다. 한 사람이 떠나도 계정을 복구할 수 있도록 여러 사람이 받는 그룹 메일 주소를 쓴다([AWS 2026, Root user best practices for your AWS account](https://docs.aws.amazon.com/IAM/latest/UserGuide/root-user-best-practices.html)).
+
+AWS Budgets에는 월 예산과 과제 기간 예산을 만든다. 기간을 직접 정하는 예산은 연구비 지급 기간에 맞출 수 있고, 종료일은 시작일부터 3년 안이어야 하며 종료일의 비용은 계산에서 빠진다([AWS 2026, Best practices for AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-best-practices.html)). 활성화한 비용 할당 태그로 예산을 거르면 `grant_id`마다 따로 알림을 받을 수 있다([AWS 2026, Budget filters](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-create-filters.html)). 알림 하나에 이메일 주소를 10개까지 넣을 수 있으므로 PI, 운영 담당자, 과제를 맡은 연구원을 함께 넣는다. 예를 들어 실제 비용이 예산의 50%, 80%, 100%에 이를 때 알림을 보내도록 정한다. Budgets의 정보는 하루에 최대 세 번, 보통 8~12시간 간격으로 갱신되기 때문에 알림을 받기 전에 비용이 기준을 넘을 수 있다([AWS 2026, Managing your costs with AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html)). 예측 비용으로 보내는 알림은 사용 기록이 약 5주 쌓여야 동작한다([AWS 2026, Best practices for AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-best-practices.html)). 알림만 설정한 예산은 실행 중인 작업을 멈추지 않는다. 기준을 넘었을 때 연구 계정에서 새 자원을 만들지 못하게 하려면, 관리 계정의 예산에 서비스 제어 정책(SCP)을 연구 계정에 적용하는 budget action을 추가한다([AWS 2026, Configuring budget actions](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-controls.html)). SCP는 조직에 속한 계정이 할 수 있는 작업을 제한하는 정책이다. 예산 감시와 알림은 무료이고, action을 넣은 예산은 매달 두 개까지 무료다([AWS 2026, AWS Budgets Pricing](https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/)).
+
+표 20-2에 네 역할의 책임을 정리했다. PI는 예산, 외부 공유, 민감 데이터를 보관할 리전을 승인한다. 콘솔에서 분석을 직접 실행하지 않는 PI에게는 보고서를 읽는 권한과 비용 화면을 보는 권한이면 충분하다. 운영 담당자는 버킷, 태그, 예산 알림, 권한 그룹을 관리하고 표준 파이프라인의 버전을 승인하며, 휴가나 이직에 대비해 두 사람을 정한다. 학생과 박사후 연구원은 manifest를 쓰고 파이프라인을 실행하고 로그와 결과를 확인한다. 외부 협업자에게는 협업 목적에 필요한 결과만 읽게 한다. 계산 작업에는 전용 IAM Role을 주어 `raw/`의 원본과 `curated/`의 manifest를 읽고 `processed/`에서 중간 파일과 결과를 읽고 쓰게 한다(5장). 그림 20-1(b)는 역할마다 prefix별로 줄 권한의 예다. 권한을 바꾼 날짜와 이유는 운영 문서에 적고, 학기마다 그룹에 속한 사람과 실제 구성원을 대조한다.
+
+**표 20-2. 연구실 역할별 기본 책임.**
+
+| 역할 | AWS에서 맡을 일 | 주의할 점 |
+|---|---|---|
+| PI | 예산, 외부 공유, 민감 데이터의 보관 리전 승인 | 승인한 내용과 날짜를 운영 문서에 적고 루트 사용자를 혼자 관리하지 않는다 |
+| 운영 담당자 | 버킷, 태그, 예산 알림, 권한 그룹 관리, 표준 파이프라인의 버전 승인 | 관리용 권한 집합으로 로그인하고 변경 이력을 적는다 |
+| 학생과 박사후 연구원 | Manifest 작성, 파이프라인 실행, 로그 확인, 결과 해석 | 액세스 키를 노트북에 저장하지 않고 정해진 prefix만 쓴다 |
+| 외부 협업자 | 허락받은 결과 읽기 | 동의서와 IRB 승인 범위를 확인한 뒤 기간과 prefix를 정해 권한을 준다 |
+
+---
+
+## 한국의 법과 연구비 규정
+
+사람의 유전체 데이터를 AWS에 올리기 전에 PI는 IRB 승인 문서, 동의서, 소속 기관의 개인정보 규정을 확인한다. 유전자검사 등의 결과로 얻은 유전정보는 「개인정보 보호법」이 정한 민감정보에 들어가며([개인정보 보호법 시행령 제18조](https://www.law.go.kr/%EB%B2%95%EB%A0%B9/%EA%B0%9C%EC%9D%B8%EC%A0%95%EB%B3%B4%EB%B3%B4%ED%98%B8%EB%B2%95%EC%8B%9C%ED%96%89%EB%A0%B9/%EC%A0%9C18%EC%A1%B0)), 민감정보를 처리하려면 별도의 동의나 법령의 근거가 있어야 한다([개인정보 보호법 제23조](https://www.law.go.kr/%EB%B2%95%EB%A0%B9/%EA%B0%9C%EC%9D%B8%EC%A0%95%EB%B3%B4%EB%B3%B4%ED%98%B8%EB%B2%95/%EC%A0%9C23%EC%A1%B0)). 가명처리한 정보는 과학적 연구를 위해 정보주체의 동의 없이 처리할 수 있지만([개인정보 보호법 제28조의2](https://www.law.go.kr/%EB%B2%95%EB%A0%B9/%EA%B0%9C%EC%9D%B8%EC%A0%95%EB%B3%B4%EB%B3%B4%ED%98%B8%EB%B2%95/%EC%A0%9C28%EC%A1%B0%EC%9D%982)), 원래 상태로 복원하는 데 쓰는 추가 정보는 따로 분리해 보관해야 한다([같은 법 제28조의4](https://www.law.go.kr/%EB%B2%95%EB%A0%B9/%EA%B0%9C%EC%9D%B8%EC%A0%95%EB%B3%B4%EB%B3%B4%ED%98%B8%EB%B2%95/%EC%A0%9C28%EC%A1%B0%EC%9D%984)). 그래서 `subject_id`와 병원 등록번호를 잇는 연결표는 분석 버킷에 올리지 않고 기관이 정한 별도의 저장소에 둔다. 2026년 11월에 전부 개정된 「보건의료데이터 활용 가이드라인」은 유전체 데이터처럼 데이터 자체의 식별 위험을 낮추기 어려우면 접근 권한 관리와 폐쇄 환경 같은 조치를 강화하도록 권고한다([보건복지부 2026, 45쪽](https://mohw.go.kr/board.es?act=view&bid=0027&list_no=1492668&mid=a10503010100&nPage=1&tag=)). 진료 같은 업무에서 모은 유전체 데이터를 가명처리해 동의 없이 연구에 쓰려면, 가명처리가 충분한지는 기관보건의료정보심의위원회(DRB)에서, 연구계획은 IRB에서 심의나 심의면제 확인을 받는다. 연구 동의를 받아 모은, 개인식별정보가 든 데이터를 동의한 내용과 다르게 쓰려면 IRB 심의를 받아 동의를 다시 받거나 동의를 면제받는다([보건복지부 2026, 77~79쪽](https://mohw.go.kr/board.es?act=view&bid=0027&list_no=1492668&mid=a10503010100&nPage=1&tag=)). 희귀질환, 정신질환, 후천성면역결핍증처럼 가이드라인이 따로 정한 정보는 본인의 동의를 받아 쓰고, 가명처리해 써야 할 때는 그 사유와 추가 보호조치의 계획을 보고한 뒤 DRB 심의를 받는다([보건복지부 2026, 48쪽](https://mohw.go.kr/board.es?act=view&bid=0027&list_no=1492668&mid=a10503010100&nPage=1&tag=)). 가명정보도 개인정보이며([개인정보 보호법 제2조](https://www.law.go.kr/%EB%B2%95%EB%A0%B9/%EA%B0%9C%EC%9D%B8%EC%A0%95%EB%B3%B4%EB%B3%B4%ED%98%B8%EB%B2%95/%EC%A0%9C2%EC%A1%B0)), 개인정보를 국외에 보관하거나 국외에서 조회하게 하려면 별도의 동의처럼 법이 정한 요건을 갖추어야 한다([같은 법 제28조의8](https://www.law.go.kr/%EB%B2%95%EB%A0%B9/%EA%B0%9C%EC%9D%B8%EC%A0%95%EB%B3%B4%EB%B3%B4%ED%98%B8%EB%B2%95/%EC%A0%9C28%EC%A1%B0%EC%9D%988)). AWS는 고객이 고른 리전 밖으로 고객의 동의 없이 콘텐츠를 옮기거나 복제하지 않는다고 밝힌다([AWS 2026, Data Privacy FAQs](https://aws.amazon.com/compliance/data-privacy-faq/)). 다른 리전의 버킷으로 복사하는 파이프라인과 해외 연구자에게 준 읽기 권한은 연구실이 직접 점검한다.
+
+혈액, 조직, DNA처럼 사람에게서 얻은 시료와 그 성분을 「생명윤리 및 안전에 관한 법률」에서는 인체유래물이라고 부른다([생명윤리 및 안전에 관한 법률 제2조](https://www.law.go.kr/%EB%B2%95%EB%A0%B9/%EC%83%9D%EB%AA%85%EC%9C%A4%EB%A6%AC%EB%B0%8F%EC%95%88%EC%A0%84%EC%97%90%EA%B4%80%ED%95%9C%EB%B2%95%EB%A5%A0/%EC%A0%9C2%EC%A1%B0)). 인체유래물연구는 심의나 동의를 면제받는 경우가 아니면 IRB의 심의와 기증자의 서면동의를 받은 뒤 시작한다([같은 법 제36조](https://www.law.go.kr/%EB%B2%95%EB%A0%B9/%EC%83%9D%EB%AA%85%EC%9C%A4%EB%A6%AC%EB%B0%8F%EC%95%88%EC%A0%84%EC%97%90%EA%B4%80%ED%95%9C%EB%B2%95%EB%A5%A0/%EC%A0%9C36%EC%A1%B0), [제37조](https://www.law.go.kr/%EB%B2%95%EB%A0%B9/%EC%83%9D%EB%AA%85%EC%9C%A4%EB%A6%AC%EB%B0%8F%EC%95%88%EC%A0%84%EC%97%90%EA%B4%80%ED%95%9C%EB%B2%95%EB%A5%A0/%EC%A0%9C37%EC%A1%B0)). 인체유래물이나 그로부터 얻은 유전정보를 다른 연구자에게 제공하려면 제공에 대한 서면동의와 IRB 심의가 필요하고, 기증자가 개인식별정보의 포함에 동의한 경우가 아니면 익명화해야 한다([같은 법 제38조](https://www.law.go.kr/%EB%B2%95%EB%A0%B9/%EC%83%9D%EB%AA%85%EC%9C%A4%EB%A6%AC%EB%B0%8F%EC%95%88%EC%A0%84%EC%97%90%EA%B4%80%ED%95%9C%EB%B2%95%EB%A5%A0/%EC%A0%9C38%EC%A1%B0)). 이 법의 익명화에는 개인식별정보를 영구히 지우는 것과 기관의 고유식별기호로 바꾸는 것이 모두 들어간다(같은 법 제2조). 「개인정보 보호법」의 가명처리와 뜻이 일부 겹치므로 IRB 서류와 데이터 제공 문서에는 어느 법의 용어인지 적는다. 협업자에게 S3 prefix의 읽기 권한을 주는 일이 여기에 해당하는지는 권한을 주기 전에 IRB에 묻는다. 동의서에 정한 기간이 지난 인체유래물과 유전정보는 폐기하고 그 사항을 기록해야 한다([같은 법 제39조](https://www.law.go.kr/%EB%B2%95%EB%A0%B9/%EC%83%9D%EB%AA%85%EC%9C%A4%EB%A6%AC%EB%B0%8F%EC%95%88%EC%A0%84%EC%97%90%EA%B4%80%ED%95%9C%EB%B2%95%EB%A5%A0/%EC%A0%9C39%EC%A1%B0)). Versioning을 켠 버킷에서는 버전을 지정하지 않고 객체를 지우면 이전 버전이 버킷에 그대로 저장되어 있으므로([AWS 2026, Deleting object versions from a versioning-enabled bucket](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html)) 폐기할 때는 모든 버전과 다른 버킷의 사본을 함께 지운다.
+
+국가연구개발사업에서는 클라우드 이용료를 연구활동비의 `클라우드컴퓨팅서비스 활용비`로 쓸 수 있다([국가연구개발사업 연구개발비 사용 기준 제10조](https://www.law.go.kr/%ED%96%89%EC%A0%95%EA%B7%9C%EC%B9%99/%EA%B5%AD%EA%B0%80%EC%97%B0%EA%B5%AC%EA%B0%9C%EB%B0%9C%EC%82%AC%EC%97%85%EC%97%B0%EA%B5%AC%EA%B0%9C%EB%B0%9C%EB%B9%84%EC%82%AC%EC%9A%A9%EA%B8%B0%EC%A4%80)). 이 비용을 계상할 때는 「클라우드컴퓨팅 발전 및 이용자 보호에 관한 법률 시행령」에 따라 운영되는 이용지원시스템을 확인한 뒤 서비스를 선정해야 한다(같은 기준 제25조 제12항). 연구개발비는 원칙적으로 연구개발기간 종료일 이전에 써야 하고, 사용한 비용을 입증할 자료를 갖추어야 한다(같은 기준 제22조). 종료일 이전에 계약처럼 지출의 원인이 되는 행위(지출원인행위)를 한 금액은 사용실적 보고일까지 쓸 수 있고, 연구 기간에 쓴 소프트웨어의 후불 요금도 여기에 들어간다(같은 기준 제22조 제4항 제3호). 정액제 상품은 일부 예외를 빼면 과제(단계로 나뉜 과제는 해당 단계) 종료 2개월 전까지 계약해야 한다(같은 기준 제25조 제9항, 제11항). 사용량에 따라 내는 AWS 요금은 쓴 뒤에 청구되므로, 마지막 달의 요금도 보고일까지 낼 수 있는지와 필요한 증명자료를 산학협력단에 미리 묻는다. 여러 과제의 작업을 한 계정에서 실행한다면 과제마다 그 과제의 `grant_id`를 버킷과 계산 자원에 달고, 예산도 `grant_id`로 걸러 과제별 금액을 확인한다. 과제가 끝난 뒤에도 보관할 데이터가 있으면 저장 비용을 낼 재원을 종료 전에 정한다. 표 20-3에 연구실에서 자주 생기는 상황별로 확인할 규정과 정해 둘 일을 모았다. 조문은 2026년 12월에 시행 중인 내용이며, 개별 과제에 어떻게 적용되는지는 소속 기관의 IRB, 개인정보 보호 담당 부서, 산학협력단이 판단한다.
+
+**표 20-3. 한국 연구실의 규정 점검 항목.**
+
+| 상황 | 확인할 규정 | 연구실이 정해 둘 일 |
+|---|---|---|
+| 환자나 연구 참여자의 유전체 데이터를 S3에 올린다 | 개인정보 보호법 제23조, 제28조의2, 제28조의4, 생명윤리 및 안전에 관한 법률 제15조, 제16조, 제36조, 제37조, 보건의료데이터 활용 가이드라인 | IRB 심의나 면제 확인, 동의 없이 가명정보로 쓸 때의 DRB 심의나 면제 확인, 가명 ID, 연결표를 보관할 별도의 저장소, 접근 권한 |
+| 서울이 아닌 리전에 저장하거나 해외에서 조회한다 | 개인정보 보호법 제28조의8 | 허용할 리전, 국외 이전의 근거와 승인자 |
+| 외부 협업자에게 데이터를 제공한다 | 생명윤리 및 안전에 관한 법률 제38조 | 동의서와 IRB 승인 확인, 익명화, 제공 기록 |
+| 동의서의 보존 기간이 끝난다 | 생명윤리 및 안전에 관한 법률 제39조 | 이전 버전과 사본을 포함한 삭제 절차, 폐기 기록 |
+| 의료데이터를 대규모 언어 모델(LLM)에 입력한다 | 보건의료데이터 활용 가이드라인 | 요청을 처리하는 서버의 위치, 네트워크 격리, 입력의 저장과 학습 여부 |
+| 국가연구개발사업비로 AWS 요금을 낸다 | 국가연구개발사업 연구개발비 사용 기준 제10조, 제22조, 제25조 | 과제별 버킷과 태그, 마지막 달의 처리 방법 |
+
+---
+
+## 역할별 교육과 운영 문서
+
+클라우드를 처음 들여온 연구실에서는 한두 사람만 구조를 알고 나머지는 그 사람에게 묻기 쉽다. 그 사람이 학회에 가거나 졸업하면 실패한 작업을 다시 실행할 사람이 없다. 운영 담당자는 온보딩 문서, 이름 규칙, 실패 대응 절차서를 먼저 만든다. 한 쪽짜리 온보딩 문서에는 로그인 주소, 읽고 쓸 수 있는 prefix, 처음 실행할 파이프라인, 질문할 사람을 적는다. 이름 규칙에는 `subject_id`, `sample_id`, 과제 코드, 폴더 이름의 형식과 예를 적는다. 실패 대응 절차서(runbook)에는 로그의 위치, 자주 나는 오류와 해결 방법, 다시 실행하는 명령을 적는다. 규칙은 누가 읽어도 같은 뜻이 되도록 한 문장에 하나씩 쓴다. 예를 들어 `납품 파일은 incoming/에 들어온 지 7일 안에 검수한다`, `분석을 시작하기 전에 manifest에 reference genome 버전을 적는다`, `최종 결과는 reports/에 PDF와 TSV를 함께 저장한다`처럼 쓴다. 문서는 연구실에서 쓰는 한국어로 쓰고, 콘솔 화면의 이름과 명령은 영어 그대로 적는다. 새 구성원이 온보딩 문서만 보고 첫 파이프라인을 실행하게 한 뒤, 설명이 부족한 부분을 고친다.
+
+학생과 박사후 연구원에게는 manifest를 쓰는 방법, 실패한 작업의 로그를 찾는 방법, 원본과 결과의 prefix를 구분하는 규칙, 다시 실행할 때 확인할 manifest와 매개변수 파일을 먼저 가르친다. 다음 운영 담당자가 될 사람에게는 예산, 태그, 접근 제어, 데이터 전달, 파이프라인 버전 관리를 더 가르친다. 교육을 마친 구성원은 샘플 두 개로 전체 과정을 한 번 실행한다. 운영 담당자가 FASTQ를 `raw/`에 올려 두면 구성원은 manifest를 써서 `curated/`에 저장하고, 파이프라인을 실행하고, 로그를 확인하고, 결과 요약을 `reports/`에 저장한다. 입력이 작으면 비용이 적고 실수해도 금방 다시 할 수 있다. 실습에는 공개 데이터를 쓰면 개인정보 문제를 피할 수 있다(11장, 12장). 일부러 manifest의 파일 경로 하나를 틀리게 적어 실패한 로그를 찾고 다시 실행하는 연습도 넣는다. 아래 manifest는 두 사람에게서 시료를 하나씩 얻은 가상의 예이며, 버킷 이름과 ID를 바꾸어 쓴다.
+
+```text
+sample_id,subject_id,project_id,reference,fastq_1,fastq_2
+S0001,P001,demo01,GRCh38,s3://amzn-s3-demo-bucket/raw/S0001_R1.fastq.gz,s3://amzn-s3-demo-bucket/raw/S0001_R2.fastq.gz
+S0002,P002,demo01,GRCh38,s3://amzn-s3-demo-bucket/raw/S0002_R1.fastq.gz,s3://amzn-s3-demo-bucket/raw/S0002_R2.fastq.gz
 ```
 
 ---
 
-## 중간 파일의 보관 기간과 lifecycle rule
+## 6개월 확장 일정
 
-중간 파일은 분석을 시작할 때 저장 위치와 지울 날짜를 함께 정한다. S3 lifecycle rule은 객체 키의 앞부분(prefix), 태그, 크기로 대상을 고르므로 원본, 중간 파일, 결과를 서로 다른 prefix에 두면 규칙 몇 개로 버킷 전체를 관리할 수 있다. 표 20-1은 그림 20-1의 파일에 적용할 규칙의 예다. GenomicsDB와 정렬 중간 파일은 `intermediate/`에 쓰고 30일 뒤 지운다. FASTQ는 정렬 결과를 확인할 30일을 둔 뒤 S3 Glacier Deep Archive로 옮긴다. CRAM은 S3 Glacier Instant Retrieval로 옮기면 저장 단가가 낮아지고 필요할 때 바로 읽을 수 있다. 코호트 VCF와 보고서는 S3 Standard에 둔다. 보관 기간은 재분석 계획과 기관의 자료 보존 규정에 맞게 바꾼다. Nextflow의 작업 폴더를 `intermediate/`에 두었다면 폴더가 지워진 뒤에는 `-resume`으로 이어서 실행할 수 없다 ([Nextflow, Caching and resuming](https://www.nextflow.io/docs/latest/cache-and-resume.html)). 논문 심사 중에 다시 실행할 단계가 있으면 그 단계의 입력 파일을 다른 prefix에 복사하거나 심사가 끝날 때까지 삭제 기한을 늘린다.
+수백 명의 변이 질의, AI를 이용한 변이 해석, 과제마다 계정을 나누는 일을 한꺼번에 시작하면 이를 운영할 사람이 부족해진다. 단일 EC2 인스턴스와 임시 폴더를 오래 쓰면 사람이 늘 때마다 파일의 위치를 다시 물어야 한다. 그림 20-2와 표 20-4에 한 단계씩 늘려 가는 6개월 일정의 예를 실었다. 날짜는 연구실의 인력과 과제 일정에 맞추어 조정하고, 앞 단계의 완료 기준을 채운 뒤 다음 단계로 간다. 첫 30일에는 원본의 위치와 책임자를 정한다. 90일까지는 표준 파이프라인의 버전을 고정하고 같은 입력을 다시 실행해 결과를 비교한다. 6개월까지는 VCF와 보고서로만 보관하던 결과를 변이 테이블과 annotation 테이블로 바꾸어 Athena에서 SQL로 질의한다. 6개월 뒤에는 자주 받는 질문의 답을 AWS Quick 대시보드에 표시하고, AI 모델을 호출하는 서비스인 Bedrock으로 질의하는 기능과 보고서 초안을 더한다. AWS Quick은 Amazon QuickSight에서 이어진 서비스이고, 대시보드 기능은 AWS Quick Sight라는 이름으로 그 안에 들어 있다([AWS 2026, What is AWS Quick?](https://docs.aws.amazon.com/quick/latest/userguide/what-is.html)). 단계마다 새 서비스를 더하더라도 S3 prefix, 샘플 ID, 태그 규칙은 그대로 쓴다.
 
-**표 20-1. 파일 종류별 lifecycle rule의 예.**
+![그림 20-2. 작은 연구실의 6개월 확장 일정](../assets/figures/ch20_fig02_expansion_schedule.png)
 
-| 파일 | prefix | 규칙 | 다시 읽는 경우 |
+**그림 20-2. 작은 연구실의 6개월 확장 일정.** 아래 시간축은 도입한 날부터 센 날짜이고, 위의 네 상자는 이어진 기간에 할 일이다. 첫 30일에는 흩어진 파일을 S3 prefix로 정리하고, 90일까지는 같은 입력을 두 번 실행해 결과가 같은지 비교한다. 6개월까지는 VCF로 만든 변이 테이블에 annotation의 유전자 이름을 더해 유전자마다 변이가 있는 사람을 센다. 이 테이블에서 변이의 위치를 적은 열은 생략했다. 그 뒤에는 테이블에서 대시보드와 보고서 초안을 만들고, 초안은 사람이 승인한다. 샘플 ID, 유전자, 변이는 가상의 예다.
+
+**표 20-4. 단계별 할 일과 완료 기준.**
+
+| 시점 | 단계 | 할 일과 산출물 | 완료 기준 |
 |---|---|---|---|
-| FASTQ | `raw/fastq/` | 30일 뒤 Glacier Deep Archive | 정렬 방법이나 참조 유전체를 바꿀 때 |
-| CRAM | `processed/cram/` | 30일 뒤 Glacier Instant Retrieval | 변이를 다시 찾거나 리드를 확인할 때 |
-| gVCF | `processed/gvcf/` | 30일 뒤 Standard-IA | 샘플을 더해 joint genotyping을 다시 할 때 |
-| GenomicsDB, 임시 파일 | `intermediate/` | 30일 뒤 삭제 | gVCF에서 다시 만든다 |
-| 코호트 VCF, TSV | `results/` | S3 Standard 유지 | 논문을 쓰는 동안 계속 |
-| 완료되지 않은 업로드 | 버킷 전체 | 시작 7일 뒤 중단 | 없음 |
+| 첫 30일 | 파일 정리 | S3 prefix, 샘플 ID 규칙, 예산 알림, 권한 그룹 | 새 샘플을 올릴 위치와 볼 수 있는 사람을 모두가 말할 수 있다 |
+| 90일 | 파이프라인 표준화 | 표준 manifest, 버전을 고정한 파이프라인, 실패 대응 절차서 | 다른 구성원이 문서만 보고 같은 결과를 얻는다 |
+| 6개월 | 코호트 질의 | 변이 테이블과 annotation 테이블, Athena 쿼리, 공유용 요약표 | 회의에서 쓴 표마다 쿼리와 입력 데이터의 버전을 찾을 수 있다 |
+| 6개월 이후 | 해석 보조 | AWS Quick 대시보드, Bedrock 질의, 보고서 초안 | 자동으로 만들 요약과 사람이 승인할 판단을 문서로 나누었다 |
 
-```json
-{
-  "Rules": [
-    {
-      "ID": "abort-incomplete-uploads",
-      "Status": "Enabled",
-      "Filter": {"Prefix": ""},
-      "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7}
-    },
-    {
-      "ID": "delete-intermediate",
-      "Status": "Enabled",
-      "Filter": {"Prefix": "intermediate/"},
-      "Expiration": {"Days": 30},
-      "NoncurrentVersionExpiration": {"NoncurrentDays": 7}
-    },
-    {
-      "ID": "archive-fastq",
-      "Status": "Enabled",
-      "Filter": {"Prefix": "raw/fastq/"},
-      "Transitions": [{"Days": 30, "StorageClass": "DEEP_ARCHIVE"}]
-    },
-    {
-      "ID": "move-cram",
-      "Status": "Enabled",
-      "Filter": {"Prefix": "processed/cram/"},
-      "Transitions": [{"Days": 30, "StorageClass": "GLACIER_IR"}]
-    },
-    {
-      "ID": "move-gvcf",
-      "Status": "Enabled",
-      "Filter": {"Prefix": "processed/gvcf/"},
-      "Transitions": [{"Days": 30, "StorageClass": "STANDARD_IA"}]
-    }
-  ]
-}
-```
-
-위 내용을 `lifecycle.json`으로 저장하고 `put-bucket-lifecycle-configuration`으로 버킷에 적용한다. 이 명령은 버킷에 이미 있던 lifecycle 설정을 통째로 덮어쓰므로 먼저 `get-bucket-lifecycle-configuration`으로 현재 규칙을 받아 새 파일에 합친다 ([AWS CLI, put-bucket-lifecycle-configuration](https://docs.aws.amazon.com/cli/latest/reference/s3api/put-bucket-lifecycle-configuration.html)). 규칙은 새 객체와 이미 있는 객체에 모두 적용된다. `intermediate/`로 시작하는 결과 파일이 있으면 30일이 지난 것부터 바로 삭제 대상이 되므로 적용하기 전에 그 prefix의 목록을 확인한다. 조건을 채운 객체가 실제로 지워지기까지 며칠에서 몇 주가 걸릴 수 있지만 만료된 객체의 저장 요금은 조건을 채운 때부터 청구되지 않는다 ([AWS 2026, Setting an S3 Lifecycle configuration on a bucket](https://docs.aws.amazon.com/AmazonS3/latest/userguide/how-to-set-lifecycle-configuration-intro.html)). 버전 관리를 켠 버킷에서는 `Expiration`이 현재 버전에 delete marker만 더하고 이전 버전의 저장 요금은 계속 청구된다 ([AWS 2026, Expiring objects](https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-expire-general-considerations.html)). 예시의 `NoncurrentVersionExpiration`이 7일 뒤 이전 버전까지 지운다. 스토리지 클래스마다 최소 보관 기간도 있다. Standard-IA는 30일, Glacier Instant Retrieval은 90일, Glacier Deep Archive는 180일이며 그 전에 지우거나 옮기면 모자란 기간의 요금을 낸다 ([AWS 2026, Amazon S3 pricing](https://aws.amazon.com/s3/pricing/)). 며칠 뒤 지울 중간 파일은 S3 Standard에 두었다가 바로 삭제한다. 스토리지 클래스를 고르는 원리는 2장에서 설명했다.
-
-```bash
-aws s3api get-bucket-lifecycle-configuration --bucket my-lab-wgs
-aws s3api put-bucket-lifecycle-configuration \
-  --bucket my-lab-wgs \
-  --lifecycle-configuration file://lifecycle.json
-```
-
----
-
-## 객체 수와 S3 요청 비용
-
-S3는 저장 용량과 별도로 요청 횟수에 요금을 매긴다. 서울 리전의 S3 Standard에서 PUT, COPY, POST, LIST는 1,000건에 0.0045달러이고 GET은 10,000건에 0.0035달러다. 단가가 낮아서 큰 파일 몇만 개를 다룰 때는 금액이 작다. 그림 20-1의 GenomicsDB는 파일이 28,269,278개인데도 파일마다 객체 하나로 올리는 PUT이 127달러, 모두 한 번 읽는 GET이 10달러로 한 달 저장 요금 약 4,500달러의 3%다. 요청 요금이 저장 요금을 넘는 것은 객체가 작을 때다. 객체 하나가 약 190 KB보다 작으면 PUT 한 번의 요금이 S3 Standard의 한 달 저장 요금보다 크다. 1 TB를 100 KB 객체로 나누면 약 1,074만 개가 되어 쓰는 데 48달러가 들지만, 같은 1 TB의 한 달 저장 요금은 약 26달러다. 100 MB 객체로 나누면 약 1만 개이고, AWS CLI가 객체마다 8 MB part로 나누어 올려도 요청 요금은 약 0.7달러다 ([AWS CLI, S3 configuration](https://docs.aws.amazon.com/cli/latest/topic/s3-config.html)). 같은 객체를 분석할 때마다 다시 읽고 목록을 되풀이해 조회하면 요청 요금은 반복한 횟수만큼 늘어난다.
-
-작은 객체가 많으면 스토리지 클래스를 옮기는 전환 요금도 늘어난다. Glacier Deep Archive로 옮기는 lifecycle 전환은 1,000건에 0.06달러다. GenomicsDB의 파일을 모두 그대로 옮긴다면 전환 요청만 약 1,696달러이고, 유전체 구간마다 압축 파일 하나로 묶어 3,169개로 만들면 0.19달러다. 앞의 연구에서도 AWS로 보내기 전에 구간별 데이터베이스를 `tgz` 파일 하나로 묶었다 ([Nagasaki et al. 2023](https://doi.org/10.1038/s41439-023-00231-2)). 많은 파일을 전송할 때 생기는 병목을 피하려고 묶었고, S3에 저장한다면 요청 수도 함께 줄어든다. 128 KB보다 작은 객체는 기본 설정에서 lifecycle rule이 다른 클래스로 옮기지 않는다 ([AWS 2026, Transitioning objects using Amazon S3 Lifecycle](https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-transition-general-considerations.html)). Standard-IA와 Glacier Instant Retrieval에 직접 넣으면 128 KB로 계산해 청구한다 ([AWS 2026, Understanding and managing Amazon S3 storage classes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html)). 파이프라인이 만든 작은 로그와 중간 조각은 묶어서 보관하거나 규칙으로 지운다. 배열 데이터의 chunk 크기는 조회 방식에도 영향을 주므로 13장의 기준과 함께 정한다. 요청 요금이 실제로 큰지는 Cost Explorer에서 S3 비용을 사용 유형별로 나누어 `Requests-Tier1`과 `Requests-Tier2`를 보면 안다. S3 Standard의 `Requests-Tier1`은 PUT, COPY, POST, LIST이고 `Requests-Tier2`는 GET과 그 밖의 요청이다 ([AWS 2026, Understanding your AWS billing and usage reports for Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/aws-usage-report-understand.html)).
-
----
-
-## 인스턴스 크기와 재실행 비용
-
-EC2 요금은 작업이 실제로 쓴 CPU와 메모리와 관계없이 인스턴스의 크기와 켜 둔 시간으로 정해진다. 서울 리전의 Linux On-Demand 가격은 메모리가 256 GiB인 `r7i.8xlarge`가 시간당 2.5536달러, 64 GiB인 `c7i.8xlarge`가 1.6128달러이고 vCPU는 둘 다 32개다. 메모리를 50 GiB만 쓰는 작업을 `r7i.8xlarge`에서 10,000시간 실행하면 25,536달러이고 `c7i.8xlarge`에서는 16,128달러로 37% 적다. 반대로 작업이 디스크를 기다리느라 느리다면 vCPU를 늘려도 시간은 줄지 않고 요금만 늘어난다. 그래서 전체 샘플을 실행하기 전에 샘플 몇 개로 CPU, 메모리, 디스크 사용량을 잰다. CPU 사용률은 CloudWatch의 기본 지표에 있고 메모리 사용률은 인스턴스에 CloudWatch agent를 설치해야 기록된다. AWS Compute Optimizer는 이 지표를 분석해 알맞은 인스턴스를 추천하며, 메모리 사용률은 agent를 설치하거나 외부 모니터링 도구의 지표를 연결한 인스턴스에서 분석한다 ([AWS 2026, EC2 instance metrics](https://docs.aws.amazon.com/compute-optimizer/latest/ug/ec2-metrics-analyzed.html)). 인스턴스 패밀리를 고르는 실례는 5장에 있다. 작업이 끝난 뒤에는 연결이 끊긴 EBS 볼륨도 확인한다. 서울 리전의 `gp3` 볼륨은 인스턴스가 없어도 1 GB에 한 달 0.0912달러로 S3 Standard의 약 3.6배다 ([AWS 2026, Amazon EBS pricing](https://aws.amazon.com/ebs/pricing/)).
-
-실패한 작업을 처음부터 다시 실행하면 같은 계산에 요금을 두 번 낸다. 앞의 11,238명 연구에서는 joint genotyping 구간 3,169개 가운데 2,371개를 AWS의 Spot Instance에서 실행했다 ([Nagasaki et al. 2023](https://doi.org/10.1038/s41439-023-00231-2)). 논문의 표에 적힌 작업의 평균 실행 시간은 1,154.7분으로 약 19시간이다. 2,371개 구간 가운데 1,403개는 한 번에 끝났고 968개(40.8%)는 중간에 종료되어 한 번 이상 이어서 실행했다. 모두 3,637개의 작업이 필요했고 가장 많이 재개한 구간은 다섯 번이었다. 연구진의 스크립트는 이미 처리한 유전체 영역을 건너뛰고 다음 영역부터 시작했다. 이런 기능이 없으면 평균 19시간짜리 작업이 종료될 때마다 처음부터 다시 계산하고 그 시간의 요금을 또 낸다. 중단된 지점부터 다시 시작할 수 있는 작업에 Spot을 쓰면 다시 계산하는 시간이 짧아 할인 효과가 크다. Spot 종료에 대비해 작업을 나누고 재시도하는 방법은 7장에서 다룬다.
-
----
-
-## 데이터 전송과 로그의 비용
-
-같은 데이터를 옮겨도 경로에 따라 요금이 다르다. S3 버킷에서 같은 리전의 EC2나 다른 AWS 서비스로 보내는 데이터에는 전송 요금이 없고, 인터넷에서 AWS로 들어오는 데이터에도 없다 ([AWS 2026, Amazon S3 pricing](https://aws.amazon.com/s3/pricing/)). 요금은 데이터가 인터넷이나 다른 리전으로 나갈 때, EC2 인스턴스끼리 가용 영역(AZ)을 넘어 주고받을 때, NAT gateway를 지날 때 생긴다. 표 20-2는 그림 20-1의 CRAM 240.4 TB를 한 번 옮길 때의 요금이고 그림 20-2는 각 경로의 위치다. 전체를 인터넷으로 내려받으면 28,255달러로, 같은 파일을 S3 Standard에 다섯 달 가까이 두는 요금이다. 그달의 무료 100 GB를 다 쓴 뒤 1 TB만 내려받으면 약 129달러다. 버지니아 리전(`us-east-1`)의 인스턴스에서 분석하려고 읽으면 19,694달러다. AZ 사이의 전송은 보내는 쪽과 받는 쪽에 1 GB당 0.01달러씩 청구되어 합치면 0.02달러다 ([AWS 2026, Understanding data transfer charges](https://docs.aws.amazon.com/cur/latest/userguide/cur-data-transfers-charges.html)).
-
-**표 20-2. CRAM 240.4 TB를 한 번 옮기는 요금.** 서울 리전에서 보낼 때, 2026년 12월 25일 가격.
-
-| 경로 | 1 GB당 요금 | 240.4 TB의 요금 |
-|---|---|---|
-| S3에서 같은 리전의 EC2로, S3 gateway endpoint 사용 | 0달러 | 0달러 |
-| EC2에서 다른 AZ의 EC2로 | 0.02달러(양쪽 합계) | 4,923달러 |
-| S3에서 같은 리전의 EC2로, NAT gateway 경유 | 0.059달러(처리 요금) | 14,524달러 |
-| S3에서 버지니아 리전으로 | 0.08달러 | 19,694달러 |
-| S3에서 인터넷으로 | 0.108~0.126달러(월 100 GB까지 무료) | 28,255달러 |
-
-프라이빗 서브넷의 인스턴스가 NAT gateway를 거쳐 S3를 읽으면 같은 리전이어도 1 GB에 0.059달러의 처리 요금을 낸다. NAT gateway를 켜 둔 시간의 요금은 별도다. VPC에 S3 gateway endpoint를 만들고 라우팅 테이블에 연결하면 같은 요청이 NAT gateway를 지나지 않으며, gateway endpoint에는 추가 요금이 없다 ([AWS 2026, Gateway endpoints for Amazon S3](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html)). 분석 인스턴스는 버킷과 같은 리전에 만든다. 공동 연구자가 AWS를 쓴다면 버킷 읽기 권한을 주어 같은 리전에서 분석하게 한다. 다운로드가 꼭 필요하면 CRAM 전체를 보내기 전에 VCF나 관심 영역만 추린 파일로 충분한지 확인한다. 공개 데이터를 서울 리전의 인스턴스에서 읽을 때도 데이터가 있는 리전을 먼저 확인한다. 리전과 AZ의 개념은 2장에, 공개 데이터의 위치와 접근 방법은 3장과 4장에 있다.
-
-![서울 리전의 버킷, EC2, NAT gateway, CloudWatch Logs에서 요금이 생기는 위치](../assets/figures/ch20_fig02_cost-leaks.png)
-
-**그림 20-2. 요금이 생기는 위치와 단가.** 서울 리전에서 데이터가 이동하는 경로와 1 GB당 요금이다. 붉은 선은 전송, 처리, 수집 요금이 있는 경로, 초록 선은 전송 요금이 없는 경로다. 두 프라이빗 서브넷의 라우팅 테이블이 다른 경우이고, internet gateway와 로그 경로의 NAT gateway는 생략했다. 저장 단가는 S3 Standard의 처음 50 TB에 적용되는 값이다. 버킷 안에서는 끊긴 업로드의 part와 규칙 없이 둔 중간 파일의 저장 요금이 계속 청구된다. 가격은 2026년 12월 25일에 확인했다.
-
-### CloudWatch Logs의 수집과 보관 비용
-
-CloudWatch Logs의 요금은 수집할 때 가장 크다. 서울 리전의 Standard 로그 클래스는 수집에 1 GB당 0.76달러, 보관에 압축한 1 GB당 한 달 0.0314달러, Logs Insights 질의에 읽은 1 GB당 0.0076달러를 청구한다. AWS는 보관 용량을 원래 크기의 0.15배로 계산하므로 로그 1,000 GB의 요금은 수집이 760달러, 보관이 한 달에 약 4.7달러, 전체를 한 번 질의할 때 7.6달러다 ([AWS 2026, Amazon CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)). 수집 요금이 13년 넘게 보관하는 요금과 같으므로 처음부터 로그의 양을 줄이는 효과가 크다. 정렬 도구의 진행 상황을 줄마다 출력하는 옵션을 끄고, 크기가 큰 도구별 로그는 파일로 S3에 저장한 뒤 표준 출력에는 시작, 종료, 오류만 쓴다. 보관 기간도 정해 둔다. 로그 그룹은 기본 설정에서 로그를 무기한 보관하며 ([AWS 2026, Working with log groups and log streams](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/Working-with-log-groups-and-streams.html)), HealthOmics가 쓰는 `/aws/omics/WorkflowLog`도 마찬가지다. 보관 기간은 1, 3, 5, 7, 14, 30, 60, 90일처럼 정해진 값 가운데서 고른다. 실패 원인을 찾는 데 쓰는 실행 로그는 30일이나 90일로 두고, 논문의 재현에 필요한 실행 기록은 S3의 결과 폴더에 따로 저장한다.
-
-```bash
-aws logs put-retention-policy \
-  --log-group-name /aws/omics/WorkflowLog \
-  --retention-in-days 90
-```
-
----
-
-## 1PB 환경의 월 비용과 점검 순서
-
-표 20-3은 그림 20-1의 1,046.8 TB를 모두 S3 Standard에 둔 경우와 표 20-1의 규칙을 적용한 경우의 월 저장 요금이다. S3 Standard는 처음 50 TB에 1 GB당 0.025달러, 다음 450 TB에 0.024달러, 500 TB를 넘는 용량에 0.023달러를 받는다. 모두 S3 Standard에 두면 한 달에 25,217달러, 1년에 302,609달러다. 규칙을 적용하면 한 달에 4,367달러로 83% 줄어든다(그림 20-3a). 줄어든 금액에서 FASTQ가 약 10,600달러로 가장 크고 CRAM이 약 4,600달러, GenomicsDB가 4,500달러다. 결과 파일의 요금은 거의 같다. 다른 파일을 모두 S3 Standard에 두고 GenomicsDB만 지워도 500 TB를 넘는 구간의 단가 0.023달러가 적용되어 1년에 약 53,000달러가 줄어든다. 규칙을 적용한 금액은 모든 객체가 옮겨진 뒤의 값이며 첫 30일의 S3 Standard 요금과 전환 요청 요금은 포함하지 않았다. 계산, 전송, 로그 요금은 분석 횟수와 읽는 위치에 따라 달라지므로 앞 절의 단가에 자기 프로젝트의 시간과 용량을 곱해 따로 더한다.
-
-**표 20-3. 1,046.8 TB의 월 저장 요금.** 서울 리전, 2026년 12월 25일 가격. S3 Standard의 합계는 용량 비율로 나누었다. 반올림 때문에 항목의 합과 합계가 1달러 다를 수 있다.
-
-| 파일 | 용량(TB) | 모두 S3 Standard | 규칙 적용 뒤 스토리지 클래스 | 1 GB당 월 단가 | 규칙 적용 뒤 |
-|---|---|---|---|---|---|
-| FASTQ | 480.2 | 11,568달러 | Glacier Deep Archive | 0.002달러 | 983달러 |
-| CRAM | 240.4 | 5,791달러 | Glacier Instant Retrieval | 0.005달러 | 1,231달러 |
-| gVCF | 123.5 | 2,975달러 | Standard-IA | 0.0138달러 | 1,745달러 |
-| GenomicsDB | 186.8 | 4,500달러 | 삭제 | 없음 | 0달러 |
-| 코호트 VCF, TSV | 15.9 | 383달러 | S3 Standard | 0.025달러 | 407달러 |
-| 합계 | 1,046.8 | 25,217달러 | | | 4,367달러 |
-
-저장 단가가 낮은 클래스는 읽을 때 요금을 더 받으므로 한 해에 몇 번 읽을지 정한 뒤 고른다. Glacier Instant Retrieval은 읽은 1 GB에 0.03달러, Standard-IA는 0.01달러를 청구하고 S3 Standard에는 이 요금이 없다. CRAM 240.4 TB를 전부 한 번 읽으면 Glacier Instant Retrieval에서는 7,385달러, Standard-IA에서는 2,462달러가 든다. 그림 20-3b는 CRAM만 둔 버킷을 1년 보관할 때 전체를 읽는 횟수에 따라 세 클래스의 합계가 어떻게 달라지는지 계산한 것이다. 1년에 다섯 번까지는 Glacier Instant Retrieval이 가장 싸고, 여섯 번부터 열두 번까지는 Standard-IA가 가장 싸다. 열세 번 이상, 곧 한 달에 한 번보다 자주 전체를 읽는다면 S3 Standard가 가장 싸다. 유전자 몇 개의 영역만 읽을 때는 읽은 범위의 용량만 청구되므로 횟수가 많아도 요금이 작다. FASTQ를 둔 Glacier Deep Archive는 객체를 바로 읽을 수 없고 먼저 복원 요청을 보내야 한다. 복원은 보통 Standard 방식이 12시간, Bulk 방식이 48시간 안에 끝난다 ([AWS 2026, Understanding archive retrieval options](https://docs.aws.amazon.com/AmazonS3/latest/userguide/restoring-objects-retrieval-options.html)). 복원 요금은 1 GB당 Standard 방식이 0.022달러, Bulk 방식이 0.005달러이므로 480.2 TB 전체를 다시 정렬한다면 각각 10,818달러와 2,459달러를 재분석 예산에 더한다. 복원한 임시 사본을 두는 동안의 S3 Standard 저장 요금은 별도다.
-
-![규칙 적용 전후의 월 저장 요금과 CRAM을 읽는 횟수에 따른 스토리지 클래스별 1년 비용](../assets/figures/ch20_fig03_cram-read-cost.png)
-
-**그림 20-3. 규칙 적용 전후의 월 저장 요금과 CRAM의 1년 비용.** (a) 표 20-3의 월 저장 요금. 왼쪽 막대는 모두 S3 Standard에 둔 경우, 오른쪽 막대는 규칙을 적용한 경우이며 GenomicsDB는 삭제해 요금이 없다. (b) CRAM 전체를 1년에 여러 번 읽을 때의 저장 요금과 읽기 요금의 합계. 바탕색과 위쪽의 이름은 그 횟수에서 가장 싼 클래스다. S3 Standard는 CRAM만 둔 버킷의 구간 단가(0.025달러와 0.024달러)로 계산했고 요청 요금은 포함하지 않았다. 가격은 서울 리전, 2026년 12월 25일 기준이다.
-
-### 비용 신호와 첫 조치
-
-청구액이 예상보다 크면 Cost Explorer에서 서비스별로 먼저 나누고, 가장 큰 서비스를 다시 사용 유형별로 나눈다. 저장 요금은 `TimedStorage`, 요청 요금은 `Requests`, 읽기 요금은 `Retrieval`, NAT gateway 처리 요금은 `NatGateway-Bytes`, 인터넷 전송은 `DataTransfer-Out-Bytes`, 다른 리전으로 보내는 전송은 `AWS-Out-Bytes`, AZ 사이의 전송은 `DataTransfer-Regional-Bytes`가 들어간 사용 유형에 나온다. 서울 리전의 사용 유형에는 앞에 `APN2-`가 붙는다. 표 20-4는 신호마다 먼저 확인할 원인과 첫 조치다. 조치는 줄일 수 있는 금액이 큰 항목부터 한다. 1PB 규모에서는 FASTQ와 CRAM의 스토리지 클래스를 바꾸고 GenomicsDB를 지우는 것이 요청 요금이나 로그 보관 요금을 줄이는 것보다 효과가 크다. 연구실이 수십 TB를 다룰 때는 저장 요금이 작아서 켜 둔 인스턴스나 연결이 끊긴 EBS 볼륨이 더 큰 항목일 수 있다. 프로젝트 태그를 달고 Billing and Cost Management 콘솔에서 비용 할당 태그로 활성화하면 Cost Explorer에서 비용을 프로젝트별로 나누어 볼 수 있다 ([AWS 2026, Activating user-defined cost allocation tags](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/activating-tags.html)). 예산 알림과 태그 규칙은 17장의 운영 구성에 들어 있다.
-
-**표 20-4. 비용 신호와 첫 조치.**
-
-| 신호 | 먼저 확인할 원인 | 첫 조치 |
-|---|---|---|
-| 청구된 저장량이 객체 목록의 합계보다 크다 | 완료되지 않은 multipart upload, 이전 버전의 객체 | `AbortIncompleteMultipartUpload`와 `NoncurrentVersionExpiration` 규칙을 넣는다 |
-| 분석이 끝났는데 저장 요금이 줄지 않는다 | 보관 기간이 없는 중간 파일, S3 Standard에 둔 FASTQ | `intermediate/` 삭제 규칙과 FASTQ 전환 규칙을 넣는다 |
-| 요청 요금이 저장 요금에 가깝다 | 100 KB 안팎의 작은 객체, 되풀이하는 LIST와 GET | 작은 파일을 묶고 chunk 크기를 키운다 |
-| EC2 요금이 샘플 수보다 빨리 늘어난다 | 메모리나 vCPU가 남는 인스턴스, 처음부터 다시 실행한 작업 | 샘플 몇 개로 사용률을 재고, 재개 기능을 켠 작업은 Spot으로 옮긴다 |
-| 읽기(retrieval) 요금이 나타난다 | 자주 읽는 파일을 IA나 Glacier로 옮긴 규칙 | 한 해에 읽는 횟수를 세어 클래스를 다시 고른다 |
-| 전송 요금이 갑자기 늘었다 | 인터넷 다운로드, 다른 리전의 인스턴스, NAT gateway 경유 | 인스턴스를 버킷과 같은 리전에 두고 S3 gateway endpoint를 만든다 |
-| CloudWatch 요금이 늘어난다 | 줄마다 출력하는 도구 로그, 무기한 보관 | 출력량을 줄이고 로그 그룹마다 보관 기간을 정한다 |
+환자 데이터를 Bedrock에 입력하기 전에는 요청을 처리하는 위치를 확인한다. 「보건의료데이터 활용 가이드라인」은 진단 보조와 연구에 쓰는 LLM의 서버가 국내에 있어야 하고, 입력한 의료데이터가 저장되거나 학습에 쓰이지 않아야 한다고 정했다([보건복지부 2026, 84~85쪽](https://mohw.go.kr/board.es?act=view&bid=0027&list_no=1492668&mid=a10503010100&nPage=1&tag=)). 같은 가이드라인에 따르면 Bedrock 같은 클라우드 AI 서비스는 전용 가상 네트워크에 두고 외부망을 차단하며 서버가 국내에 있을 때 제한적으로 쓸 수 있고, 공공기관은 국가 망 보안체계(N2SF) 규정도 확인해야 한다(85쪽). Bedrock의 cross-Region inference는 서울 리전에서 보낸 요청도 다른 리전에서 처리할 수 있으므로([AWS 2026, Route model inference requests across AWS Regions with cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/cross-region-inference.html)) 쓰려는 모델이 서울 리전 안에서만 실행되는지 모델 문서에서 찾는다. 확인하기 전에는 공개 데이터로만 시험한다(21장). Bedrock을 켤 때는 조직에서 SCP를 켜고, 관리 계정에서 Bedrock의 모든 모델을 대상으로 AI cost budget을 만들고 요청 차단을 켠다. 이 예산은 하루 최대 세 번 갱신되는 월 예산과 달리 몇 분 안에 갱신되며([AWS 2026, Managing your costs with AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html)), 한도에 이르면 연구 계정의 새 Bedrock 요청을 막는다([AWS 2026, Blocking Amazon Bedrock usage with an AI cost budget](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-action-block-bedrock.html)). 이미 있는 연구실 서버는 이 일정 동안 계속 쓸 수 있다. 예를 들어 기관이 허용한 범위에서 민감한 원본의 1차 보관과 가벼운 전처리는 연구실 서버에서 하고, 많은 샘플의 병렬 분석과 공개 데이터의 활용과 결과 공유는 AWS에서 한다. 두 곳을 함께 쓸 때는 데이터 종류마다 보관할 곳, 계산할 곳, 결과를 저장할 곳을 한 줄씩 표로 적는다. 6개월이 지나면 그 표와 표 20-4의 완료 기준을 함께 보며 연구실 서버에서 옮길 작업을 다시 정한다.

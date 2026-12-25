@@ -6,11 +6,11 @@
 <title>답을 아는 시험 자료로 초안의 오류를 찾는 과정</title>
 </head>
 <body>
-<noscript><img src="ch14-known-answer.png" alt="시험용 VCF에서 사람이 센 값, 초안이 센 값, 고친 코드가 센 값의 비교" style="width:100%"></noscript>
+<noscript><img src="ch17-known-answer.png" alt="시험용 VCF에서 사람이 센 값, 초안이 센 값, 고친 코드가 센 값의 비교" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
- * 14장 `답을 아는 작은 시험 자료`.
+ * 17장 `답을 아는 작은 시험 자료`.
  *
  * 사람이 시험용 VCF 다섯 줄에서 희귀 변이를 세어 적는다. 초안이 같은 줄을 위에서 아래로 읽으며 수를
  * 더한다. 두 값이 다른 샘플에서 잘못 센 genotype을 찾고, 코드를 고친 뒤 다시 센다.
@@ -26,7 +26,7 @@
   const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
   const MONO = "ui-monospace, Menlo, Consolas, 'PyeojinGothic', 'Apple SD Gothic Neo', monospace"
 
-  /* ---- 표 14-1의 자료와 두 코드의 판정 ---- */
+  /* ---- 표 17-1의 자료와 두 코드의 판정 ---- */
 
   const MAX_AF = 0.001
   const SAMPLES = ['S1', 'S2', 'S3']

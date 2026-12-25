@@ -1,188 +1,247 @@
-# 6장. 대규모 작업 자동화 - Ansible, AWS Batch, Lambda
+# 6장. EC2에서 시작하는 실전 분석 환경
 
-한 번 돌리는 데 5분 걸리는 permutation test를 10,000번 반복하려면 코어 하나로 833시간, 약 35일이 걸린다. 단일 코어 서버 50대에 200번씩 나누어 주면 계산은 17시간 안에 끝난다. 그 대신 서버 50대에 R과 패키지를 설치하고 스크립트를 복사해야 한다. 사람이 하나씩 접속해 설정하면 어떤 서버에는 다른 버전이 설치되고 어떤 서버에는 파일이 빠진다. 계산이 시작된 뒤에는 멈춘 서버가 있는지, 10,000번 가운데 몇 번이 끝났는지, 어느 번호를 다시 실행해야 하는지 확인해야 한다. 결과 파일을 모으고 다음 분석을 시작하는 일도 사람이 해야 한다. 인스턴스 한 대로 한두 번 분석할 때는 손으로 해도 되던 일이지만, 같은 작업을 수백 번 넘게 반복하면 서버를 설정하고 실패를 확인하는 시간 때문에 분석이 늦어진다. AWS에서는 서버 설정을 Ansible에, 잡의 실행과 재시도를 AWS Batch에, 파일이 도착했을 때 다음 작업을 시작하는 일을 Lambda에 맡길 수 있다.
+전장 유전체 시퀀싱(whole-genome sequencing, WGS) 샘플 하나의 FASTQ가 S3 버킷에 도착했는데 연구실 서버는 다른 작업으로 가득 차 있다. EC2에서 서버를 하나 빌려 정렬을 돌리려면 인스턴스 유형, 운영체제, 네트워크, 권한, 디스크를 차례로 정한다. 이때 고른 값에 따라 실행 시간과 요금이 달라지고 분석을 마친 뒤 파일이 보존되는지도 달라진다. 메모리가 32 GiB인 서버에서 약 31 GB짜리 인덱스를 쓰는 aligner를 돌리면 다른 프로그램이 쓸 메모리가 거의 없다. 정렬한 BAM을 서버에 딸린 로컬 디스크에만 저장하고 서버를 중지하면 그 BAM은 지워진다. 서버를 종료할 때 EBS 볼륨이 함께 삭제되는지는 볼륨마다 있는 설정값이 정한다. 아래에서는 서울 리전에서 WGS 샘플 하나를 정렬하는 서버를 예로 들어 유형 선택, 생성, 접속, 디스크 사용, 종료를 순서대로 설명한다. 리전은 2장, 인스턴스 이름은 3장, IAM Role의 원리는 5장에 있고 여러 서버를 자동으로 늘리고 줄이는 방법은 7장과 8장에 있다.
 
 ---
 
-## 반복 실행에 필요한 세 가지 자동화
+## 분석별 인스턴스 선택
 
-반복 실행을 자동화하는 일은 구성 관리(configuration management), 배치 실행(batch execution), 이벤트 자동화(event automation)로 나눌 수 있다(표 6-1). 구성 관리는 여러 서버에 같은 프로그램과 같은 파일을 두는 일이다. 배치 실행은 많은 잡을 대기열에 넣고, 잡마다 계산 자원을 배정하고, 실패한 잡을 다시 실행하는 일이다. 이벤트 자동화는 파일이 S3에 올라오거나 잡의 상태가 바뀔 때 정해 둔 코드를 실행하는 일이다. Permutation test에서는 R과 스크립트를 서버에 설치하는 일이 구성 관리이고, 10,000번의 반복을 실행하며 실패한 번호를 다시 돌리는 일이 배치 실행이다. 입력 파일이 올라오면 잡을 제출하고 잡이 실패하면 알림을 보내는 일은 이벤트 자동화다. 세 도구 가운데 필요한 것만 쓴다. Batch를 쓰면 R과 패키지를 컨테이너 이미지에 한 번 넣어 두고 모든 잡에서 같은 이미지를 실행하므로 Ansible 없이도 환경이 같다. 어느 도구를 쓰든 입력과 결과는 S3에 둔다. 계산에 쓴 서버와 컨테이너는 작업이 끝나면 지우기 때문이다.
+인스턴스 유형은 사용할 도구의 메모리 사용량, 동시에 쓸 수 있는 코어 수, 임시 파일의 크기를 보고 고른다. 유형 이름에서 패밀리, 세대, 크기를 읽는 법은 3장에서 설명했다. 6세대 Intel 유형 가운데 `c6id.4xlarge`, `m6id.4xlarge`, `r6id.4xlarge`는 모두 16 vCPU와 950 GB NVMe 디스크 하나를 제공하며 메모리는 각각 32, 64, 128 GiB다 ([AWS 2026, Compute optimized instances](https://docs.aws.amazon.com/ec2/latest/instancetypes/co.html), [General purpose instances](https://docs.aws.amazon.com/ec2/latest/instancetypes/gp.html), [Memory optimized instances](https://docs.aws.amazon.com/ec2/latest/instancetypes/mo.html)). 약정 없이 쓴 시간만큼 내는 온디맨드 요금은 서울 리전에서 2026년 12월 기준으로 시간당 0.924, 1.1676, 1.4536달러다 ([AWS 2026, EC2 On-Demand pricing](https://aws.amazon.com/ec2/pricing/on-demand/)). 짧은 리드를 정렬하는 bwa-mem2는 사람 유전체의 인덱스 약 10 GB를 메모리에 올린다 ([bwa-mem2 2026, README](https://github.com/bwa-mem2/bwa-mem2)). 여기에 정방향과 역상보 서열을 염기마다 1바이트로 적은 참조 서열 파일도 통째로 올리며 길이가 약 3.1 Gb인 사람 유전체에서 그 크기는 약 6.2 GB다 ([bwa-mem2 2026, fastmap.cpp](https://github.com/bwa-mem2/bwa-mem2/blob/master/src/fastmap.cpp)). 정렬 결과를 좌표 순서로 바꾸는 `samtools sort`는 스레드마다 기본으로 768 MiB를 쓰므로 8스레드에는 6 GiB가 필요하다 ([samtools 2026, samtools sort](http://www.htslib.org/doc/samtools-sort.html)). 세 값을 더하면 약 21 GiB이고 bwa-mem2는 스레드마다 수백 MB에서 약 4 GB의 작업용 메모리를 더 쓴다 ([bwa-mem2 2020, issue 115](https://github.com/bwa-mem2/bwa-mem2/issues/115)). 같은 이슈에 보고된 실측에서는 사람 WGS 샘플 두 개가 12스레드에서 최대 55.35 GB와 58.65 GB를 썼다. 그림 6-1a에서 32 GiB인 `c6id.4xlarge`의 빈 메모리는 약 11 GiB이므로 실행 도중 메모리가 모자랄 수 있다. 아래 예에서는 64 GiB인 `m6id.4xlarge`에서 bwa-mem2를 12스레드로 돌린다. 58.65 GB에 `samtools sort`의 6 GiB를 더하면 약 61 GiB로 이 서버에서도 여유가 적으므로 메모리가 모자라면 스레드를 줄이거나 128 GiB인 `r6id.4xlarge`를 쓴다. RNA-seq aligner인 STAR의 사람 유전체 인덱스는 약 31 GB이고 ([STAR 2026, STAR manual](https://github.com/alexdobin/STAR/blob/master/doc/STARmanual.pdf)) 그림 6-1b에서 보듯이 32 GiB 서버의 메모리를 거의 다 차지한다. STAR의 README는 포유류 유전체에 32 GB의 메모리가 이상적이라고 안내하지만 ([STAR 2026, README](https://github.com/alexdobin/STAR)) 운영체제와 BAM 정렬에도 메모리가 필요하므로 STAR도 64 GiB인 `m6id.4xlarge`에서 먼저 시험한다. STAR는 x86-64 프로세서를 요구하므로 `c8gd`처럼 Arm 기반 Graviton을 쓰는 유형을 고르기 전에는 도구가 Arm을 지원하는지 확인한다.
 
-**표 6-1. Ansible, AWS Batch, Lambda가 하는 일.**
+![그림 6-1. 메모리 용량과 정렬 도구의 사용량](../assets/figures/ch06_fig01_memory-fit.png)
 
-| 도구 | 하는 일 | 오믹스 분석의 예 |
+**그림 6-1. 메모리 용량과 정렬 도구의 사용량.** 막대는 메모리 모듈이고 칩 하나가 4 GiB다. 세 유형은 vCPU 수와 로컬 디스크가 같고 메모리 용량만 다르다. (a) bwa-mem2가 올리는 사람 유전체의 인덱스와 참조 서열, `samtools sort` 8스레드가 쓰는 메모리. 스레드마다 bwa-mem2가 더 쓰는 작업용 메모리는 그리지 않았다. (b) STAR의 사람 유전체 인덱스가 쓰는 메모리. 도구 문서의 GB 값은 GiB로 바꾸었다. 운영체제와 입출력 버퍼도 메모리를 쓰므로 프로그램이 실제로 쓸 수 있는 빈칸은 그림보다 적다.
+
+표 6-1에 작업별로 처음 시험할 유형을 정리했다. Jupyter에서 작은 발현 행렬이나 QC 표를 다룰 때는 `m` 계열의 작은 크기로 시작하고 행렬을 메모리에 올렸을 때의 사용량을 보고 크기를 바꾼다. Permutation 검정은 반복을 코어마다 나누어 돌릴 수 있으므로 vCPU당 요금이 낮은 `c` 계열이 맞는다. 여러 샘플의 변이 표와 큰 annotation 표를 메모리에서 합치는 작업에는 vCPU당 메모리가 8 GiB인 `r` 계열을 시험한다. 임시 파일이 950 GB보다 커지면 로컬 디스크가 더 큰 `i` 계열을 고를 수 있으며 `i7ie.6xlarge`는 7,500 GB NVMe 디스크 두 개를 제공한다 ([AWS 2026, Storage optimized instances](https://docs.aws.amazon.com/ec2/latest/instancetypes/so.html)). `f` 계열에는 회로를 다시 구성할 수 있는 칩인 FPGA가 있으며 Illumina의 유전체 분석 프로그램 DRAGEN처럼 FPGA용으로 만든 프로그램만 이 칩을 쓴다. AWS가 AstraZeneca, Illumina와 함께 DRAGEN으로 WGS 샘플 6개를 분석한 시험에서 `f2.6xlarge`는 이전 세대인 `f1.4xlarge`보다 실행 시간이 최대 60% 짧고 비용이 최대 70% 낮았다 ([AWS 2026, Evaluating next-generation cloud compute for large-scale genomic processing](https://aws.amazon.com/blogs/hpc/evaluating-next-generation-cloud-compute-for-large-scale-genomic-processing/)). 이 시험은 FPGA 인스턴스 두 세대를 비교했고 CPU 인스턴스는 다루지 않았다. `hpc` 계열은 여러 서버가 계산 도중 계속 데이터를 주고받는 MPI 작업에 쓰며 샘플마다 따로 돌리는 정렬에는 필요하지 않다.
+
+**표 6-1. 작업별로 처음 시험할 인스턴스 유형.**
+
+| 작업 | 먼저 확인할 자원 | 처음 시험할 유형 |
 |---|---|---|
-| Ansible | 여러 서버에 같은 환경을 설치한다 | Permutation test를 실행할 EC2에 R, 패키지, 스크립트를 설치한다 |
-| AWS Batch | 잡을 대기열에 넣어 실행하고, 재시도와 용량 조절을 맡는다 | 샘플별 QC, Monte Carlo simulation, 컨테이너로 만든 정렬 단계를 실행한다 |
-| AWS Lambda | 이벤트가 생기면 짧은 코드를 실행한다 | S3에 올라온 파일을 검사하고, Batch 잡을 제출하고, 알림을 보낸다 |
+| Jupyter, 작은 QC 표 | 불러올 행렬의 크기 | `m8i.xlarge`(4 vCPU, 16 GiB) |
+| Permutation 검정 | 코어 수 | `c8i.4xlarge`(16 vCPU, 32 GiB) |
+| bwa-mem2 정렬과 `samtools sort` | 메모리 약 21 GiB와 스레드별 작업용 메모리, 임시 BAM | `m6id.4xlarge`(16 vCPU, 64 GiB, NVMe 950 GB) |
+| STAR로 사람 RNA-seq 정렬 | 인덱스 약 31 GB | `m6id.4xlarge`(16 vCPU, 64 GiB, NVMe 950 GB) |
+| 여러 샘플의 변이 표와 annotation 결합 | 한꺼번에 올릴 표의 크기 | `r6id.4xlarge`(16 vCPU, 128 GiB, NVMe 950 GB) |
+| 임시 파일이 950 GB를 넘는 sort | 로컬 디스크 용량 | `i7ie.6xlarge`(24 vCPU, 192 GiB, NVMe 7,500 GB 2개) |
+| DRAGEN | FPGA와 소프트웨어 라이선스 | `f2.6xlarge`(24 vCPU, 256 GiB, NVMe 940 GB) |
+
+첫 실행에서는 한 샘플의 리드 일부만 돌려 자원 사용량을 잰다. EC2는 CPU 사용률을 지표 수집 서비스인 CloudWatch에 기본으로 보내지만 메모리 사용량은 보내지 않는다. 메모리는 CloudWatch agent를 설치해 `mem_used_percent`로 모으거나 ([AWS 2026, Metrics collected by the CloudWatch agent](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/metrics-collected-by-CloudWatch-agent.html)) 서버에서 `free -h`로 확인한다. CloudWatch agent를 쓰려면 서버의 IAM Role에 관리형 정책 `CloudWatchAgentServerPolicy`를 더한다 ([AWS 2026, CloudWatch agent prerequisites](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/prerequisites.html)). 명령 앞에 `/usr/bin/time -v`를 쓰면 그 명령이 가장 많이 쓴 메모리가 `Maximum resident set size`에 나온다. 파이프로 이은 명령은 따로 재므로 bwa-mem2와 samtools 앞에 각각 쓴다. CPU 사용률이 100%에 가깝고 메모리에 여유가 있으면 vCPU가 더 많은 `c` 유형을 시험하고 메모리가 먼저 차면 `m`이나 `r`을 시험한다. CPU 사용률이 낮은데 실행이 느리면 `iostat -x 5`로 디스크를 기다리는 시간이 긴지 본다. `time`이나 `iostat`이 없으면 `sudo dnf install time sysstat`로 설치한다. 루트 볼륨이 EBS인 인스턴스는 중지한 뒤 유형을 바꾸어 다시 시작할 수 있다. 중지하면 instance store가 지워지므로 필요한 파일을 먼저 옮긴다. 새 유형은 기존 AMI와 프로세서 아키텍처가 같아야 하므로 x86 AMI로 만든 `m6id`를 Graviton 기반 `m8gd`로 바꿀 수는 없다 ([AWS 2026, Compatibility for changing the instance type](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/resize-limitations.html)).
 
 ---
 
-## Ansible을 이용한 서버 환경 구성
+## 첫 인스턴스의 구성과 생성
 
-Ansible은 서버가 갖추어야 할 상태를 YAML 파일인 playbook에 적고, 그 내용을 여러 서버에 똑같이 적용하는 도구다 ([Ansible 2026, Introduction to Ansible](https://docs.ansible.com/ansible/latest/getting_started/introduction.html)). 관리할 서버에 전용 프로그램을 설치할 필요가 없고 SSH로 접속해 작업한다. Playbook에는 작업(task)을 실행할 순서대로 적으며, 작업마다 패키지 설치나 파일 복사 같은 일을 하는 module을 하나씩 부른다. Ansible은 한 작업을 모든 서버에서 마친 뒤 다음 작업으로 넘어간다. 대부분의 module은 서버가 이미 적어 둔 상태인지 먼저 확인하고, 같으면 아무것도 바꾸지 않는다 ([Ansible 2026, Ansible playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_intro.html)). 그림 6-1(a)는 사람이 하나씩 설정한 서버 네 대다. R이나 분석 폴더, 스크립트가 없는 서버도 있고 옛 스크립트가 들어 있는 서버도 있다. 여기에 playbook을 실행하면 서버마다 부족한 항목만 바뀌어 네 대가 같은 상태가 된다(그림 6-1(b)). 서버를 몇 대 더 만든 뒤 같은 playbook을 다시 실행해도 이미 설정한 서버는 그대로이고 새 서버만 바뀐다.
+그림 6-2는 WGS 샘플 하나를 정렬하는 서버와 그 서버에 연결되는 자원이다. 인스턴스는 한 가용 영역에 있는 서브넷에서 실행되고 서브넷은 VPC라는 계정 전용 가상 네트워크에 속한다. 서버는 입력 FASTQ가 있는 S3 버킷과 같은 리전에 만든다. 같은 리전의 S3와 EC2 사이에서는 데이터 전송 요금이 없고 다른 리전의 버킷에서 읽으면 GB마다 전송 요금이 붙는다 ([AWS 2026, Amazon S3 pricing](https://aws.amazon.com/s3/pricing/)). 기본으로 만드는 EBS 볼륨은 같은 가용 영역에 있는 인스턴스에만 연결되므로 보관해 둔 볼륨을 다시 쓰려면 새 서버도 그 가용 영역에 만들어야 한다. 보안 그룹은 인스턴스로 들어오고 나가는 연결을 거르며 IAM Role은 서버에서 실행한 명령이 S3 버킷에 접근하도록 허용한다. 서브넷에서 나가는 트래픽의 경로는 라우팅 테이블에 적으며 VPC를 인터넷에 연결하는 장치가 인터넷 게이트웨이다. 퍼블릭 서브넷에는 인터넷 게이트웨이로 가는 경로가 있고 프라이빗 서브넷에는 그 경로가 없어 그 안의 서버는 NAT 게이트웨이를 거쳐 인터넷으로 나간다. 라우팅 테이블에 S3 gateway endpoint를 연결하면 두 게이트웨이를 거치지 않고 같은 리전의 S3에 접근하며 추가 요금이 없다 ([AWS 2026, Gateway endpoints for Amazon S3](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html)). 프라이빗 서브넷의 서버가 NAT 게이트웨이를 거쳐 FASTQ를 받으면 처리한 GB마다 요금이 붙으므로 큰 파일을 옮기기 전에 endpoint가 있는지 확인한다. 처음 만들 때는 계정에 기본으로 있는 VPC와 서브넷을 써도 된다.
 
-![사람이 설정해 상태가 서로 다른 서버 네 대와 playbook을 실행해 상태가 같아진 서버 네 대](../assets/figures/ch06_fig01_ansible-playbook.png)
+![그림 6-2. WGS 정렬용 EC2 서버와 연결된 자원](../assets/figures/ch06_fig02_ec2-environment.png)
 
-**그림 6-1. Playbook을 이용한 서버 환경의 통일.** (a) 사람이 하나씩 설정한 서버 네 대. R이 없는 서버, 분석 폴더와 스크립트가 없는 서버, 옛 스크립트가 들어 있는 서버가 섞여 있다. (b) 같은 서버에 playbook을 실행한 결과. `changed`는 Ansible이 바꾼 항목이고 `ok`는 이미 맞아서 그대로 둔 항목이다. 서버의 상태와 스크립트 버전은 가상의 예다.
+**그림 6-2. WGS 정렬용 EC2 서버와 연결된 자원.** 초록 화살표는 파일의 이동이고 번호는 순서다. 검은 화살표는 접속과 디스크 연결, 빨간 선은 막힌 연결이다. (1) S3 입력 버킷의 FASTQ를 gateway endpoint를 거쳐 instance store로 복사한다. (2) 정렬한 BAM을 데이터 EBS 볼륨에 저장한다. (3) 완성된 BAM을 결과 버킷으로 복사한다. 서버의 SSM Agent가 먼저 밖으로 HTTPS 연결을 열기 때문에 연구자는 인바운드 규칙 없이 Session Manager로 접속한다. 인바운드 규칙이 없는 보안 그룹은 인터넷에서 들어오는 SSH 연결을 막으며 연구자의 컴퓨터에서 보낸 SSH도 막힌다. S3에 보내는 요청은 서버가 먼저 시작하므로 그 응답은 인바운드 규칙 없이 들어온다. IAM Role은 서버에 두 버킷과 Session Manager를 쓸 권한을 준다. 메모리에 칠한 칸은 그림 6-1a의 사용량이며 파랑은 유전체 인덱스, 회색은 참조 서열, 초록은 `samtools sort`다. BAM 안의 회색 막대는 참조 서열이고 파란 막대는 정렬된 리드다. 인터넷 게이트웨이는 그리지 않았고 가용 영역, 버킷 이름, 리드 서열은 가상의 예다.
 
-아래의 두 파일은 permutation test용 Ubuntu 서버에 R과 분석 스크립트를 설치한다. 첫 파일은 작업할 서버를 찾는 inventory다. `amazon.aws.aws_ec2` plugin은 태그와 리전으로 EC2 인스턴스를 검색하므로 서버의 주소를 손으로 적지 않아도 된다 ([Ansible 2026, amazon.aws.aws_ec2 inventory](https://docs.ansible.com/ansible/latest/collections/amazon/aws/aws_ec2_inventory.html)). 파일 이름은 `aws_ec2.yml`로 끝나야 하고, 명령을 실행하는 컴퓨터에는 `amazon.aws` collection(module과 plugin의 묶음)과 Python 패키지 `boto3`, `botocore`가 있어야 한다. EC2를 조회할 수 있는 AWS 자격 증명도 설정하고, 서버에 접속할 SSH 키는 `--private-key`로 지정한다. 둘째 파일이 playbook이고, `permute.R`은 이 파일과 같은 폴더에 둔다. `state: present`는 R이 설치되어 있는지만 확인하고 버전은 비교하지 않는다. 모든 서버에 같은 버전을 설치하려면 `r-base=버전`과 R 본체인 `r-base-core=버전`을 함께 적고, R 패키지를 설치하는 작업은 따로 더한다 ([Ansible 2026, ansible.builtin.apt module](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/apt_module.html)). 리전과 태그, 파일 이름은 자기 환경에 맞게 바꾼다.
+아래 명령은 AWS CLI를 설치하고 로그인한 자기 컴퓨터나 콘솔에 로그인한 브라우저에서 여는 AWS CloudShell에서 실행한다 ([AWS 2026, Installing the AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), [What is AWS CloudShell](https://docs.aws.amazon.com/cloudshell/latest/userguide/welcome.html)). 서버를 만들기 전에 정할 값은 AMI, 인스턴스 유형, 보안 그룹, Role, 디스크다. 보안 그룹과 Role은 다음 절의 설명대로 먼저 만들어 둔다. 명령을 실행하는 사용자에게 `iam:PassRole` 권한이 없으면 Role을 지정한 요청이 거절되므로 계정 관리자에게 확인한다 ([AWS 2026, Grant a user permissions to pass a role to an AWS service](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_passrole.html)). 계정에는 한 리전에서 동시에 실행할 수 있는 vCPU 수의 한도인 quota도 있다. 표준 유형(A, C, D, H, I, M, R, T, Z)의 온디맨드 quota는 기본으로 모두 합해 5 vCPU이고 F 유형은 0이므로 16 vCPU인 `m6id.4xlarge`를 만들기 전에 Service Quotas 콘솔에서 값을 확인하고 모자라면 늘려 달라고 신청한다 ([AWS 2026, Amazon EC2 On-Demand Instances](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-on-demand-instances.html)). 뒤에서 bwa-mem2의 인덱스를 만들 때는 16 vCPU인 `r6id.4xlarge`도 쓴다. 두 서버를 동시에 켜려면 32 vCPU가 필요하고 quota가 16 vCPU이면 인덱스 서버의 작업을 마치고 종료한 뒤에 정렬 서버를 만든다. 새 계정을 만들 때 Free plan을 골랐다면 쓸 수 있는 인스턴스 유형부터 확인한다 ([AWS 2026, Choosing an AWS Free Tier plan](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html)). Quota를 여러 작업에 나누어 쓰는 방법은 8장에 있다. AMI는 운영체제와 기본 프로그램이 들어 있는 이미지이며 Amazon Linux 2023의 최신 AMI는 Systems Manager의 공개 파라미터로 지정할 수 있다 ([AWS 2026, AL2023 on Amazon EC2](https://docs.aws.amazon.com/linux/al2023/ug/ec2.html)). 루트 볼륨에는 운영체제를 두고 분석 프로그램과 결과는 따로 만든 데이터 볼륨에 둔다. AWS도 운영체제용과 데이터용 EBS 볼륨을 나누고 데이터 볼륨은 인스턴스를 종료한 뒤에도 보존되게 설정하라고 권한다 ([AWS 2026, Best practices for Amazon EC2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-best-practices.html)). 명령을 실행할 폴더에 저장하는 `mapping.json`은 500 GiB짜리 gp3 데이터 볼륨을 만들어 암호화하고 `DeleteOnTermination`을 `false`로 지정한다. 콘솔에서 만들 때는 인스턴스 시작 화면의 스토리지 설정에서 같은 값을 고른다. `m6id`가 서울 리전의 어느 가용 영역에 있는지는 첫 명령으로 확인한다. 2026년 12월 서울 리전의 요금표에는 `m6id`가 있고 8세대인 `m8id`는 없다. 명령에 쓴 보안 그룹, instance profile, 버킷의 이름과 ID는 모두 가상의 값이다.
 
-```yaml
-# lab.aws_ec2.yml
-plugin: amazon.aws.aws_ec2
-regions:
-  - ap-northeast-2
-filters:
-  tag:Project: permutation
-  instance-state-name: running
-```
-
-```yaml
-# permutation.yml
-- name: Permutation 서버 설정
-  hosts: all
-  remote_user: ubuntu
-  become: true
-  tasks:
-    - name: R 설치
-      ansible.builtin.apt:
-        name: r-base
-        state: present
-        update_cache: true
-    - name: 분석 폴더 생성
-      ansible.builtin.file:
-        path: /opt/permutation
-        state: directory
-        owner: ubuntu
-        mode: "0755"
-    - name: 분석 스크립트 복사
-      ansible.builtin.copy:
-        src: permute.R
-        dest: /opt/permutation/permute.R
-        mode: "0755"
+```json
+[
+  {
+    "DeviceName": "/dev/sdf",
+    "Ebs": {
+      "VolumeSize": 500,
+      "VolumeType": "gp3",
+      "Encrypted": true,
+      "DeleteOnTermination": false
+    }
+  }
+]
 ```
 
 ```bash
-ansible-playbook -i lab.aws_ec2.yml --private-key ~/.ssh/lab-key.pem permutation.yml
+aws ec2 describe-instance-type-offerings --region ap-northeast-2 \
+  --location-type availability-zone \
+  --filters Name=instance-type,Values=m6id.4xlarge
+
+aws ec2 run-instances --region ap-northeast-2 \
+  --image-id resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
+  --instance-type m6id.4xlarge \
+  --security-group-ids sg-0123456789abcdef0 \
+  --iam-instance-profile Name=wgs-align-role \
+  --block-device-mappings file://mapping.json \
+  --metadata-options HttpTokens=required \
+  --tag-specifications \
+    'ResourceType=instance,Tags=[{Key=Name,Value=wgs-align},{Key=Owner,Value=kim}]' \
+    'ResourceType=volume,Tags=[{Key=Project,Value=wgs-align},{Key=Owner,Value=kim}]'
 ```
 
-Ansible은 기본 설정에서 한 번에 서버 5대씩 작업하므로 서버가 50대면 `-f 30`처럼 동시에 작업할 수를 늘린다 ([Ansible 2026, Controlling playbook execution](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_strategies.html)). 어떤 서버에서 작업이 실패하면 그 서버는 나머지 작업에서 빠지고, 마지막에 서버별로 성공과 실패의 수가 나온다. 같은 방법으로 환경 변수를 설정하고, 참조 유전체를 내려받고, 서버마다 맡을 반복 번호를 나누고, 로그를 모을 위치를 정할 수 있다. 버전까지 적은 playbook을 Git에 넣어 두면 무엇을 어떤 순서로 설치했는지 기록되므로, 몇 달 뒤에 같은 분석을 다시 하거나 다른 학생이 이어받을 때 저장소에 그 버전이 있는 동안에는 같은 서버를 다시 만들 수 있다. EC2 인스턴스를 만드는 일도 Ansible로 할 수 있다. `amazon.aws.ec2_instance`는 On-Demand 인스턴스를 만들고, Spot Instance를 만들 때는 `amazon.aws.ec2_spot_instance`를 쓴다 ([Ansible 2026, amazon.aws.ec2_instance module](https://docs.ansible.com/ansible/latest/collections/amazon/aws/ec2_instance_module.html)). 다만 Ansible은 playbook 실행이 끝나면 서버를 지켜보지 않는다. 계산 도중 멈춘 잡을 다시 실행하고, 대기 중인 잡의 수에 맞춰 서버를 늘리거나 줄이고, 수천 개 잡의 상태를 추적하는 일은 AWS Batch로 한다.
+서브넷을 지정하지 않으면 기본 VPC의 서브넷에 인스턴스가 만들어지고 가용 영역을 직접 정하려면 그 영역에 있는 서브넷의 ID를 `--subnet-id`에 적는다. `mapping.json`에 루트 볼륨을 적지 않았으므로 루트 볼륨은 AMI에 정해진 크기와 삭제 설정을 따른다. `/dev/sdf`는 요청할 때 쓰는 이름이고 서버 안에서는 `/dev/nvme1n1` 같은 이름으로 나타난다. 인스턴스 메타데이터는 서버 안에서만 읽을 수 있는 인스턴스 정보이며 Role의 임시 자격 증명도 여기에서 받는다. `--metadata-options`의 `HttpTokens=required`는 메타데이터를 세션 토큰이 필요한 IMDSv2 방식으로만 읽게 한다. 태그에 소유자와 과제 이름을 적어 두면 나중에 누가 만든 서버와 볼륨인지 찾을 수 있다. 같은 명령에 `--dry-run`을 넣으면 인스턴스를 만들지 않고 권한만 검사하며 권한이 있으면 `DryRunOperation`, 없으면 `UnauthorizedOperation`이라는 오류 메시지가 나온다. 명령이 성공하면 `i-`로 시작하는 인스턴스 ID가 출력되고 접속하거나 중지할 때 이 ID를 쓴다. 인스턴스 상태가 `running`이 된 때부터 유형에 정해진 요금이 초 단위로 붙고 시작할 때마다 최소 1분의 요금을 낸다.
 
 ---
 
-## AWS Batch의 구성 요소와 잡 실행
+## 접속 경로와 권한
 
-AWS Batch는 컨테이너로 만든 잡을 대기열에 받아 계산 자원을 배정하고 실행하는 관리형 서비스다 ([AWS 2026, What is AWS Batch?](https://docs.aws.amazon.com/batch/latest/userguide/what-is-batch.html)). 사용자는 잡 정의(job definition), 잡 대기열(job queue), 컴퓨팅 환경(compute environment)을 만들어 두고 잡(job)을 제출한다(그림 6-2). 잡 정의에는 컨테이너 이미지, 실행할 명령, 필요한 vCPU와 메모리, 잡이 S3를 읽고 쓸 때 사용할 IAM Role을 적는다. 잡 대기열은 제출한 잡이 자원을 배정받을 때까지 기다리는 곳이다. 대기열 하나에 컴퓨팅 환경을 세 개까지 순서를 정해 연결할 수 있고, 따로 정하지 않으면 먼저 제출한 잡부터 실행한다. 급한 잡을 넣는 대기열에는 높은 우선순위를 줄 수 있다 ([AWS 2026, Components of AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/batch_components.html); [AWS 2026, AWS Batch service quotas](https://docs.aws.amazon.com/batch/latest/userguide/service_limits.html)). 컴퓨팅 환경에는 On-Demand와 Spot 가운데 무엇을 쓸지, 어떤 인스턴스 타입을 허용할지, vCPU를 최소 몇 개에서 최대 몇 개까지 쓸지 적는다. EC2 인스턴스 외에 서버를 직접 관리하지 않고 컨테이너를 실행하는 AWS Fargate와 Amazon ECS Managed Instances에서도 잡을 실행할 수 있다. Batch 자체에는 추가 요금이 없고 잡을 실행하는 데 쓴 EC2 같은 자원의 요금만 낸다 ([AWS 2026, AWS Batch pricing](https://aws.amazon.com/batch/pricing/)).
+AWS는 22번 포트의 인바운드를 막고 서버에 직접 들어가 명령을 실행해야 할 때는 Session Manager를 쓰라고 권한다 ([AWS 2026, SEC06-BP03 Reduce manual management and interactive access](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/sec_protect_compute_reduce_manual_management.html)). Session Manager는 AWS Systems Manager의 기능으로, 서버에 설치된 SSM Agent가 AWS로 연결을 열고 그 연결로 셸의 입력과 출력을 주고받는다. 이 방식에는 인바운드 규칙과 키 페어가 필요하지 않다. 서버의 Role에 관리형 정책 `AmazonSSMManagedInstanceCore`를 연결하고 서버에서 Systems Manager의 엔드포인트로 나가는 HTTPS(443번 포트) 연결을 허용한다 ([AWS 2026, Session Manager prerequisites](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-prerequisites.html)). Amazon Linux 2023의 표준 AMI에는 SSM Agent가 들어 있다. 접속하는 사람의 IAM 권한에는 `ssm:StartSession`이 필요하고 터미널에서 접속하려면 AWS CLI와 Session Manager plugin을 자기 컴퓨터에 설치한다. 아래의 첫 명령은 서버의 셸을 연다. 두 번째 명령은 서버의 8888번 포트를 자기 컴퓨터의 8888번 포트로 전달하므로 보안 그룹에서 포트를 열지 않고도 브라우저에서 `http://localhost:8888`로 Jupyter를 쓸 수 있다. 세션은 기본으로 20분 동안 입력이 없으면 끊기므로 ([AWS 2026, Specify an idle session timeout value](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-preferences-timeout.html)) 몇 시간 걸리는 정렬은 접속이 끊겨도 계속 실행되도록 `tmux`나 `screen` 안에서 시작한다. Amazon Linux 2023의 표준 AMI에는 `screen`이 들어 있고 `tmux`는 `sudo dnf install tmux`로 설치한다. 셸 세션의 내용은 CloudWatch Logs나 S3에 기록하도록 설정할 수 있으며 포트 포워딩과 SSH로 연결한 세션의 내용은 기록되지 않는다.
 
-![잡 정의와 잡 대기열, 컴퓨팅 환경을 거쳐 컨테이너가 실행되고 결과가 S3에 저장되는 AWS Batch의 구성](../assets/figures/ch06_fig02_batch-components.png)
+```bash
+aws ssm start-session --region ap-northeast-2 --target i-0123456789abcdef0
 
-**그림 6-2. AWS Batch의 구성 요소.** (a) 잡 정의에는 컨테이너 이미지, 명령, vCPU와 메모리, IAM Role을 적고, 잡을 제출하는 명령에서 잡 정의와 대기열의 이름을 지정한다. (b) 제출한 잡은 잡 대기열에서 순서를 기다린다. (c) 컴퓨팅 환경의 인스턴스에서 vCPU가 비면 Batch가 다음 잡의 컨테이너를 실행한다. 결과 파일은 잡이 S3에 저장하고, 화면에 출력한 내용은 CloudWatch Logs에 저장된다. 이름과 수치는 가상의 예다.
+aws ssm start-session --region ap-northeast-2 --target i-0123456789abcdef0 \
+  --document-name AWS-StartPortForwardingSession \
+  --parameters '{"portNumber":["8888"],"localPortNumber":["8888"]}'
+```
 
-Batch가 관리하는 컴퓨팅 환경에서는 대기열의 잡에 필요한 만큼 vCPU 수가 최솟값과 최댓값 사이에서 늘고 줄어든다 ([AWS 2026, ComputeResource](https://docs.aws.amazon.com/batch/latest/APIReference/API_ComputeResource.html)). 최솟값을 0으로 정하면 실행할 잡이 없을 때 인스턴스를 모두 종료할 수 있다. 제출한 잡은 `SUBMITTED` 상태가 되고, 먼저 끝나야 할 다른 잡이 있으면 `PENDING`에서 기다린다. 실행할 조건이 되면 `RUNNABLE`로 바뀌고, 자원을 배정받으면 `STARTING`에서 컨테이너 이미지를 내려받은 뒤 `RUNNING`으로 넘어간다 ([AWS 2026, Job states](https://docs.aws.amazon.com/batch/latest/userguide/job_states.html)). 프로그램의 종료 코드가 0이면 `SUCCEEDED`, 0이 아니면 재시도 횟수가 남은 잡은 `RUNNABLE`로 돌아가고, 남지 않은 잡은 `FAILED`가 된다. 기본 설정에서는 재시도 없이 한 번만 실행한다. 애니메이션 6-1에서는 vCPU를 1개씩 쓰는 잡 40개를 최대 16 vCPU인 컴퓨팅 환경에 제출한다. vCPU가 4개인 인스턴스가 네 대까지 늘어난 뒤에는 나머지 잡이 `RUNNABLE`에서 기다리다가 vCPU가 빌 때마다 하나씩 실행되고, 대기열이 비면 인스턴스가 차례로 종료된다. 최댓값보다 많은 vCPU가 필요할 만큼 잡을 제출하면 동시에 쓰는 vCPU 수와 시간당 비용은 최댓값 부근에서 멈추고, 끝나는 시각이 늦어진다. 총비용은 잡의 수와 실행 시간에 따라 늘어난다. 인스턴스를 고르는 방식에 따라 vCPU 수가 최댓값을 인스턴스 한 대만큼 넘을 때도 있다. 잡이 오래 `RUNNABLE`에 머물면 컴퓨팅 환경의 최댓값, 허용한 인스턴스 타입, 계정에 허용된 vCPU 한도(quota)를 차례로 확인한다.
+SSH로 접속하려면 키 페어와 22번 포트의 인바운드 규칙이 필요하다. 키 페어는 인스턴스에 저장되는 공개 키와 사용자가 보관하는 개인 키로 이루어진다. 개인 키 파일을 가진 사람은 누구나 그 서버에 접속할 수 있고 AWS는 개인 키의 사본을 보관하지 않는다 ([AWS 2026, Amazon EC2 key pairs](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-key-pairs.html)). 연구실 구성원이 키 파일 하나를 함께 쓰면 누가 접속했는지 구분할 수 없으므로 사람마다 다른 키를 쓴다. 표 6-2의 EC2 Instance Connect는 키 페어를 따로 보관하지 않고 IAM 권한으로 접속하는 방법이지만 인바운드 규칙은 필요하다. 콘솔에서 Instance Connect를 쓸 때는 AWS가 관리하는 이 서비스의 IP 주소 범위 목록(prefix list)에서 오는 SSH를 허용한다 ([AWS 2026, Prerequisites for EC2 Instance Connect](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-connect-prerequisites.html)). 콘솔에서 인스턴스를 만들면서 새 보안 그룹을 함께 만들면 모든 IP에서 오는 SSH를 허용하는 규칙이 들어가므로 연구실이나 자기 컴퓨터의 IP 주소로 범위를 줄인다 ([AWS 2026, Amazon EC2 instance configuration parameters](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-launch-parameters.html)). 보안 그룹은 서브넷과 같은 VPC에 만들며 인스턴스와 따로 만들면 인바운드 규칙은 없고 모든 아웃바운드가 허용된 상태로 시작한다. Session Manager만 쓰는 서버는 이 상태를 그대로 쓴다. 보안 그룹은 연결 상태를 기억하므로 서버가 먼저 보낸 요청의 응답은 인바운드 규칙이 없어도 들어온다. 그래서 인바운드 규칙이 없는 서버에서도 S3의 파일을 내려받고 패키지를 설치할 수 있다.
 
-<iframe src="../assets/animations/ch06-batch-queue-scaling.html" title="대기열의 잡 수에 따라 인스턴스가 늘고 줄어드는 AWS Batch" loading="lazy" style="display:block;width:100%;height:515px;margin:1.5em 0 1em;border:0">
+**표 6-2. Linux 인스턴스에 접속하는 방법.**
 
-![대기열의 잡 수에 따라 인스턴스가 늘고 줄어드는 AWS Batch](../assets/animations/ch06-batch-queue-scaling.png)
+| 방법 | 인바운드 규칙 | 키 페어 | 필요한 권한과 프로그램 |
+|---|---|---|---|
+| Session Manager | 필요 없음 | 필요 없음 | 사용자의 IAM 권한, 인스턴스의 Role, SSM Agent |
+| EC2 Instance Connect | 필요 | 필요 없음 | 사용자의 IAM 권한, 인스턴스의 Instance Connect 패키지 |
+| SSH 클라이언트 | 필요 | 필요 | 자기 컴퓨터의 SSH 클라이언트와 개인 키 |
+
+서버 안에서 실행한 명령이 S3에 접근할 때는 IAM Role의 권한을 쓴다. Role은 instance profile에 담아 인스턴스에 연결하며 인스턴스 하나에 Role 하나를 연결할 수 있다 ([AWS 2026, IAM roles for Amazon EC2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/iam-roles-for-amazon-ec2.html)). Role은 IAM 콘솔의 `Create role`에서 `AWS service`와 `EC2`를 골라 만든다. 콘솔에서 만들면 같은 이름의 instance profile이 함께 생기고 AWS CLI로 만들 때는 instance profile을 따로 만든다. 정렬 서버의 Role에는 `AmazonSSMManagedInstanceCore`에 더해 두 버킷의 권한만 준다. 입력 버킷 `my-input-bucket`에는 `s3:ListBucket`과 `s3:GetObject`, 결과 버킷 `my-output-bucket`에는 `s3:ListBucket`과 `s3:PutObject`를 허용한다. 정책의 `Resource`에는 `s3:ListBucket`이면 버킷 ARN인 `arn:aws:s3:::my-input-bucket`을, 객체를 읽고 쓰는 권한이면 뒤에 `/*`를 더한 `arn:aws:s3:::my-input-bucket/*`를 적는다 ([AWS 2026, Examples of Amazon S3 bucket and user policies](https://docs.aws.amazon.com/AmazonS3/latest/userguide/example-policies-s3.html)). `s3:ListBucket`이 없으면 `aws s3 sync`와 `aws s3 ls`가 버킷의 객체 목록을 읽지 못한다 ([AWS 2026, ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)). AWS CLI와 SDK는 Role의 임시 자격 증명을 인스턴스 메타데이터에서 받아 쓰고 이 값은 만료되기 전에 자동으로 바뀐다. 서버에서 `aws sts get-caller-identity`를 실행하면 현재 어떤 Role로 요청을 보내는지 확인할 수 있다. 액세스 키를 노트북이나 설정 파일에 저장하면 파일을 복사한 사람도 같은 권한을 쓰게 되므로 서버에는 키를 두지 않는다. Role은 인스턴스를 실행한 뒤에도 연결하거나 바꿀 수 있어 권한이 빠졌을 때는 서버를 유지한 채 Role만 고친다. 임시 자격 증명이 발급되는 과정과 최소 권한 원칙은 5장에서 설명했다.
+
+---
+
+## EBS와 instance store의 운용
+
+EC2 서버에서 쓰는 디스크는 EBS 볼륨과 instance store로 나뉜다. EBS 볼륨은 네트워크로 연결되는 블록 스토리지이고 기본으로 만든 볼륨은 인스턴스에서 분리해 같은 가용 영역의 다른 인스턴스에 연결할 수 있다. Instance store는 인스턴스가 실행되는 호스트 컴퓨터에 물리적으로 연결된 디스크다 ([AWS 2026, Instance store temporary block storage](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/InstanceStorage.html)). `m6id.4xlarge`의 950 GB NVMe 디스크가 여기에 들며 요금은 인스턴스 요금에 포함되어 있다. Instance store 볼륨은 인스턴스를 만들 때만 연결되고 떼어 다른 인스턴스로 옮길 수 없다. 재부팅하면 데이터가 유지되지만 인스턴스를 중지하거나 종료하면 모든 블록이 지워지고 디스크가 고장 나도 데이터를 잃는다 ([AWS 2026, Data persistence for instance store volumes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-store-lifetime.html)). 이 때문에 표 6-3처럼 다시 만들 수 있는 파일만 instance store에 둔다. S3에서 복사한 FASTQ와 `samtools sort`의 임시 BAM이 그런 파일이다. 작업 중인 결과와 설치한 프로그램은 EBS에 두고 원본과 완성된 결과는 여러 서버에서 읽을 수 있는 S3에 보관한다.
+
+**표 6-3. 정렬 작업에서 파일을 두는 위치.**
+
+| 파일 | 위치 | 이유 |
+|---|---|---|
+| 원본 FASTQ, 완성된 BAM, CRAM, VCF | S3 | 인스턴스와 관계없이 보관하고 여러 서버에서 읽는다 |
+| 복사한 FASTQ, sort 임시 BAM | Instance store | 읽고 쓰는 양이 많고 지워져도 다시 만들 수 있다 |
+| 참조 유전체 인덱스, conda 환경, 쓰고 있는 BAM | 데이터 EBS 볼륨 | 서버를 중지해도 유지된다 |
+| 운영체제 | 루트 EBS 볼륨 | 부팅에 필요하다 |
+
+EBS 볼륨을 만들 때는 종류, 크기, 처리량을 정한다. 범용 SSD인 `gp3`의 저장 요금에는 초당 읽기와 쓰기 횟수인 IOPS 3,000과 초당 125 MiB의 처리량이 포함되어 있고 더 필요하면 요금을 내고 따로 늘린다 ([AWS 2026, General Purpose SSD volumes](https://docs.aws.amazon.com/ebs/latest/userguide/general-purpose.html)). 초당 125 MiB로 100 GiB 파일을 처음부터 끝까지 읽으면 약 14분이 걸린다. 정렬처럼 큰 파일을 이어서 읽는 작업이 디스크를 기다린다면 IOPS보다 처리량을 먼저 늘린다. 인스턴스가 EBS와 주고받을 수 있는 속도에도 한도가 있으며 `m6id.4xlarge`가 계속 낼 수 있는 처리량은 초당 625 MB다 ([AWS 2026, General purpose instances](https://docs.aws.amazon.com/ec2/latest/instancetypes/gp.html)). `gp3a`는 만든 크기와 관계없이 실제로 저장한 양에 요금을 매기는 종류로, IOPS와 처리량의 요금은 따로 낸다. AWS는 250 GiB보다 작은 볼륨에는 `gp3`를, 1.5 TiB보다 크거나 빈 공간이 보통 250 GiB보다 많은 볼륨에는 `gp3a`를 권한다 ([AWS 2026, General Purpose SSD volumes](https://docs.aws.amazon.com/ebs/latest/userguide/general-purpose.html)). 사용 중인 볼륨의 크기는 늘릴 수 있지만 줄일 수는 없으며 늘린 뒤에는 `sudo xfs_growfs /data`로 파일시스템도 늘린다 ([AWS 2026, Amazon EBS Elastic Volumes](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-modify-volume.html)). 처음에는 작게 만들고 부족할 때 늘리면 쓰지 않는 용량에 요금을 내는 일을 줄일 수 있다.
+
+새 볼륨과 instance store는 파일시스템을 만들고 마운트해야 쓸 수 있다. 서버 안의 NVMe 장치 이름은 볼륨을 요청할 때 적은 이름이나 순서와 다를 수 있으므로 `lsblk`의 크기와 일련번호로 구분한다 ([AWS 2026, EBS volumes and NVMe](https://docs.aws.amazon.com/ebs/latest/userguide/nvme-ebs-volumes.html)). EBS 볼륨의 `SERIAL` 열에는 볼륨 ID가 붙임표 없이 `vol0123456789abcdef0`처럼 나온다. `mkfs`는 장치에 있던 데이터를 지우므로 전에 쓰던 EBS 볼륨을 다시 연결했을 때는 실행하지 않고 바로 마운트한다. `FSTYPE` 열이 비어 있으면 아직 파일시스템이 없는 장치다. `lsblk`는 크기를 GiB 단위로 나타낸다. EBS 볼륨의 `VolumeSize`도 GiB 단위이므로 500으로 만든 볼륨은 500G로 나오고 950 GB instance store는 약 885G로 나온다. 아래의 첫 명령으로 장치 이름을 확인하고 둘째 블록의 `DATA`와 `SCRATCH`를 그 이름으로 바꾼 뒤 실행한다. `/data`는 EBS 볼륨이고 `/scratch`는 instance store다. 두 이름이 뒤바뀌면 결과가 instance store에 저장되어 중지할 때 지워지므로 마지막의 `df -h`에서 두 폴더의 크기를 확인한다. 서버를 다시 시작한 뒤에도 `/data`가 마운트되게 하려면 장치 이름보다 안정적인 UUID를 `/etc/fstab`에 적고 `nofail` 옵션을 넣는다. `nofail`이 있으면 볼륨을 찾지 못해도 부팅이 계속된다. `/scratch`는 서버를 중지할 때마다 지워져 파일시스템부터 새로 만들어야 하므로 `/etc/fstab`에 적지 않는다.
+
+```bash
+lsblk -o NAME,SIZE,SERIAL,FSTYPE,MOUNTPOINT
+```
+
+```bash
+# lsblk에서 확인한 장치 이름으로 바꾼다
+DATA=/dev/nvme1n1
+SCRATCH=/dev/nvme2n1
+
+sudo mkfs -t xfs "$DATA"
+sudo mkfs -t xfs "$SCRATCH"
+sudo mkdir -p /data /scratch
+sudo mount "$DATA" /data
+sudo mount "$SCRATCH" /scratch
+sudo chown "$(id -un)" /data /scratch
+
+echo "UUID=$(sudo blkid -s UUID -o value "$DATA") /data xfs defaults,nofail 0 2" | sudo tee -a /etc/fstab
+df -h /data /scratch
+```
+
+정렬을 시작하기 전에 bwa-mem2와 samtools를 설치하고 참조 유전체의 인덱스를 만든다. 두 프로그램은 conda의 Bioconda 채널에 있다 ([Bioconda 2026, bwa-mem2](https://bioconda.github.io/recipes/bwa-mem2/README.html)). Amazon Linux 2023에는 conda가 들어 있지 않으므로 아래의 첫 블록으로 Miniforge를 설치하고 ([conda-forge 2026, Download](https://conda-forge.org/download/)) `/data/env`에 환경을 만든다. Session Manager는 `sh`로 셸을 열기 때문에 ([AWS 2026, Configure shell preferences](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-preferences-shell-config.html)) 블록을 실행하기 전에 `screen bash`를 따로 입력해 `screen` 안에서 bash를 연다. 접속이 끊겼다가 다시 들어오면 `screen -r`로 실행 중인 화면에 돌아간다. 새 셸을 열었을 때는 `bash`, `source /data/miniforge3/bin/activate`, `conda activate /data/env`를 차례로 실행한다. 유전체 길이가 N Gb이면 bwa-mem2의 인덱스를 만드는 데 28N GB의 메모리가 필요하므로 ([bwa-mem2 2026, README](https://github.com/bwa-mem2/bwa-mem2)) 약 3.1 Gb인 사람 유전체에는 약 87 GB를 쓴다. 이 작업은 128 GiB인 `r6id.4xlarge`에서 한 번만 실행한다. 이 서버도 `run-instances`의 `--instance-type`과 `Name`, `Project` 태그를 바꾸어 만들고 `/data`를 마운트하며 Role에는 `my-input-bucket`의 `ref/` 아래에 쓰는 `s3:PutObject`를 더한다. 참조 서열 `GRCh38.fa`는 미리 `my-input-bucket`의 `ref/`에 올려 둔다. 두 번째 블록이 오류 없이 끝나 인덱스가 S3에 복사되었으면 서버를 종료하고 `DeleteOnTermination`이 `false`여서 보존된 데이터 볼륨도 삭제한다. 정렬 서버에서는 첫 블록과 세 번째 블록을 실행한다. HG002는 유전체 분석의 표준 시료로 쓰이는 공개 샘플이고 `-R`은 어느 샘플에서 나온 리드인지를 BAM에 적는 옵션이다. `samtools sort`는 정렬할 리드가 정해진 메모리에 다 들어가지 않으면 일부를 정렬해 임시 BAM으로 쓰고 마지막에 병합한다. 임시 BAM은 기본으로 출력 파일과 같은 폴더에 생긴다. `-T /scratch/HG002`는 임시 파일을 instance store에 쓰게 하고 `-o /data/HG002.bam`은 완성된 BAM을 EBS에 쓰게 한다. 메모리가 모자라 bwa-mem2가 중단되면 `samtools sort`가 그때까지 받은 리드만으로 BAM을 만들 수 있다. `set -o pipefail`은 파이프의 앞쪽에 있는 bwa-mem2가 실패했을 때도 파이프 전체를 실패로 처리하고 `&&`는 앞의 명령이 성공했을 때만 다음 명령을 실행한다. 마지막의 `aws s3 ls`가 BAM과 인덱스의 크기를 출력하지 않으면 오류 메시지를 읽고 실패한 명령부터 다시 실행하며 정렬이 중단되었으면 정렬부터 다시 실행한다. 두 파일이 버킷에 있으면 EBS의 BAM은 지워도 된다. 여러 샘플을 처리할 때는 샘플 하나가 끝날 때마다 `/scratch`의 FASTQ를 지워 다음 샘플에 쓸 공간을 만든다.
+
+```bash
+# 두 서버에서 각각 한 번 실행한다
+curl -fsSL -o /data/Miniforge3.sh \
+  https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
+bash /data/Miniforge3.sh -b -p /data/miniforge3
+source /data/miniforge3/bin/activate
+conda create -y -p /data/env -c conda-forge -c bioconda bwa-mem2 samtools
+conda activate /data/env
+```
+
+```bash
+# 인덱스 서버(r6id.4xlarge)에서 한 번만 실행한다
+aws s3 cp s3://my-input-bucket/ref/GRCh38.fa /data/ref/GRCh38.fa &&
+  bwa-mem2 index /data/ref/GRCh38.fa &&
+  aws s3 sync /data/ref/ s3://my-input-bucket/ref/
+```
+
+```bash
+# 정렬 서버(m6id.4xlarge)에서 실행한다
+set -o pipefail
+aws s3 sync s3://my-input-bucket/ref/ /data/ref/ &&
+  aws s3 sync s3://my-input-bucket/HG002/ /scratch/fastq/ &&
+  bwa-mem2 mem -t 12 -R '@RG\tID:HG002\tSM:HG002\tPL:ILLUMINA' /data/ref/GRCh38.fa \
+    /scratch/fastq/HG002_R1.fastq.gz /scratch/fastq/HG002_R2.fastq.gz |
+  samtools sort -@ 8 -T /scratch/HG002 -o /data/HG002.bam - &&
+  samtools index /data/HG002.bam &&
+  aws s3 cp /data/HG002.bam s3://my-output-bucket/HG002/ &&
+  aws s3 cp /data/HG002.bam.bai s3://my-output-bucket/HG002/ &&
+  aws s3 ls s3://my-output-bucket/HG002/
+```
+
+---
+
+## 중지와 종료 뒤의 데이터와 비용
+
+중지(stop)한 인스턴스는 나중에 다시 시작할 수 있고 종료(terminate)한 인스턴스는 되돌릴 수 없다. 애니메이션 6-1은 정렬을 마친 서버를 한 번 중지했다가 다시 시작하고 마지막에 종료하는 동안 파일이 어떻게 되는지를 보여 준다. 중지하면 메모리와 instance store의 데이터는 지워지고 연결된 EBS 볼륨의 데이터는 유지된다 ([AWS 2026, How EC2 instance stop and start works](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/how-ec2-instance-stop-start-works.html)). 다시 시작한 인스턴스는 대개 다른 호스트 컴퓨터에서 실행되며 instance store는 빈 상태로 연결된다. 장치 이름을 `lsblk`로 다시 확인하고 `/scratch`의 `mkfs`, `mount`, `chown`만 다시 실행하며 BAM이 있는 `/data`에는 `mkfs`를 실행하지 않는다. 자동으로 받은 퍼블릭 IPv4 주소는 중지할 때 반납되고 시작할 때 새 주소를 받는다. Elastic IP와 프라이빗 IPv4 주소는 중지해도 바뀌지 않는다. 인스턴스 ID가 그대로이므로 Session Manager로는 같은 명령을 써서 다시 접속할 수 있다. 서버 안에서 `sudo shutdown -h now`를 실행해도 EBS를 루트로 쓰는 인스턴스는 기본으로 중지된다. 이때 종료되도록 바꾸는 설정이 `InstanceInitiatedShutdownBehavior`이므로 작업이 끝난 뒤 자동으로 끄는 스크립트를 쓰기 전에 값을 확인한다.
+
+<iframe src="../assets/animations/ch06-stop-terminate.html" title="중지와 종료 뒤에 EBS와 instance store의 파일이 어떻게 되는지 보이는 장면" loading="lazy" style="display:block;width:100%;height:491px;margin:1.5em 0 1em;border:0">
+
+![중지와 종료 뒤에 EBS와 instance store의 파일이 어떻게 되는지 보이는 장면](../assets/animations/ch06-stop-terminate.png)
 
 </iframe>
 
-**애니메이션 6-1. 대기열의 길이에 따른 인스턴스 수의 변화.** 카드 하나가 vCPU 1개를 쓰는 잡이고, 인스턴스 한 대에는 vCPU가 4개 있다. 노란색은 방금 vCPU를 배정받은 잡이고, 카드 안의 막대는 잡이 진행된 정도다. 아래 그래프는 `RUNNABLE`에서 기다리는 잡의 수와 실행 중인 인스턴스의 vCPU 수를 같은 시간 축에 그린 것이다. 잡의 수와 실행 시간은 가상의 예다.
+**애니메이션 6-1. 중지와 종료 뒤의 파일.** 리드의 색은 염색체를 나타내고 회색은 아직 위치를 찾지 않은 리드다. `samtools sort`의 임시 BAM은 instance store에, 완성된 BAM은 데이터 EBS 볼륨에 쓴다. 서버를 중지하면 instance store에 있던 FASTQ와 `samtools flagstat`으로 만든 정렬 통계 `flagstat.txt`가 지워지고 EBS 볼륨 두 개는 유지된다. 종료하면 루트 볼륨이 삭제되고 `DeleteOnTermination`이 `false`인 데이터 볼륨과 S3에 복사한 BAM은 유지된다. 리드 24개는 가상의 예이며 정지 화면은 종료한 뒤의 상태다.
 
-Permutation test처럼 명령은 같고 입력만 다른 잡은 array job으로 한 번에 제출한다. 배열의 크기는 2부터 10,000까지이므로 10,000회 반복을 자식 잡 10,000개로 제출할 수 있다 ([AWS 2026, Array jobs](https://docs.aws.amazon.com/batch/latest/userguide/array_jobs.html)). 자식 잡은 0부터 시작하는 자기 번호를 환경 변수 `AWS_BATCH_JOB_ARRAY_INDEX`로 받는다. 아래 `run.sh`는 이 번호에 1을 더해 random seed로 쓰고, 결과를 번호가 들어간 이름으로 S3에 저장한다. S3의 파일 목록과 1부터 10,000까지의 번호를 비교하면 끝나지 않은 반복을 찾을 수 있다. 샘플별로 분석할 때는 샘플과 파일 경로를 한 줄씩 적은 manifest를 S3에 두고, 번호에 해당하는 줄을 읽게 한다. 버킷, 대기열, 잡 정의의 이름은 가상의 값이다. 컨테이너 이미지에는 R과 AWS CLI를 설치하고, `run.sh`는 `PATH`에 들어 있는 `/usr/local/bin`에, `permute.R`은 작업 폴더에 넣는다. `permute.R`은 `--seed`와 `--out` 인수를 받도록 작성하고, `run.sh`에는 실행 권한을 준다. 잡 정의에서는 명령을 `run.sh`로 정하고, IAM Role에 결과 버킷에 쓰는 권한을 준다.
-
-```bash
-#!/bin/bash
-# run.sh: 자식 잡 하나가 permutation을 한 번 실행한다
-set -euo pipefail
-seed=$((AWS_BATCH_JOB_ARRAY_INDEX + 1))
-Rscript permute.R --seed "$seed" --out "perm_${seed}.tsv"
-aws s3 cp "perm_${seed}.tsv" "s3://lab-example-results/permutation/perm_${seed}.tsv"
-```
+종료하면 instance store의 데이터가 지워지고 EBS 볼륨의 삭제 여부는 볼륨마다 있는 `DeleteOnTermination` 값이 정한다. 값이 `true`이면 인스턴스와 함께 삭제되고 `false`이면 연결되지 않은 볼륨으로 계정에 보존된다. 기본값은 표 6-4처럼 볼륨을 연결한 때와 방법에 따라 다르다 ([AWS 2026, Preserve data when an instance is terminated](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/preserving-volumes-on-termination.html)). 같은 데이터 볼륨도 인스턴스를 만들 때 콘솔에서 추가하면 보존되고 AWS CLI로 추가하면서 값을 적지 않으면 삭제된다. 인스턴스를 시작한 뒤에는 콘솔의 Storage 탭이나 아래의 첫 명령으로 실제 값을 확인한다. 두 번째 명령은 실행 중인 인스턴스에서 `/dev/sdf` 볼륨의 값을 `false`로 바꾼다. 종료 방지 기능(`DisableApiTermination`)을 켜면 콘솔과 AWS CLI에서 실수로 종료하는 것을 막을 수 있지만 서버 안에서 실행한 shutdown으로 종료되는 경우는 막지 못한다. 표 6-5처럼 루트 볼륨은 종료할 때 기본으로 삭제된다. 삭제된 EBS 볼륨은 특정 시점의 사본인 스냅샷이나 Recycle Bin의 보존 규칙을 미리 만들어 두었을 때만 복원할 수 있으므로 ([AWS 2026, Delete an Amazon EBS volume](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-deleting-volume.html)) 종료하기 전에 결과가 S3에 있는지 확인한다. 아래의 두 번째 블록은 서버를 중지하는 명령과 다시 시작하는 명령이다. 마지막 블록은 서버를 종료하고 종료가 끝나기를 기다렸다가 보존된 데이터 볼륨을 삭제하며 되돌릴 수 없다.
 
 ```bash
-aws batch submit-job \
-  --job-name permutation-test \
-  --job-queue lab-queue \
-  --job-definition permutation-r \
-  --array-properties size=10000 \
-  --retry-strategy attempts=3 \
-  --timeout attemptDurationSeconds=1800
+aws ec2 describe-instances --region ap-northeast-2 \
+  --instance-ids i-0123456789abcdef0 \
+  --query 'Reservations[].Instances[].BlockDeviceMappings[].[DeviceName,Ebs.VolumeId,Ebs.DeleteOnTermination]' \
+  --output table
+
+aws ec2 modify-instance-attribute --region ap-northeast-2 \
+  --instance-id i-0123456789abcdef0 \
+  --block-device-mappings '[{"DeviceName":"/dev/sdf","Ebs":{"DeleteOnTermination":false}}]'
 ```
 
-`--retry-strategy attempts=3`은 잡이 실패하면 처음 실행을 포함해 세 번까지 시도하라는 뜻이다. `--timeout`은 한 번의 시도가 1,800초를 넘으면 잡을 종료한다. 시간 초과로 종료된 잡은 다시 시도하지 않으므로 평소 실행 시간보다 넉넉하게 정한다 ([AWS 2026, Job timeouts](https://docs.aws.amazon.com/batch/latest/userguide/job_timeouts.html)). 자식 잡 하나가 끝내 실패해도 다른 자식 잡은 계속 실행되고, 모두 끝난 뒤 부모 잡이 `FAILED`가 된다. 부모 잡은 그때까지 `PENDING`으로 표시된다 ([AWS 2026, Job states](https://docs.aws.amazon.com/batch/latest/userguide/job_states.html)). 실패한 이유는 로그를 저장하는 서비스인 CloudWatch Logs의 `/aws/batch/job` 로그 그룹에서 찾는다. 이 로그는 기본 설정에서 지워지지 않으므로 보관 기간을 정해 둔다. 몇 초 만에 끝나는 계산은 잡을 배정하는 시간이 계산 시간보다 길 수 있다. AWS는 이런 계산을 여러 개 묶어 잡 하나가 3~5분 걸리게 하라고 권한다 ([AWS 2026, When to use AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice1.html)). 한 번에 5분 걸리는 이 예의 permutation은 묶지 않아도 된다.
+```bash
+# 작업을 멈출 때
+aws ec2 stop-instances --region ap-northeast-2 --instance-ids i-0123456789abcdef0
 
-비용을 줄이려면 컴퓨팅 환경을 Spot Instance로 만든다. Spot Instance는 EC2의 여유 용량을 On-Demand보다 최대 90% 싸게 쓰는 방식이다. AWS는 용량이 필요하면 인스턴스를 회수해 종료하거나, 중지하거나, 최대 절전 상태로 바꾼다. 보통 2분 전에 알리지만 그 알림이 반드시 온다고 보장하지는 않는다 ([AWS 2026, Best practices for Amazon EC2 Spot](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html); [AWS 2026, Spot Instance interruption notices](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-instance-termination-notices.html)). 샘플별 정렬, permutation test, Monte Carlo simulation, bootstrap, 매개변수 조합 탐색처럼 잡이 서로 독립적이고 실패한 잡만 다시 실행하면 되는 계산에 알맞다. 입력과 결과를 S3에 두고 재시도 횟수를 정해 두면 회수된 인스턴스에서 실행하던 잡만 다시 실행된다. 여러 시간 걸리는 잡은 중간 결과를 S3에 저장해 이어서 실행하게 하거나 짧은 잡으로 나눈다. AWS는 Spot에서 한 시간 이상 걸리는 잡을 피하고 30분 이하로 나누라고 권한다 ([AWS 2026, Use Amazon EC2 Spot best practices for AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice6.html)). 회수된 잡의 재시도 조건, 인스턴스 타입과 가용 영역을 여러 개 허용하는 방법, 계정의 vCPU quota, 반복 여러 개를 샤드(shard)라는 단위로 묶는 방법은 7장에서 설명한다.
-
----
-
-## Lambda를 이용한 이벤트 자동화
-
-AWS Lambda는 서버를 만들지 않고 짧은 코드를 실행하는 서비스다 ([AWS 2026, What is AWS Lambda?](https://docs.aws.amazon.com/lambda/latest/dg/welcome.html)). 코드를 함수로 등록하고 S3에 새 객체가 생기는 것 같은 이벤트를 연결해 두면, 이벤트가 생길 때마다 Lambda가 함수를 실행한다. 실행 횟수와 함수의 메모리, 실행 시간에 따라 요금을 내므로 이벤트가 없을 때는 계산 요금이 없다. 오믹스 분석에서는 업로드된 파일의 검사, 메타데이터 확인, manifest 작성, Batch 잡이나 HealthOmics run의 시작, 알림 발송에 쓴다. 2026년 12월 기준으로 한 번의 실행은 최대 30분이고, 메모리와 임시 저장소 `/tmp`는 각각 최대 10,240 MB다 ([AWS 2026, Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)). 한 사람의 whole genome FASTQ는 수십 GB 이상이므로 `/tmp`에 내려받아 정렬할 수 없다. 정렬, variant calling, 여러 샘플의 joint genotyping처럼 오래 걸리거나 큰 임시 저장소가 필요한 계산은 Batch, EMR(8장), HealthOmics(9장)에서 실행한다. Lambda 함수에는 입력을 확인하고 이런 서비스에 작업을 제출하는 일만 맡긴다.
-
-시퀀싱 센터가 S3 버킷에 FASTQ를 올리는 경우를 예로 들 수 있다(그림 6-3). S3의 알림은 객체가 하나 생길 때마다 발생하므로, FASTQ에 연결하면 샘플 네 개의 R1과 R2에 함수가 여덟 번 실행되고, 먼저 실행된 함수는 아직 올라오지 않은 파일을 찾지 못한다. 그래서 센터가 모든 FASTQ를 올린 뒤 마지막에 샘플 이름과 FASTQ 파일 이름을 적은 표인 sample sheet를 올리기로 정하고, 이름이 `samplesheet.csv`로 끝나는 객체에만 알림을 연결한다. S3 알림은 객체 이름의 앞부분(prefix)과 뒷부분(suffix)으로 대상을 고를 수 있다 ([AWS 2026, Configuring event notifications using object key name filtering](https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-how-to-filtering.html)). 함수는 sample sheet를 읽어 적혀 있는 FASTQ가 모두 S3에 있는지 확인한다. 모두 있으면 샘플 수만큼의 array job을 Batch에 제출하고, 빠진 파일이 있으면 오류를 내고 끝난다. 각 자식 잡은 sample sheet에서 자기 번호에 해당하는 줄을 읽어 샘플 하나를 정렬한다. 머리글 다음 줄이 0번이다. Batch는 잡의 상태가 바뀔 때마다 Amazon EventBridge에 이벤트를 보낸다. EventBridge는 이벤트를 다른 서비스로 전달하므로, `FAILED` 이벤트를 알림 발송 서비스인 Amazon SNS에 연결하면 실패한 잡을 메일로 알릴 수 있다 ([AWS 2026, Sending Amazon SNS alerts for failed job events](https://docs.aws.amazon.com/batch/latest/userguide/batch_sns_tutorial.html)).
-
-![시퀀싱 센터의 업로드에서 Lambda의 검사와 Batch 잡 제출, 실패 알림까지의 과정](../assets/figures/ch06_fig03_s3-lambda-batch.png)
-
-**그림 6-3. S3 업로드로 시작하는 정렬 작업.** (a) 시퀀싱 센터가 FASTQ를 모두 올린 뒤 sample sheet를 올린다. (b) Sample sheet가 생기면 Lambda 함수가 실행되어 적혀 있는 FASTQ가 모두 있는지 확인한다. `P4_R2.fastq.gz`가 빠진 아래쪽에서는 잡을 제출하지 않는다. (c) 모두 있으면 샘플마다 자식 잡이 하나인 array job을 제출한다. 정렬 결과인 BAM은 S3에 저장한다. 실패한 잡은 EventBridge와 SNS를 거쳐 연구자에게 메일로 알린다. 샘플과 버킷의 이름은 가상의 예다.
-
-아래는 이 검사와 제출을 하는 Python 함수다. Sample sheet에는 `sample`, `fastq_1`, `fastq_2` 열이 있고 FASTQ가 `incoming/run042/`처럼 같은 폴더에 있다고 가정한다. 대기열과 잡 정의의 이름은 함수의 환경 변수로 받고, sample sheet의 S3 경로는 환경 변수 `SAMPLE_SHEET`로 자식 잡에 넘긴다. 함수의 IAM Role에는 버킷의 목록과 객체를 읽는 권한, `batch:SubmitJob` 권한, 로그를 쓰는 권한을 준다. `list_objects_v2`는 한 번에 객체를 1,000개까지 돌려주므로 한 폴더의 파일이 그보다 많으면 목록을 끝까지 나누어 읽는 `boto3`의 paginator를 쓴다. Lambda의 제한 시간은 기본 3초이므로 1분 정도로 늘린다 ([AWS 2026, Configure Lambda function timeout](https://docs.aws.amazon.com/lambda/latest/dg/configuration-timeout.html)). Array job의 크기는 2 이상이어야 하므로 이 함수는 샘플이 둘 이상일 때 쓴다. 함수가 오류를 내면 Lambda는 기본 설정에서 1분 뒤에 다시 실행하고, 또 실패하면 2분 뒤에 한 번 더 실행한다 ([AWS 2026, How Lambda handles errors and retries with asynchronous invocation](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-error-handling.html)). 그때까지 파일이 없으면 잡이 제출되지 않으므로, 빠진 파일을 올린 뒤 sample sheet를 다시 올린다. 앞에서 연결한 메일은 Batch 잡의 실패만 알린다. 함수의 실패도 메일로 받으려면 함수의 on-failure destination을 SNS로 정하고, 함수의 IAM Role에 `sns:Publish` 권한을 더한다 ([AWS 2026, Capturing records of Lambda asynchronous invocations](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-retain-records.html)).
-
-```python
-import csv
-import io
-import os
-from urllib.parse import unquote_plus
-
-import boto3
-
-s3 = boto3.client("s3")
-batch = boto3.client("batch")
-
-
-def lambda_handler(event, context):
-    info = event["Records"][0]["s3"]
-    bucket = info["bucket"]["name"]
-    key = unquote_plus(info["object"]["key"])  # 예: incoming/run042/samplesheet.csv
-    folder = key.rsplit("/", 1)[0]
-
-    body = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8")
-    samples = list(csv.DictReader(io.StringIO(body)))
-
-    found = s3.list_objects_v2(Bucket=bucket, Prefix=folder + "/")
-    uploaded = {obj["Key"].rsplit("/", 1)[1] for obj in found["Contents"]}
-    needed = [row[col] for row in samples for col in ("fastq_1", "fastq_2")]
-    missing = [name for name in needed if name not in uploaded]
-    if missing:
-        raise FileNotFoundError(f"S3에 없는 FASTQ: {missing}")
-
-    job = batch.submit_job(
-        jobName="align-" + folder.rsplit("/", 1)[-1],
-        jobQueue=os.environ["JOB_QUEUE"],
-        jobDefinition=os.environ["JOB_DEFINITION"],
-        arrayProperties={"size": len(samples)},
-        containerOverrides={
-            "environment": [{"name": "SAMPLE_SHEET", "value": f"s3://{bucket}/{key}"}]
-        },
-    )
-    return job["jobId"]
+# 중지한 서버를 다시 쓸 때
+aws ec2 start-instances --region ap-northeast-2 --instance-ids i-0123456789abcdef0
 ```
 
-실제로 쓸 때는 같은 이벤트가 두 번 이상 올 수 있다는 점을 고려한다. S3의 알림은 적어도 한 번 전달되도록 만들어져 있어 드물게 중복된다 ([AWS 2026, Amazon S3 Event Notifications](https://docs.aws.amazon.com/AmazonS3/latest/userguide/EventNotifications.html)). 제출한 run의 이름을 S3나 DynamoDB(키로 값을 찾는 데이터베이스)에 기록하고, 이미 있는 이름이면 잡을 다시 제출하지 않게 한다. 함수가 결과를 입력과 같은 버킷에 쓰면 그 결과가 다시 함수를 실행해 끝없이 반복될 수 있다. AWS는 입력과 결과의 버킷을 나누거나, 입력이 들어오는 prefix에만 알림을 연결하라고 안내한다 ([AWS 2026, Process Amazon S3 event notifications with Lambda](https://docs.aws.amazon.com/lambda/latest/dg/with-s3.html)). Lambda 함수 안에서 Batch 잡이 끝나기를 기다리면 기다린 시간도 요금에 들어가고 30분이 지나면 함수가 종료된다. 정렬이 끝난 뒤 variant calling을 하고 다시 QC를 하는 것처럼 단계가 이어지면 AWS Step Functions를 쓴다. Step Functions의 단계를 `batch:submitJob.sync`로 적으면 Batch 잡을 제출하고 끝날 때까지 기다린 뒤 다음 단계를 시작한다 ([AWS 2026, Run AWS Batch workloads with Step Functions](https://docs.aws.amazon.com/step-functions/latest/dg/connect-batch.html)).
+```bash
+# 결과를 S3에 복사한 뒤에만 실행한다
+aws ec2 terminate-instances --region ap-northeast-2 --instance-ids i-0123456789abcdef0
+aws ec2 wait instance-terminated --region ap-northeast-2 --instance-ids i-0123456789abcdef0
+aws ec2 delete-volume --region ap-northeast-2 --volume-id vol-0123456789abcdef0
+```
 
----
+**표 6-4. `DeleteOnTermination`을 지정하지 않았을 때의 기본값.**
 
-## 작업에 맞는 도구 선택
+| 볼륨 | 연결한 때 | 연결한 방법 | terminate할 때 |
+|---|---|---|---|
+| 루트 | 인스턴스를 만들 때 | 콘솔, AWS CLI | 삭제 |
+| 루트 | 만든 뒤 | 콘솔, AWS CLI | 보존 |
+| 데이터 | 인스턴스를 만들 때 | 콘솔 | 보존 |
+| 데이터 | 인스턴스를 만들 때 | AWS CLI | 삭제 |
+| 데이터 | 만든 뒤 | 콘솔, AWS CLI | 보존 |
 
-먼저 자동화하려는 일이 표 6-1의 어느 줄에 해당하는지 확인한다. 직접 관리할 서버가 여러 대이고 프로그램과 파일을 같게 맞춰야 하면 Ansible을 쓴다. 독립적인 계산을 수백 개 넘게 실행하고 실패한 것만 다시 돌려야 하면 Batch를 쓴다. 파일이 올라오거나 잡이 끝났을 때 다음 작업을 시작하려면 Lambda를 쓰고, 여러 단계가 이어지면 Step Functions를 쓴다. 오믹스 분석에서는 계산을 Spot Instance로 만든 Batch 컴퓨팅 환경에서 실행하고, 잡의 제출은 Lambda에 맡기고, 입력과 결과를 S3에 두는 조합으로 시작할 수 있다. 여기에 직접 관리하는 분석 서버가 더 있으면 그 서버의 설정에 Ansible을 쓴다. 처음에는 배열 크기를 2로 제출해 결과와 로그를 확인하고, 10 정도로 늘려 결과 파일이 번호대로 생기는지 본 다음 전체를 제출한다. 같은 분석을 정기적으로 반복하게 되면 그때 Lambda로 제출을 자동화한다.
+**표 6-5. 재부팅, stop, terminate 뒤의 데이터와 요금.**
 
-배치 잡을 실행하는 방법은 Batch 말고도 있다(표 6-2). 연구실이나 기관이 이미 여러 서버의 컨테이너를 관리하는 시스템인 Kubernetes를 운영하고 있고 배치 작업, 웹 서비스, 노트북, 모델 추론을 한 클러스터에서 실행하려면 Amazon EKS가 맞다. Batch를 이미 있는 EKS 클러스터에 연결해 잡을 pod(Kubernetes가 컨테이너를 실행하는 단위)로 실행할 수도 있다 ([AWS 2026, Getting started with AWS Batch on Amazon EKS](https://docs.aws.amazon.com/batch/latest/userguide/getting-started-eks.html)). 학교의 HPC에서 쓰던 스케줄러 Slurm의 스크립트와 공유 파일시스템을 AWS에서 그대로 쓰려면 AWS Parallel Computing Service(AWS PCS)나 AWS ParallelCluster를 쓴다. AWS PCS는 AWS가 Slurm을 관리하는 서비스이고, ParallelCluster는 사용자가 클러스터를 만들고 관리하는 오픈소스 도구다. AWS는 ParallelCluster 문서의 첫머리에서 HPC와 AI 작업에 AWS PCS를 권한다 ([AWS 2026, What is AWS ParallelCluster](https://docs.aws.amazon.com/parallelcluster/latest/ug/what-is-aws-parallelcluster.html); [AWS 2026, What is AWS Parallel Computing Service?](https://docs.aws.amazon.com/pcs/latest/userguide/what-is-service.html)). ParallelCluster 3.16.0부터는 AWS Batch를 스케줄러로 쓸 수 없으므로 옛 안내서를 따라 할 때 버전을 확인한다 ([AWS 2026, Schedulers supported by AWS ParallelCluster](https://docs.aws.amazon.com/parallelcluster/latest/ug/schedulers-v3.html)). Kubernetes나 Slurm을 쓰고 있지 않은 연구실이라면 Batch로 시작한다. 클러스터를 따로 운영하지 않아도 되고, On-Demand와 Spot을 함께 쓰면서 잡이 있을 때만 인스턴스를 실행할 수 있다.
+| 대상 | 재부팅 | stop | terminate |
+|---|---|---|---|
+| 메모리 | 지워짐 | 지워짐 | 지워짐 |
+| Instance store | 유지 | 지워짐 | 지워짐 |
+| 루트 EBS 볼륨 | 유지 | 유지 | 기본값은 삭제 |
+| 데이터 EBS 볼륨 | 유지 | 유지 | `DeleteOnTermination` 값에 따름 |
+| 자동 할당 퍼블릭 IPv4 | 유지 | 반납, 시작할 때 새 주소 | 반납 |
+| 인스턴스 요금 | 계속 | 멈춤 | 멈춤 |
+| EBS 저장 요금 | 계속 | 계속 | 보존된 볼륨만 계속 |
 
-**표 6-2. 배치 잡을 실행하는 서비스의 비교.**
+중지한 서버에서도 EBS 볼륨의 요금은 계속 나온다. 서울 리전에서 `gp3`의 저장 요금은 GB당 월 0.0912달러이므로 ([AWS 2026, Amazon EBS pricing](https://aws.amazon.com/ebs/pricing/)) 500 GiB 볼륨은 서버를 한 번도 켜지 않아도 한 달에 45.6달러다. 같은 서버를 하루 8시간 켜면 인스턴스 요금은 약 9.34달러이고 30일 동안 계속 켜 두면 인스턴스 요금만 약 841달러다. 퍼블릭 IPv4 주소에는 시간당 0.005달러가 따로 붙어 30일이면 3.6달러다 ([AWS 2026, Amazon VPC pricing](https://aws.amazon.com/vpc/pricing/)). 다음 날 이어서 쓸 서버는 중지하고 결과를 S3에 옮겼고 같은 환경을 다시 만들 수 있으면 종료한 뒤 데이터 볼륨도 삭제한다. 중단된 뒤 다시 실행할 수 있는 정렬이나 permutation 작업은 온디맨드보다 싼 Spot Instance로 돌릴 수 있다. Spot 인스턴스는 AWS가 Spot 중단을 보통 2분 전에 알리고 ([AWS 2026, Spot Instance interruption notices](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-instance-termination-notices.html)) 기본으로 인스턴스를 종료하므로 ([AWS 2026, Behavior of Spot Instance interruptions](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/interruption-behavior.html)) 중간 결과를 S3에 저장하고 다시 실행하는 방법이 필요하며 이 방법은 8장에서 설명한다. Jupyter처럼 오래 켜 두고 직접 조작하는 서버는 온디맨드로 쓴다. 인스턴스를 종료해도 보존된 볼륨, 스냅샷, Elastic IP에는 요금이 붙는다. AMI를 등록 해제해도 그 AMI에 연결된 스냅샷은 기본으로 삭제되지 않는다 ([AWS 2026, Deregister an Amazon EC2 AMI](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/deregister-ami.html)). 아래 명령은 리전에 있는 연결되지 않은 볼륨, 자기 계정의 스냅샷, Elastic IP를 차례로 보여 준다. 여러 리전과 계정에서 쓰지 않는 자원을 찾고 예산 알림을 설정하는 방법은 23장에 있다.
 
-| 서비스 | 알맞은 경우 | 필요한 준비 |
-|---|---|---|
-| AWS Batch | 컨테이너로 만든 독립적인 잡을 많이 실행한다 | 컨테이너 이미지. 몇 초짜리 계산은 여러 개를 묶는다 |
-| Amazon EKS | 배치 잡과 웹 서비스, 노트북을 Kubernetes 클러스터 하나에서 실행한다 | Kubernetes 클러스터와 사용자의 역할별 권한(RBAC) 관리 |
-| AWS PCS | Slurm과 공유 파일시스템을 쓰던 분석을 AWS로 옮긴다 | Slurm 사용법. 클러스터의 네트워크와 저장소 설정 |
-| AWS ParallelCluster | Slurm 클러스터의 구성을 직접 정하고 관리한다 | Slurm 사용법과 클러스터 운영 지식 |
+```bash
+aws ec2 describe-volumes --region ap-northeast-2 \
+  --filters Name=status,Values=available \
+  --query 'Volumes[].[VolumeId,Size,CreateTime]' --output table
+aws ec2 describe-snapshots --region ap-northeast-2 --owner-ids self \
+  --query 'Snapshots[].[SnapshotId,VolumeSize,StartTime]' --output table
+aws ec2 describe-addresses --region ap-northeast-2
+```

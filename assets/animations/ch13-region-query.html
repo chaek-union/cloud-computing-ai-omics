@@ -6,11 +6,11 @@
 <title>S3에 있는 BAM에서 한 구간을 조회할 때 받는 바이트와 푸는 블록</title>
 </head>
 <body>
-<noscript><img src="ch10-region-query.png" alt="S3에 있는 BAM에서 한 구간을 조회할 때 받는 바이트와 푸는 블록" style="width:100%"></noscript>
+<noscript><img src="ch13-region-query.png" alt="S3에 있는 BAM에서 한 구간을 조회할 때 받는 바이트와 푸는 블록" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
- * 10장. samtools view -c가 S3의 BAM에서 한 구간을 읽는 과정.
+ * 13장. samtools view -c가 S3의 BAM에서 한 구간을 읽는 과정.
  *
  * 위쪽 띠는 BAM 전체이고 가로 길이가 바이트에 비례한다. 요청 7번이 차례로 띠의 일부를 가져와
  * 아래 EC2로 떨어뜨린다. 가운데 무대에는 받은 바이트를 푼 내용(헤더, 빈 블록, linear index, 블록과
@@ -21,7 +21,7 @@
 (() => {
   const { clamp, mix, phase, seeded } = motion
   const INK = [38, 56, 58]
-  const HIT = [60, 84, 136] // 구간에 걸친 read. 그림 10-2와 같은 색
+  const HIT = [60, 84, 136] // 구간에 걸친 read. 그림 13-2와 같은 색
   const MARK = [255, 205, 72]
   const EDGE = [176, 128, 12]
   const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`

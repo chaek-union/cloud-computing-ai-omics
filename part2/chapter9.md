@@ -1,167 +1,192 @@
-# 9장. AWS HealthOmics와 Nextflow 파이프라인
+# 9장. EMR과 Hail로 하는 대규모 WGS 분석
 
-전장유전체 40명분의 FASTQ가 시퀀싱 회사에서 도착했고 연구실에는 서버에서 쓰던 Nextflow 파이프라인이 있다고 하자. 이 파이프라인을 AWS에서 실행하려면 컨테이너 이미지와 참조 유전체를 작업이 읽을 수 있는 곳에 두어야 한다. 샘플마다 입력 파일의 목록도 만들어야 한다. 실패한 작업을 다시 실행하는 규칙과 로그와 결과를 저장할 경로도 정해야 한다. EC2(5장)와 Batch(6장)로 이 일을 모두 할 수 있지만 계산 환경과 대기열을 만들고 고치는 일도 연구실이 맡는다. AWS HealthOmics는 오믹스 분석에 맞춘 관리형 서비스로, 작업마다 계산 자원을 할당하고 실행하는 동안 쓸 파일시스템을 만들며 로그를 모은다. 연구실의 파이프라인을 옮기는 경우 파이프라인 정의, 컨테이너 이미지, 권한, 입력 파일의 구성은 연구실이 정한다.
-
----
-
-## HealthOmics의 구성과 이용 조건
-
-HealthOmics는 저장(storage), 워크플로(workflows), 분석(analytics)의 세 구성 요소로 이루어지며 하나만 쓰거나 묶어서 쓸 수 있다([AWS 2026, What is AWS HealthOmics?](https://docs.aws.amazon.com/omics/latest/dev/what-is-healthomics.html)). 저장에는 시퀀싱 읽기를 담는 sequence store와 참조 유전체를 담는 reference store가 있고 FASTQ 한 쌍이나 BAM 하나처럼 함께 등록한 읽기 파일의 단위를 read set이라고 부른다. 워크플로는 Nextflow, WDL, CWL이라는 워크플로 언어로 쓴 파이프라인을 받아 실행한다. 등록한 파이프라인 정의를 workflow, 그 정의를 한 번 실행한 것을 run이라고 부른다. Run은 정렬이나 변이 탐색 같은 task로 나뉘며 계산 자원은 task마다 할당된다. 분석에는 VCF를 변이 테이블로 바꾸는 variant store와 주석 파일을 테이블로 바꾸는 annotation store가 있다. 이 두 저장소는 2025년 11월 7일부터 신규 고객을 받지 않으며 기존 고객만 계속 쓴다([AWS 2026, Variant store and annotation store availability change](https://docs.aws.amazon.com/omics/latest/dev/variant-store-availability-change.html)). 같은 문서는 데이터 변환 서비스인 AWS Glue나 Amazon EMR의 Hail(8장)로 VCF를 변환해 S3 table bucket의 Iceberg 테이블에 저장하고 Amazon Athena로 질의하는 방법을 대안으로 안내한다. Iceberg는 S3에 저장한 파일을 SQL로 질의하게 해 주는 테이블 형식이다. 테이블 형식과 변환 과정은 15장에서 다룬다. 새로 시작하는 연구실이 쓸 수 있는 구성 요소는 저장과 워크플로다. 그림 9-1a에는 세 구성 요소가 담거나 만드는 데이터를 함께 그렸다.
-
-![그림 9-1. HealthOmics의 구성 요소와 리전별 분석 경로](../assets/figures/ch09_fig01_healthomics-components.png)
-
-**그림 9-1. HealthOmics의 구성 요소와 리전별 분석 경로.** (a) 저장은 읽기와 참조 유전체를 보관한다. 여기서는 정렬된 BAM을 read set으로 등록한 예를 그렸고 붉은 칸은 참조 유전체와 다른 염기다. 염색체 이름은 테이블에서 생략했다. 워크플로는 파이프라인 정의를 task로 나누어 실행하며 초록색 사각형 하나는 vCPU 하나다. 분석은 변이와 주석을 테이블로 바꾸지만 2025년 11월 7일부터 신규 고객을 받지 않는다. 읽기 서열과 테이블의 값은 가상의 예다. (b) 서울 리전에서는 S3의 FASTQ를 run에 바로 지정한다. 버지니아 북부 리전에서는 S3에서 바로 지정하는 방법과 sequence store에 read set으로 등록한 뒤 지정하는 방법을 모두 쓸 수 있다. 두 리전 모두 run의 결과는 S3에 저장된다. FASTQ와 read set의 색 칸은 염기를 나타낸다. 참조 유전체 입력은 생략했다.
-
-쓸 수 있는 구성 요소는 리전마다 다르다. 2026년 12월에 서울, 도쿄, 오하이오 리전은 워크플로만 제공하고 버지니아 북부, 오리건, 싱가포르, 프랑크푸르트, 아일랜드, 런던, 텔아비브 리전은 세 가지를 모두 제공한다([AWS 2026, AWS HealthOmics endpoints and quotas](https://docs.aws.amazon.com/general/latest/gr/healthomics-quotas.html)). 입력과 출력의 위치는 workflow와 같은 리전에 있어야 한다([AWS 2026, Workflow definition requirements](https://docs.aws.amazon.com/omics/latest/dev/workflow-defn-requirements.html)). 서울에서 실행하는 연구실은 FASTQ와 참조 유전체를 서울 리전의 S3 버킷에 두고 그 경로를 입력으로 지정한다. Sequence store를 쓰려면 저장과 워크플로를 모두 제공하는 리전으로 데이터를 옮겨야 한다. 그 전에 시퀀싱 데이터를 국외에 두는 것이 연구 참여자의 동의와 기관 규정에 맞는지 확인하고 리전 사이의 전송 요금(20장)도 계산한다. 그림 9-1b는 두 리전에서 FASTQ 한 쌍이 VCF가 되기까지 거치는 곳을 비교한다. 리전을 고르는 일반적인 기준은 2장에 있고 제공 리전은 바뀔 수 있으므로 시작하기 전에 위 문서의 표를 다시 본다.
-
-파이프라인을 HealthOmics로 옮길지 정할 때는 연구실이 관리할 일이 얼마나 줄어드는지를 본다. 표 9-1은 EC2와 Batch를 직접 운영하는 방식과 HealthOmics의 두 방식을 비교한 것이다. Private workflow는 연구실이 쓴 파이프라인을 등록해 실행하는 방식이고 Ready2Run은 외부 회사가 미리 만든 파이프라인을 그대로 실행하는 방식이다. 샘플이 들어올 때마다 같은 Nextflow 파이프라인을 실행하지만 서버를 관리할 사람이 없는 연구실에는 계산 환경과 파일시스템을 관리하지 않아도 되는 private workflow가 맞다. HealthOmics는 task가 요청한 vCPU와 메모리를 담을 수 있는 가장 작은 인스턴스를 고른다([AWS 2026, Compute and memory requirements](https://docs.aws.amazon.com/omics/latest/dev/memory-and-compute-tasks.html)). 컨테이너 이미지는 x86_64용만 실행한다([AWS 2026, Container images for private workflows](https://docs.aws.amazon.com/omics/latest/dev/workflows-ecr.html)). Arm 기반의 Graviton처럼 특정 인스턴스를 골라야 하거나 이미 운영하는 Batch 환경이 잘 돌아가는 연구실은 직접 운영하는 편이 낫다. 어느 쪽이 싼지는 샘플 하나를 두 방식으로 실행해 걸린 시간과 청구액으로 비교한다.
-
-**표 9-1. 파이프라인 실행 방식에 따른 연구실의 일.**
-
-| 항목 | EC2와 Batch 직접 운영 | HealthOmics private workflow | HealthOmics Ready2Run |
-|---|---|---|---|
-| 파이프라인 정의 | 연구실이 작성 | 연구실이 작성 | 제공 회사가 작성하며 바꿀 수 없음 |
-| 컨테이너 이미지 | 연구실이 관리 | 연구실이 관리 | 제공 회사가 관리 |
-| vCPU와 메모리 | 연구실이 작업마다 지정 | 연구실이 task마다 지정 | 제공 회사가 지정 |
-| 인스턴스의 종류와 수 | 연구실이 계산 환경에 설정 | HealthOmics가 task에 맞춰 할당 | HealthOmics가 할당 |
-| 실행 중에 쓰는 파일시스템 | 연구실이 준비 | HealthOmics가 run마다 생성하고 삭제 | HealthOmics가 생성하고 삭제 |
-| 입력 파일, 메타데이터, IAM Role | 연구실이 관리 | 연구실이 관리 | 연구실이 관리 |
-| 계산 요금의 기준 | 인스턴스와 스토리지를 쓴 시간 | task의 인스턴스 시간과 run storage | run마다 정한 금액 |
+샘플 100명의 WGS 변이를 분석하던 서버에서 수천 명의 데이터를 처리하려면 디스크와 메모리가 부족하고 실행 시간도 길어진다. 새 샘플이 들어오면 genotype 표에 열이 하나 더해지고 그 사람에게서 처음 발견된 변이만큼 행도 늘어난다. HGDP와 1000 Genomes를 합친 데이터에서 변이 위치의 수는 샘플 수의 0.46제곱에 비례해 늘었고 모든 샘플의 genotype을 한 표에 적는 project VCF의 크기는 샘플 수보다 빠르게 커졌다 ([Poterba et al. 2024, The Scalable Variant Call Representation](https://doi.org/10.1093/bioinformatics/btae746)). 유전체 좌표를 여러 구간으로 나누고 서버 여러 대가 한 구간씩 맡으면 실행 시간을 줄일 수 있다. Spark는 이렇게 데이터를 나누어 여러 서버에서 동시에 계산하는 프로그램이다. 여러 서버를 직접 쓰는 연구자는 서버를 띄우고 Spark를 설치하며 실패한 작업의 로그를 모으고 분석이 끝난 서버를 끄는 일도 직접 맡는다. Hadoop은 여러 서버의 디스크와 CPU를 묶어 쓰게 하는 프로그램 모음이고 Amazon EMR은 Spark와 Hadoop이 설치된 클러스터를 만들고 관리하는 AWS 서비스다 ([AWS 2026, What is Amazon EMR?](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-what-is-emr.html)). Hail은 변이와 샘플의 행렬을 Spark로 나누어 계산하는 Python 라이브러리다. Hail의 VariantDataset(VDS)은 샘플이 수십만 명으로 늘어도 저장 용량이 샘플 수에 비례해 늘도록 만든 형식이며 gnomAD와 All of Us가 이 형식으로 변이를 저장했다.
 
 ---
 
-## Read set과 reference store
+## EMR 클러스터와 S3
 
-Sequence store는 시퀀싱 파일을 read set이라는 단위로 저장한다. Read set 하나에는 FASTQ 파일 하나나 한 쌍, 또는 uBAM, BAM, CRAM 파일 하나가 들어가고 subject ID, sample ID, 이름, 파일을 만든 곳이 함께 기록된다. 일반 S3 버킷에서 파일 이름과 폴더로 구분하던 샘플 정보를 저장소의 항목으로 조회할 수 있다. 정렬된 BAM과 CRAM을 가져올 때는 어느 참조 유전체에 정렬했는지 지정해야 하고 정렬하지 않은 FASTQ와 uBAM에는 지정하지 않아도 된다([AWS 2026, Importing read sets](https://docs.aws.amazon.com/omics/latest/dev/import-sequence-store.html)). 참조 유전체는 FASTA 파일로 reference store에 저장하며 reference store는 계정의 리전마다 하나만 만들 수 있다([AWS 2026, Creating a reference store](https://docs.aws.amazon.com/omics/latest/dev/create-reference-store.html)). 가져올 파일이 있는 S3 버킷은 sequence store와 같은 리전에 있어야 한다. 가져오기 작업 하나는 read set을 100개까지 처리한다([AWS 2026, Fixed quotas](https://docs.aws.amazon.com/omics/latest/dev/fixed-quotas.html)). Read set을 가져오려면 먼저 `create-sequence-store`로 저장소를 만들고 돌려받은 ID를 `import.json`의 `sequenceStoreId`에 적는다([AWS 2026, Creating a sequence store](https://docs.aws.amazon.com/omics/latest/dev/create-sequence-store.html)). 서울 리전에는 저장 기능이 없으므로 아래 명령은 버지니아 북부 리전을 지정했다. 예의 계정 번호, 저장소 ID, 버킷 이름은 가상의 값이다.
+EC2에서 실행하는 EMR 클러스터는 primary, core, task라는 세 종류의 노드로 이루어진다. Primary 노드는 작업을 나누어 주고 진행 상태와 노드의 이상을 확인한다. Core 노드는 계산을 실행하면서 클러스터의 분산 파일시스템인 HDFS에 데이터를 저장하고 task 노드는 계산만 실행한다 ([AWS 2026, Understand node types](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-master-core-task-nodes.html)). Core 노드가 갑자기 사라지면 그 노드에 있던 HDFS 데이터를 잃을 수 있지만 task 노드에는 HDFS 데이터가 없다. 그래서 Spot 인스턴스는 task 노드에 먼저 쓴다. EMR 6.x부터는 작업 전체를 관리하는 프로세스인 application master가 task 노드에서도 실행될 수 있고 이 프로세스가 있는 노드가 Spot 중단으로 종료되면 작업이 실패할 수 있다. Task 노드에 Spot을 쓸 때는 클러스터를 만들 때 `--configurations`의 `yarn-site`에서 YARN의 node label을 켜고(`yarn.node-labels.enabled: true`, `yarn.node-labels.am.default-node-label-expression: 'CORE'`) application master를 core 노드에서만 실행하게 한다. YARN은 클러스터의 CPU와 메모리를 작업에 나누어 주는 프로그램이다 ([AWS 2026, Cluster configuration guidelines](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-plan-instances-guidelines.html)). Spot 요금과 중단된 작업의 재시도는 8장에서 설명한다. HDFS에 저장한 데이터는 클러스터를 종료하면 사라지므로 원본 VCF와 분석 결과는 S3에 두고 HDFS에는 계산 중에만 쓰는 파일을 둔다. EMR에서 실행한 Spark는 `s3://` 경로를 파일 경로처럼 읽고 쓴다. EMR 7.10.0부터 EMRFS 대신 S3A라는 프로그램이 이 연결을 맡고 `s3://` 주소는 그대로 쓴다 ([AWS 2026, Working with storage and file systems](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-plan-file-systems.html)). 한 번 S3에 올린 VCF와 annotation 테이블은 새 클러스터를 만들 때마다 복사하지 않고 읽는다.
 
-```json
-{
-  "sequenceStoreId": "1234567890",
-  "roleArn": "arn:aws:iam::111122223333:role/OmicsImportRole",
-  "sources": [
-    {
-      "sourceFiles": {
-        "source1": "s3://example-lab-delivery-virginia/run01/S01_R1.fastq.gz",
-        "source2": "s3://example-lab-delivery-virginia/run01/S01_R2.fastq.gz"
-      },
-      "sourceFileType": "FASTQ",
-      "subjectId": "P001",
-      "sampleId": "S01",
-      "name": "S01-run01",
-      "generatedFrom": "example sequencing center"
-    }
-  ]
-}
+클러스터의 크기와 종료 시점은 설정으로 정한다. Managed scaling을 켜면 EMR이 작업량을 보고 정해 둔 범위 안에서 core와 task 노드의 수를 바꾼다. `MaximumCoreCapacityUnits`로 core 노드의 상한을 정하면 그 이상의 용량은 task 노드로 늘어난다 ([AWS 2026, Using managed scaling](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-managed-scaling.html)). EMR 요금은 EC2와 EBS 요금에 더해지고 최소 1분, 그 뒤로는 초 단위로 청구된다 ([AWS 2026, Amazon EMR pricing](https://aws.amazon.com/emr/pricing/)). 분석이 끝난 클러스터를 켜 두면 노드 수만큼 요금이 계속 나온다. 자동 종료 정책에 유휴 시간을 지정하면 그 시간 동안 작업이 없던 클러스터를 EMR이 종료한다 ([AWS 2026, Using an auto-termination policy](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-auto-termination-policy.html)). 작업 로그는 클러스터를 만들 때 `--log-uri`로 지정한 S3 경로에 저장되므로 종료한 뒤에도 실패 원인을 찾을 수 있다. Quota가 부족하면 노드를 요청한 만큼 띄우지 못하며 확인하고 늘리는 방법은 8장에서 다룬다.
+
+---
+
+## Hail의 자료구조와 파티션
+
+Hail의 `MatrixTable`은 변이를 행, 샘플을 열로 둔 행렬이다(그림 9-1(a)). 변이 데이터에서는 행을 `locus`와 `alleles`로 찾고 열을 샘플 이름 `s`로 찾는다. 각 행과 열에 대응하는 entry에는 샘플마다 다른 값이 들어간다. `GT`는 genotype, `AD`는 allele별 리드 수, `DP`는 전체 리드 수, `GQ`는 genotype의 신뢰도다. 변이의 annotation은 행 필드에, 표현형과 공변량은 열 필드에, 데이터 전체에 하나뿐인 값은 global 필드에 둔다 ([Hail 2026, MatrixTable Overview](https://hail.is/docs/0.2/overview/matrix_table.html)). 유전자별 annotation이나 샘플 정보처럼 행만 있는 표는 `Table`로 읽고 키가 같은 행이나 열에 결합한다. Hail은 MatrixTable의 행을 파티션으로 나누어 저장하고 코어들이 파티션을 동시에 읽어 계산한다(그림 9-1(b)). 노드를 늘리면 동시에 계산하는 파티션이 늘어난다. 파티션이 코어보다 적으면 할 일이 없는 코어가 생기므로 코어 하나에 파티션을 적어도 2~4개 둔다 ([Hail 2026, MatrixTable.repartition](https://hail.is/docs/0.2/hail.MatrixTable.html#hail.MatrixTable.repartition)). 변이를 많이 걸러 내어 행이 얼마 없는 파티션이 늘었을 때는 파티션을 합치면 처리 시간을 줄일 수 있다.
+
+![그림 9-1. MatrixTable과 EMR 클러스터의 파티션 처리](../assets/figures/ch09_fig01_hail-partitions.png)
+
+**그림 9-1. MatrixTable과 EMR 클러스터의 파티션 처리.** (a) MatrixTable의 행, 열, entry, global 필드. 가로 점선은 파티션의 경계이고 파티션은 유전자와 관계없이 위치 순서로 나뉜다. `locus`에는 22번 염색체의 위치만 적었고 주황색은 참조와 다른 allele이 있는 genotype, `./.`은 판정하지 못한 genotype이다. (b) Core 노드와 task 노드에 있는 CPU 코어가 S3에 저장한 파티션을 하나씩 읽어 계산한다. 숫자는 파티션의 번호이고 초록색은 계산 중인 파티션, 회색은 대기 중인 파티션이다. (a)의 값과 (b)의 노드와 파티션 수는 가상의 예다.
+
+행마다 따로 계산하는 필터는 한 파티션 안에서 끝난다. 변이를 유전자별로 묶거나 행의 키를 바꾸면 여러 파티션에 흩어진 행을 다시 모아야 하고 이 과정을 셔플(shuffle)이라고 한다. 셔플은 중간 결과를 디스크에 쓰고 네트워크로 옮기므로 Spark 연산 가운데 비용이 크다 ([Apache Spark 2026, Shuffle operations](https://spark.apache.org/docs/4.1.1/rdd-programming-guide.html#shuffle-operations)). 셔플이 긴 단계에서는 코어 수와 함께 노드의 메모리, 임시 디스크, 네트워크 대역폭을 확인한다. 계산이 많은 작업에는 CPU 비중이 큰 인스턴스가, 메모리를 많이 쓰는 작업에는 메모리 비중이 큰 인스턴스가 유리할 수 있으므로 대표 데이터로 시험 클러스터를 돌려 사용률을 보고 고른다 ([AWS 2026, Cluster configuration guidelines](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-plan-instances-guidelines.html)). 인스턴스 계열의 차이는 3장에서 설명한다. Hail은 `filter_rows`나 `annotate_rows`를 만나면 계산할 내용만 기록하고 `show`나 `count`나 `write`처럼 결과가 필요한 명령에서 한꺼번에 실행한다 ([Hail 2026, Expressions Overview](https://hail.is/docs/0.2/overview/expressions.html)). 같은 중간 결과를 여러 번 쓰는 분석에서는 `checkpoint`로 S3에 저장해 두어야 앞 단계를 되풀이해 계산하지 않는다.
+
+---
+
+## Project VCF와 VariantDataset
+
+그림 9-2는 네 샘플의 같은 열두 위치를 project VCF와 VDS로 저장한 예다. Project VCF는 적어도 한 샘플에서 변이가 나온 위치만 행으로 두고 그 행에 모든 샘플의 genotype을 적는다(그림 9-2(a)). 한 사람에게만 있는 변이에도 모든 샘플의 칸이 생기므로 코호트가 커질수록 `0/0`을 적은 칸이 많아진다. 행이 없는 위치에서는 모든 샘플이 참조 염기를 가졌는지, 리드가 부족해 genotype을 정하지 못했는지 알 수 없다. VDS는 `variant_data`와 `reference_data`라는 두 MatrixTable로 이루어진다(그림 9-2(b)). `variant_data`에는 샘플마다 참조와 다른 genotype을 저장하고 변이를 찾는 프로그램에 따라 genotype을 정하지 못한 기록도 일부 들어간다. `reference_data`에는 reference block을 저장한다 ([Hail 2026, Variant Dataset](https://hail.is/docs/0.2/vds/index.html)). Reference block은 한 샘플에서 참조 염기로 판정된 이웃한 위치들을 시작 위치, 마지막 위치인 `END`, `DP`와 `GQ` 같은 품질 값으로 적은 한 줄의 기록이다. Hail 0.2.134부터는 VDS 파일에 `END` 대신 block의 길이인 `LEN`을 저장하고 읽을 때 `END`를 계산해 함께 보여 준다 ([Hail 2026, Change Log](https://hail.is/docs/0.2/change_log.html)). 이 block은 GVCF에서 온다. GVCF는 한 샘플의 변이와 참조 구간을 함께 적은 VCF이고 VDS는 여러 샘플의 GVCF를 `hl.vds.new_combiner`로 합쳐 만든다. GVCF에 있던 block을 그대로 옮기므로 VDS에서는 변이가 없는 위치에서도 샘플마다 참조로 판정했는지 확인할 수 있다.
+
+![그림 9-2. 같은 네 샘플을 저장한 project VCF와 VDS](../assets/figures/ch09_fig02_pvcf-vds.png)
+
+**그림 9-2. 같은 네 샘플을 저장한 project VCF와 VDS.** (a) Project VCF에는 변이가 나온 두 위치의 행만 있고 행마다 네 샘플의 genotype이 모두 있다. (b) VDS의 `reference_data`는 샘플별 reference block을, `variant_data`는 변이가 나온 샘플의 genotype을 저장한다. 막대 안에는 `GQ`와 `END`를 적었고 `variant_data`의 빈 칸은 저장하지 않은 값이며 그 샘플이 참조로 판정되었는지는 `reference_data`에서 확인한다. S4는 9~12번 위치에 리드가 없다. (c) gnomAD v4.0의 엑솜 955,213개를 VDS로 저장한 용량과 project VCF로 저장했을 때의 추정 용량. (a)와 (b)는 가상의 GVCF 네 개를 Hail로 합쳐 얻은 결과다.
+
+한 샘플의 GVCF에서 `GQ`가 같은 구간에 드는 것처럼 품질이 비슷한 이웃 위치는 한 block으로 묶인다. 애니메이션 9-1은 위치마다 있던 기록이 block으로 묶이는 과정과 다른 샘플에서 변이가 나온 위치의 genotype을 block에서 찾는 과정을 보여 준다. 변이가 드물고 품질이 고른 구간일수록 한 줄로 묶이는 위치가 많아진다. 엑솜 955,213개를 모은 gnomAD v4.0은 VDS로 18 TB였고 project VCF로 만들었다면 897 TB가 필요했을 것으로 추정되었다(그림 9-2(c)) ([gnomAD Production Team 2023, gnomAD v4.0](https://gnomad.broadinstitute.org/news/2023-11-gnomad-v4-0/)). All of Us의 전장유전체 245,350명은 GVCF로 292.6 TiB, VDS로 20.95 TiB였다. 형식마다 저장한 필드와 block을 나눈 `GQ` 간격이 다르므로 두 용량의 차이에는 이 선택의 영향도 들어 있다 ([Poterba et al. 2024](https://doi.org/10.1093/bioinformatics/btae746)). 뒤이어 공개된 gnomAD v4.1은 VDS에 있는 참조 정보를 써서 변이가 나오지 않은 위치까지 allele number(AN)를 계산해 공개했다 ([gnomAD Production Team 2024, gnomAD v4.1](https://gnomad.broadinstitute.org/news/2024-04-gnomad-v4-1/)). AN은 그 위치에서 genotype을 판정한 allele의 총수이므로 변이가 없다는 결과가 몇 명을 판정해 얻은 것인지 알려 준다. 그림 9-2의 11번 위치에서는 S1, S2, S3에만 reference block이 있고 한 사람의 allele은 두 개이므로 AN이 6이다. S3에 올라간 gnomAD의 경로와 배포 형식은 11장에서 설명한다.
+
+<iframe src="../assets/animations/ch09-reference-block.html" title="위치별 참조 기록이 reference block으로 묶이고 다른 샘플의 변이 위치를 block에서 찾는 과정" loading="lazy" style="display:block;width:100%;height:495px;margin:1.5em 0 1em;border:0">
+
+![위치별 참조 기록이 reference block으로 묶이고 다른 샘플의 변이 위치를 block에서 찾는 과정](../assets/animations/ch09-reference-block.png)
+
+</iframe>
+
+**애니메이션 9-1. Reference block의 생성과 조회.** S1의 GVCF에서 참조 염기로 판정된 이웃 위치들이 두 block으로 묶이고 4번 위치의 변이는 `variant_data`에 저장된다. S3에서 변이가 나온 9번 위치의 S1 genotype은 5번에서 시작해 12번에서 끝나는 block을 찾아 `0/0`으로 채운다. 그림 9-2의 네 샘플 가운데 S1과 S3만 그렸다.
+
+---
+
+## Local allele과 dense 변환
+
+많은 사람을 모으면 한 위치에서 여러 allele이 발견된다. VCF의 `AD`는 allele마다 값을 하나씩 적고 `PL`은 가능한 이배체 genotype마다 리드와 얼마나 맞는지를 나타내는 값을 하나씩 적는다. Allele이 n개일 때 `PL` 값은 n(n+1)/2개이므로 allele이 2개이면 3개, 10개이면 55개, 100개이면 5,050개가 된다(그림 9-3(b)). 한 사람은 그 가운데 많아야 두 종류를 가지므로 배열의 값 대부분은 그 사람에게 없는 allele을 가리킨다. 코호트에서 발견된 allele에 차례로 붙인 번호를 전역 번호라고 하면 VDS는 샘플마다 필요한 allele의 전역 번호만 `LA`에 적는다. `LA` 안에서의 순서가 그 샘플의 지역 번호이고 VDS는 지역 번호에 맞춘 `LGT`, `LAD`, `LPL`을 저장한다. 예를 들어 A, AA, AAA, AAAA, AAAAA가 발견된 위치에서 AA와 AAAA를 가진 샘플은 `LA=[0,1,3]`과 `LAD=[0,14,16]`으로 기록되고 전역 번호를 쓰면 `AD=[0,14,0,16,0]`이 된다(그림 9-3(a)) ([Poterba et al. 2024](https://doi.org/10.1093/bioinformatics/btae746)). `LGT=1/2`의 1과 2는 지역 번호이므로 전역 genotype은 `1/3`이다. `hl.vds.local_to_global`은 지역 배열을 전역 배열로 펼친다. 이 변환은 정보를 더하지 않으면서 데이터를 크게 불릴 수 있으므로 project VCF를 만들 때처럼 전역 배열이 필요한 경우에만 쓴다 ([Hail 2026, local_to_global](https://hail.is/docs/0.2/vds/hail.vds.local_to_global.html)).
+
+![그림 9-3. Local allele의 번호와 PL 배열의 길이](../assets/figures/ch09_fig03_local-alleles.png)
+
+**그림 9-3. Local allele의 번호와 PL 배열의 길이.** (a) Allele 다섯 개가 발견된 위치에서 AA와 AAAA를 가진 샘플의 `AD`를 전역 번호와 지역 번호로 저장한 예. 주황색은 샘플이 가진 allele, 흰색은 참조 allele, 회색은 샘플에 없는 비참조 allele이다. (b) Allele 수에 따라 샘플 하나에 저장하는 값의 수. 가로축과 세로축은 로그 눈금이고 회색 점은 `PL`, 남색 점은 `LPL`이다. 두 선의 간격은 `LPL`을 써서 줄어드는 비율이다. `LPL`은 지역 번호로 저장한 `PL`이고 allele이 3개 이상일 때는 참조와 비참조 allele 두 개를 저장한 경우의 값이다. Allele이 2개나 3개이면 두 값이 같다.
+
+모든 변이와 모든 샘플의 genotype이 함께 필요한 분석에서는 `hl.vds.to_dense_mt`로 VDS를 dense MatrixTable로 바꾼다. 이 함수는 변이가 있는 행마다 각 샘플의 reference block을 찾아 `0/0`을 채운다. 어떤 위치를 덮는 block은 그 위치나 더 앞쪽에서 시작하므로 Hail은 앞쪽 행을 거슬러 읽어야 하고 전체 코호트를 dense로 바꾸는 작업은 느리고 비용이 많이 든다 ([Poterba et al. 2024](https://doi.org/10.1093/bioinformatics/btae746)). 분석할 샘플과 구간을 먼저 고르면 변환할 양이 줄어든다. `hl.vds.truncate_reference_blocks`로 긴 block을 정해 둔 길이에서 나누어 두면 앞쪽을 어디까지 읽을지 정해져 좁은 구간을 빠르게 찾을 수 있다 ([Hail 2026, truncate_reference_blocks](https://hail.is/docs/0.2/vds/hail.vds.truncate_reference_blocks.html)). Block의 최대 길이가 기록되지 않은 VDS에서는 `filter_intervals`가 `reference_data` 전체를 읽는다. 이때는 `hl.vds.store_ref_block_max_length`로 최대 길이를 기록해 둔다 ([Hail 2026, store_ref_block_max_length](https://hail.is/docs/0.2/vds/hail.vds.store_ref_block_max_length.html)). Rare variant를 가진 사람을 세는 burden 분석은 `variant_data`만, coverage 분석은 `reference_data`만 읽어도 된다 ([Hail 2026, Variant Dataset](https://hail.is/docs/0.2/vds/index.html)). 아래 코드는 샘플 목록과 한 구간을 고른 뒤 dense로 바꾼다. `lgt_to_gt`는 지역 번호로 적힌 `LGT`를 전역 번호의 `GT`로 바꾼다. 버킷 이름은 가상의 값이다.
+
+```python
+import hail as hl
+
+vds = hl.vds.read_vds("s3://my-cohort-bucket/vds/cohort.vds")
+samples = hl.import_table("s3://my-cohort-bucket/meta/samples.tsv", key="s")
+interval = hl.parse_locus_interval("chr22:20000001-20100000", reference_genome="GRCh38")
+
+vds = hl.vds.filter_samples(vds, samples, keep=True)
+vds = hl.vds.filter_intervals(vds, [interval], keep=True)
+
+mt = hl.vds.to_dense_mt(vds)
+mt = mt.annotate_entries(GT=hl.vds.lgt_to_gt(mt.LGT, mt.LA))
+```
+
+---
+
+## VCF import에서 association 검정까지
+
+Project VCF로 받은 데이터는 `hl.import_vcf`로 읽어 MatrixTable로 저장한 뒤 분석한다. VCF는 읽을 때마다 압축을 풀고 글자를 숫자로 바꾸어야 하므로 처음 한 번만 읽고 다음 단계부터는 S3에 저장한 `.mt`를 읽는다. 입력은 `.vcf`이거나 bgzip으로 압축한 `.vcf.bgz`여야 여러 코어가 나누어 읽는다. 파일 이름이 `.vcf.gz`이면 기본 설정에서 오류가 난다. 확장자만 `.gz`이고 bgzip으로 압축한 파일이면 `force_bgz=True`를 주거나 이름을 `.vcf.bgz`로 바꾼다. 일반 gzip 파일은 `force=True`로 읽을 수 있지만 파일 하나를 코어 하나가 처리하므로 bgzip으로 다시 압축한다 ([Hail 2026, import_vcf](https://hail.is/docs/0.2/methods/impex.html#hail.methods.import_vcf)). `split_multi_hts`는 allele이 셋 이상인 행을 allele 두 개씩의 행으로 나눈다. 아래 코드는 22번 염색체의 VCF를 읽어 MatrixTable로 저장하고 샘플 정보를 열 필드로 결합한다. 샘플 표에는 샘플 이름 `s`, 표현형 `phenotype`, 성별 `is_female`, principal component analysis (PCA) 점수인 `PC1`과 `PC2`가 있다고 가정한다. `impute=True`는 열의 자료형을 값에서 추정하므로 숫자로만 된 샘플 이름을 정수로 읽지 않도록 `s`의 자료형은 문자열로 지정한다. 버킷 이름은 가상의 값이다.
+
+```python
+import hail as hl
+
+bucket = "s3://my-cohort-bucket"
+hl.init(app_name="wgs-chr22", tmp_dir=f"{bucket}/tmp/")
+hl.default_reference("GRCh38")
+
+mt = hl.import_vcf(f"{bucket}/vcf/chr22.vcf.bgz", array_elements_required=False)
+mt = hl.split_multi_hts(mt)
+mt.write(f"{bucket}/mt/chr22.mt", overwrite=True)
+
+mt = hl.read_matrix_table(f"{bucket}/mt/chr22.mt")
+samples = hl.import_table(f"{bucket}/meta/samples.tsv", key="s", impute=True,
+                          types={"s": hl.tstr})
+mt = mt.annotate_cols(**samples[mt.s])
+```
+
+품질 관리에서는 샘플과 변이를 차례로 거른다. Call rate는 genotype이 정해진 비율이다. `sample_qc`는 샘플마다 call rate와 평균 depth 같은 값을 계산해 열 필드에 더하고 `variant_qc`는 변이마다 call rate와 allele frequency 같은 값을 행 필드에 더한다. 샘플을 거른 뒤에 변이 지표를 계산하므로 제외한 샘플이 변이의 call rate와 빈도에 들어가지 않는다. VCF의 `FILTER`가 `PASS`인 행은 `mt.filters`가 빈 집합이므로 `hl.len(mt.filters) == 0`으로 고른다. `FILTER`가 `.`인 행은 값이 비어 있어 이 조건에서 함께 빠진다. 코드의 0.97과 0.9는 예로 든 기준이며 실제 기준은 자기 데이터에서 지표의 분포를 보고 정한다. Annotation 테이블을 `locus`와 `alleles`를 키로 만들어 두면 변이마다 유전자 이름과 예측된 영향을 행 필드로 결합할 수 있다.
+
+```python
+mt = mt.filter_rows(hl.len(mt.filters) == 0)
+mt = hl.sample_qc(mt)
+mt = mt.filter_cols(mt.sample_qc.call_rate >= 0.97)
+mt = hl.variant_qc(mt)
+mt = mt.filter_rows(mt.variant_qc.call_rate >= 0.9)
+
+ann = hl.read_table(f"{bucket}/annotation/chr22_consequence.ht")
+mt = mt.annotate_rows(gene=ann[mt.row_key].gene,
+                      consequence=ann[mt.row_key].consequence)
+mt = mt.checkpoint(f"{bucket}/mt/chr22.qc.mt", overwrite=True)
+```
+
+Rare variant는 가진 사람이 적어 변이 하나씩 검정하면 차이를 찾기 어려우므로 유전자별로 모아 검정한다. 분석 조건에 맞아 검정에 넣는 변이를 qualifying variant라고 하고 아래 예에서는 코호트의 allele frequency가 0.001보다 낮은 `stop_gained` 변이를 고른다. `group_rows_by`와 `aggregate`는 같은 유전자의 변이를 모아 샘플마다 비참조 allele의 수를 센다. 유전자마다 행을 다시 모으는 단계라서 셔플이 생기지만 앞에서 qualifying variant만 골랐으므로 옮길 행이 적다. 마지막으로 `linear_regression_rows`가 유전자마다 비참조 allele의 수와 연속형 표현형의 관계를 검정한다. 공변량의 첫 값 `1.0`은 절편이다. 환자와 대조군처럼 두 값만 있는 표현형에는 `logistic_regression_rows`를 쓰고 `test="wald"`처럼 검정 방법을 지정한다 ([Hail 2026, linear_regression_rows](https://hail.is/docs/0.2/methods/stats.html#hail.methods.linear_regression_rows)). 결과 표는 S3에 내보내므로 클러스터를 종료한 뒤에도 연구실 서버나 노트북에서 읽을 수 있다.
+
+```python
+rare = mt.filter_rows((mt.variant_qc.AF[1] > 0) & (mt.variant_qc.AF[1] < 0.001)
+                      & (mt.consequence == "stop_gained"))
+burden = rare.group_rows_by(rare.gene).aggregate(
+    n_alt=hl.agg.sum(rare.GT.n_alt_alleles()))
+
+result = hl.linear_regression_rows(
+    y=burden.phenotype,
+    x=burden.n_alt,
+    covariates=[1.0, burden.is_female, burden.PC1, burden.PC2])
+result.export(f"{bucket}/results/chr22_stop_gained_burden.tsv.bgz")
+```
+
+---
+
+## EMR의 세 실행 형태
+
+EMR은 EC2, EKS, Serverless의 세 형태로 실행할 수 있다(표 9-1). EMR on EC2에서는 노드의 인스턴스 종류와 수를 정하고 노드에 접속하며 클러스터가 시작될 때 실행할 설치 스크립트(bootstrap action)를 지정한다. EMR on EKS는 이미 운영하는 Amazon EKS 클러스터에서 Spark 작업을 실행하므로 컨테이너를 여러 서버에 배치하는 프로그램인 Kubernetes에서 도는 다른 작업과 서버를 함께 쓸 수 있다 ([AWS 2026, Amazon EMR on EKS](https://docs.aws.amazon.com/emr/latest/EMR-on-EKS-DevelopmentGuide/emr-eks.html)). EMR Serverless는 작업을 제출하면 worker를 띄우고 기본 설정에서는 15분 동안 쓰지 않은 application을 멈춘다 ([AWS 2026, Application behavior](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/app-behavior.html)). Application은 EMR 버전과 worker의 상한을 정해 두고 작업을 제출하는 단위다. Serverless worker 하나는 최대 32 vCPU와 메모리 244 GB를 쓰고 표준 임시 디스크의 크기는 20~200 GB에서 정한다. 큰 테이블을 셔플할 때는 이 메모리와 디스크로 충분한지 시험한다. 작업의 기본 제한 시간은 12시간이며 `executionTimeoutMinutes`로 바꾼다 ([AWS 2026, Running jobs from the AWS CLI](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/jobs-cli.html)). EKS에서는 Hail을 넣은 컨테이너 이미지를 만들어 지정한다 ([AWS 2026, Customizing Docker images](https://docs.aws.amazon.com/emr/latest/EMR-on-EKS-DevelopmentGuide/docker-custom-images.html)). Serverless에서는 컨테이너 이미지를 지정하거나 ([AWS 2026, Customizing an EMR Serverless image](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/application-custom-image.html)) Python 라이브러리를 설치한 가상환경을 묶어 S3에 올리고 작업에 지정한다 ([AWS 2026, Using Python libraries](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/using-python-libraries.html)). BLAS와 LAPACK 같은 시스템 라이브러리는 Python 가상환경에 들어가지 않으므로 Hail에는 컨테이너 이미지를 먼저 고려한다.
+
+**표 9-1. EMR의 세 실행 형태.**
+
+| 형태 | 연구자가 관리하는 것 | Hail을 넣는 방법 | 제한과 준비 | 맞는 상황 |
+|---|---|---|---|---|
+| EMR on EC2 | 노드의 종류와 수, 종료 시점 | Primary 노드에 설치하고 bootstrap action으로 모든 노드에 라이브러리 설치 | HDFS 데이터는 클러스터와 함께 삭제 | Hail 클러스터를 처음 만들 때, 노드 구성을 바꾸며 시험할 때 |
+| EMR on EKS | EKS 클러스터와 컨테이너 이미지 | 컨테이너 이미지 | EKS를 운영할 사람이 필요 | 기관이 이미 EKS를 운영할 때 |
+| EMR Serverless | 작업 설정과 실행 환경 | 컨테이너 이미지나 묶어 올린 Python 가상환경 | Worker당 최대 32 vCPU와 244 GB, 기본 제한 시간 12시간 | 작업을 가끔 제출하고 노드를 관리할 사람이 없을 때 |
+
+Hail을 처음 쓰는 연구실에는 EMR on EC2가 맞다. Spark 클러스터의 노드에 Hail을 설치하는 공식 절차를 따를 수 있고 문제가 생기면 노드에 접속해 로그를 확인할 수 있다 ([Hail 2026, Install Hail on a Spark Cluster](https://hail.is/docs/0.2/install/other-cluster.html)). Hail에는 EMR용 도구가 들어 있지 않고 공식 문서는 Avillach Lab의 도구를 소개한다. 이 도구는 AWS 자원을 설정 파일대로 만드는 서비스인 CloudFormation으로 클러스터를 띄운다 ([Hail 2026, Amazon Web Services](https://hail.is/docs/0.2/cloud/amazon_web_services.html)). 이 도구의 [저장소](https://github.com/hms-dbmi/hail-on-AWS-spot-instances)는 2020년 6월 뒤로 갱신되지 않았으므로 지금의 Hail과 맞는지 먼저 확인한다. 기관에 EKS를 운영하는 팀이 있으면 그 팀이 쓰는 이미지 빌드와 권한 설정에 Hail을 더하는 방법이 있다. Serverless로 옮길 때는 계정에서 동시에 쓸 수 있는 vCPU의 quota를 확인한다. 기본값은 계정 전체에서 16이므로 worker들의 vCPU를 더해 16을 넘기려면 먼저 늘려야 한다 ([AWS 2026, Endpoints and quotas](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/endpoints-quotas.html)). 실행 형태를 바꾸면 Hail을 설치하는 방법, 작업을 제출하는 명령, 메모리와 디스크 설정을 고친다.
+
+---
+
+## 로컬 실습의 EMR 이전
+
+[`joonan-lab/hail_tutorial`](https://github.com/joonan-lab/hail_tutorial)은 1000 Genomes의 22번 염색체 일부를 개인 컴퓨터나 Colab에서 분석하는 Hail 실습이다. VCF를 읽어 가계와 샘플 정보를 결합하고 샘플과 변이의 품질을 확인하며 PCA와 annotation을 거쳐 de novo variant (DNV)와 rare variant를 고른 뒤 회귀 분석을 실행한다. 이 순서와 Hail 함수는 EMR에서도 같다. EMR로 옮길 때는 입력과 출력 경로를 S3로 바꾸고 `hl.init`의 `tmp_dir`에 모든 노드가 읽고 쓸 수 있는 S3나 HDFS 경로를 지정한다. 노드 하나의 로컬 디스크를 임시 경로로 쓰면 다른 노드가 그 파일을 찾지 못한다. Hail과 Spark의 버전도 맞춘다. 2022년에 만든 실습은 Java 8을 쓰지만 2026년 11월에 나온 Hail 0.2.140은 Spark 4.1, Scala 2.13, Java 17 이상, Python 3.12 이상이 필요하다 ([Hail 2026, Change Log](https://hail.is/docs/0.2/change_log.html)). 아래에서는 EMR의 장기 지원 버전인 `emr-spark-8.1.0`을 쓴다. 이 버전은 Spark 4.1.1과 Java 17을 담고 있고 Python은 3.11과 3.13을 함께 설치한다 ([AWS 2026, emr-spark-8.1.0](https://docs.aws.amazon.com/emr/latest/ReleaseGuide/emr-spark810-release.html)). `emr-spark-8.x`의 운영체제인 Amazon Linux 2023의 `python3`는 3.9이고 PySpark의 기본 Python은 3.11이다 ([AWS 2026, emr-spark-8.0.0](https://docs.aws.amazon.com/emr/latest/ReleaseGuide/emr-spark800-release.html)). 두 버전 모두 Hail의 요구보다 낮으므로 Hail을 빌드할 때와 실행할 때 3.13을 지정한다. Spark 3.5를 담은 `emr-7.14.0`에서는 0.2.139까지의 Hail을 쓴다 ([AWS 2026, Application versions in Amazon EMR 7.x releases](https://docs.aws.amazon.com/emr/latest/ReleaseGuide/emr-release-app-versions-7.x.html)).
+
+Hail을 클러스터에 설치하려면 primary 노드에서 Java 21 JDK로 Hail을 소스에서 빌드하고 모든 core와 task 노드에 선형대수 라이브러리인 BLAS와 LAPACK을 설치한다 ([Hail 2026, Install Hail on a Spark Cluster](https://hail.is/docs/0.2/install/other-cluster.html)). Hail 문서의 `apt-get` 명령은 Debian용이고 Amazon Linux 2023에서는 `dnf`를 쓴다. 노드마다 해야 하는 라이브러리 설치는 스크립트로 만들어 S3에 올리고 bootstrap action으로 지정한다. 아래 명령에서 쓰는 `install-blas.sh`에는 `#!/bin/bash`와 `sudo dnf install -y blas lapack` 두 줄을 적는다. Bootstrap action은 EMR이 Spark를 설치하기 전에 모든 노드에서 실행되고 나중에 늘어난 노드에서도 실행된다 ([AWS 2026, Create bootstrap actions](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-plan-bootstrap.html)). 아래 명령은 primary 노드 하나와 core 노드 두 개로 시험용 클러스터를 만들고 두 시간 동안 쓰지 않으면 종료하게 한다. 버킷, 키, 서브넷, 역할의 이름은 자기 계정의 값으로 바꾸고 `--service-role`과 `InstanceProfile`에 적은 역할은 미리 만들어 둔다. `--tags`에 적은 태그는 EMR의 기본 정책이 요구하므로 서브넷과 이미 있는 보안 그룹에도 같은 태그를 단다. EMR이 보안 그룹을 새로 만들게 하려면 VPC에도 단다 ([AWS 2026, Getting started with Amazon EMR](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-gs.html)).
+
+```bash
+aws emr create-cluster \
+  --name "hail-chr22-test" \
+  --release-label emr-spark-8.1.0 \
+  --applications Name=Spark \
+  --service-role EMR_DefaultRole_V2 \
+  --ec2-attributes 'KeyName=my-key,SubnetId=subnet-0123456789abcdef0,InstanceProfile=EMR_EC2_DefaultRole' \
+  --instance-type m5.xlarge \
+  --instance-count 3 \
+  --bootstrap-actions Path="s3://my-cohort-bucket/bootstrap/install-blas.sh" \
+  --log-uri s3://my-cohort-bucket/logs/ \
+  --tags for-use-with-amazon-emr-managed-policies=true \
+  --auto-termination-policy IdleTimeout=7200
+```
+
+클러스터가 준비되면 primary 노드에 사용자 이름 `hadoop`으로 SSH 접속해 아래 첫 번째 블록으로 Hail을 빌드한다. 접속하려면 primary 노드의 보안 그룹에서 자기 IP 주소에 22번 포트를 열어 둔다 ([AWS 2026, Getting started with Amazon EMR](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-gs.html)). 첫 번째 블록은 Hail 설치 문서의 예에 이 클러스터의 Spark와 Python 버전을 적용했다. 환경변수 `JAVA_HOME`에는 앞줄에서 설치한 JDK 21의 경로를 지정한다. 빌드는 YARN에서 도는 작업이 아니어서 그동안에도 유휴 시간이 쌓이므로 `IdleTimeout`을 빌드에 걸리는 시간보다 길게 잡는다 ([AWS 2026, Using an auto-termination policy](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-auto-termination-policy.html)). 빌드가 끝나면 두 번째 블록의 `spark-submit`으로 Hail 스크립트를 제출한다. 두 번째 블록은 Hail 설치 문서의 예에서 JAR 파일의 경로를 이 설치에 맞게 고치고 driver와 executor 모두 Python 3.13을 쓰도록 지정했다. JAR 파일에는 Hail의 Java 코드가 들어 있고 Kryo는 노드 사이에 보낼 데이터를 바이트로 바꾸는 라이브러리다. 두 블록 모두 실제 클러스터에서 확인하지 않았으므로 작은 클러스터에서 빌드가 끝나는지 먼저 본다. `extraClassPath`를 새로 지정하면 EMR이 넣어 둔 기본값이 빠질 수 있으므로 S3 파일을 읽는 작은 스크립트로 먼저 시험한다. 이어서 22번 염색체의 작은 구간만 잘라 낸 VCF를 `import_vcf`로 읽고 `mt.count()`가 끝나는지 확인한 뒤 `VCF import에서 association 검정까지` 절의 코드를 실행한다. 22번 염색체를 분석한 시간에 전체 변이 수와 22번 염색체 변이 수의 비율을 곱하면 같은 크기의 클러스터에서 걸릴 시간을 어림할 수 있다 ([Hail 2026, General Advice](https://hail.is/docs/0.2/cloud/general_advice.html)). PCA처럼 계산량이 데이터 크기에 비례하지 않는 단계는 이 방법으로 어림할 수 없으므로 크기가 다른 표본에서 시간을 따로 잰다.
+
+```bash
+# primary 노드에서 Hail을 빌드한다
+sudo dnf install -y git make gcc-c++ java-21-amazon-corretto-devel lz4-devel python3.13-pip
+git clone --branch 0.2.140 https://github.com/hail-is/hail.git
+cd hail/hail
+python3.13 -m pip install build uv
+export PATH="$HOME/.local/bin:$PATH"
+JAVAC=$(rpm -ql java-21-amazon-corretto-devel | grep '/bin/javac$' | head -n 1)
+export JAVA_HOME="${JAVAC%/bin/javac}"
+make install-on-cluster HAIL_BUILD_MODE=Release HAIL_COMPILE_NATIVES=1 \
+  SPARK_VERSION=4.1.1 HAIL_PYTHON3=python3.13
 ```
 
 ```bash
-aws omics create-sequence-store --name example-lab-reads --region us-east-1
-
-aws omics start-read-set-import-job \
-  --cli-input-json file://import.json \
-  --region us-east-1
+# primary 노드에서 Hail 스크립트를 제출한다
+HAIL_HOME=$(python3.13 -m pip show hail | awk '/^Location:/ {print $2 "/hail"}')
+JAR="$HAIL_HOME/backend/hail-all-spark.jar"
+PY313=$(command -v python3.13)
+spark-submit \
+  --jars "$JAR" \
+  --conf spark.driver.extraClassPath="$JAR" \
+  --conf spark.executor.extraClassPath=./hail-all-spark.jar \
+  --conf spark.serializer=org.apache.spark.serializer.KryoSerializer \
+  --conf spark.kryo.registrator=is.hail.kryo.HailKryoRegistrator \
+  --conf spark.pyspark.python="$PY313" \
+  --conf spark.pyspark.driver.python="$PY313" \
+  hail-script.py
 ```
-
-30일 동안 접근하지 않은 read set은 보관 상태(ARCHIVED)로 바뀌며 다시 읽으려면 활성화해야 한다([AWS 2026, HealthOmics storage](https://docs.aws.amazon.com/omics/latest/dev/sequence-stores.html)). 보관 상태의 read set을 입력으로 지정한 run은 실패한다([AWS 2026, Workflow definition requirements](https://docs.aws.amazon.com/omics/latest/dev/workflow-defn-requirements.html)). 오래된 샘플을 다시 분석할 때는 활성화 작업이 끝난 뒤에 run을 시작한다. Sequence store는 파일을 압축해서 보관하기 때문에 내보낸 파일이 처음 올린 파일과 바이트 단위로 다를 수 있다. 헤더가 있는 uBAM, BAM, CRAM에는 store ID와 가져온 시각을 적은 `@CO` 줄이 추가된다([AWS 2026, HealthOmics ETags](https://docs.aws.amazon.com/omics/latest/dev/etags-and-provenance.html)). 서열 내용이 그대로인지는 파일의 내용으로 계산한 값인 HealthOmics ETag로 확인한다. 이 값은 FASTQ에서는 압축을 푼 전체 내용의 해시이고 BAM과 CRAM에서는 정렬 부분의 해시이며 read set이 저장되어 있는 동안 바뀌지 않는다. S3 URI로 읽을 때 함께 나오는 S3 ETag는 활성화할 때마다 달라질 수 있으므로 파일을 식별하는 값으로 쓰지 않는다. 시퀀싱 회사가 보낸 파일을 바이트까지 똑같이 보관해야 하는 연구실은 원본을 S3 버킷에도 저장한다.
-
-활성 상태의 read set은 S3 URI로 읽을 수 있다([AWS 2026, Accessing read sets with S3 URIs](https://docs.aws.amazon.com/omics/latest/dev/s3-access.html)). Nextflow, WDL, CWL로 쓴 run의 입력 매개변수에 이 주소를 적으면 FASTQ를 S3 버킷에 따로 복사하지 않아도 된다. HTSlib과 samtools는 1.20부터 이 주소를 바로 읽는다. 컴퓨터에 설치한 IGV와 S3를 폴더처럼 연결하는 Mountpoint for Amazon S3(11장)도 이 주소를 지원한다. 공개 IGV 웹사이트에서는 이 주소를 열 수 없다. 웹 페이지가 다른 주소의 파일을 읽게 해 주는 CORS 설정을 이 주소가 지원하지 않기 때문이다. BAM과 CRAM은 가져올 때 색인이 만들어지므로 관심 있는 유전자 구간만 읽을 수 있으며 구간을 읽는 원리는 10장에서 설명한다. Sequence store를 만들 때 태그 키를 5개까지 지정하면 read set의 태그 가운데 키가 같은 것이 S3 객체에도 적용된다([AWS 2026, Creating a sequence store](https://docs.aws.amazon.com/omics/latest/dev/create-sequence-store.html)). 이 태그를 권한 정책의 조건으로 쓰면 과제나 코호트마다 읽을 수 있는 사람을 나눌 수 있다. 저장 요금은 염기 수로 계산하고 저장한 지 30일이 되기 전에 지운 데이터에는 30일까지의 요금을 매긴다([AWS 2026, AWS HealthOmics pricing](https://aws.amazon.com/healthomics/pricing/)). 여러 팀이 많은 샘플을 샘플 정보로 찾아 함께 읽는다면 sequence store가 편하다. 한 번 분석한 뒤 거의 읽지 않는 FASTQ라면 S3 버킷과 lifecycle 설정(20장)으로 관리할 수 있다.
-
----
-
-## Nextflow run의 실행
-
-Nextflow는 분석 단계를 process로 나누어 적고 앞 단계의 출력을 다음 단계의 입력으로 넘기는 워크플로 언어다. 단계마다 쓸 vCPU와 메모리, 재시도 규칙은 `nextflow.config`라는 설정 파일에 적는다. Process 하나가 입력 하나를 처리하는 실행이 HealthOmics의 task이며 task마다 인스턴스가 따로 할당된다([AWS 2026, Task lifecycle](https://docs.aws.amazon.com/omics/latest/dev/workflow-run-tasks.html)). HealthOmics가 지원하는 Nextflow는 22.04, 23.10, 24.10, 25.10, 26.04, 26.10이고 옛 문법인 DSL1은 22.04에서만 실행된다([AWS 2026, Workflow language versions](https://docs.aws.amazon.com/omics/latest/dev/workflows-lang-versions.html)). 버전을 지정하지 않으면 23.10이 쓰인다. 그런데 HealthOmics는 지원이 끝나기 12개월 전부터 그 버전으로 새 workflow를 만들지 못하게 한다([AWS 2026, Nextflow version retention policy](https://docs.aws.amazon.com/omics/latest/dev/nextflow-version-retention-policy.html)). 22.04는 2027년 4월, 23.10은 2027년 11월 30일에 지원이 끝날 예정이므로 두 버전 모두 2026년 12월에는 이미 이 기간에 들어 있다. 전에 만든 workflow는 지원이 끝난 뒤에도 2년 동안 실행할 수 있으나 요금이 첫 해에는 2배, 둘째 해에는 4배다. 2년이 지나면 그 버전으로 시작한 run은 실패한다. 24.10의 지원은 2027년 11월까지만 보장되므로 새로 등록하는 파이프라인은 `nextflow.config`의 `manifest.nextflowVersion`에 25.10 이후의 버전 하나를 정확히 적고 시험한다. `>=23.10`처럼 범위로 적으면 HealthOmics는 그 안에서 23.10을 먼저 고른다. DSL1로 쓴 파이프라인은 DSL2로 고쳐야 새로 등록할 수 있다. 26.04부터는 엄격한 문법 검사가 기본이므로 서버에서 쓰던 오래된 코드는 고쳐야 할 수 있다. 플러그인은 HealthOmics가 미리 설치한 것만 쓸 수 있다([AWS 2026, Workflow definition specifics for Nextflow](https://docs.aws.amazon.com/omics/latest/dev/workflow-definition-nextflow.html)). 공개 Nextflow 파이프라인 모음인 nf-core에서 가져온 파이프라인이라면 필요한 플러그인이 있는지 먼저 확인한다.
-
-Workflow를 등록할 때는 정의 파일과 `nextflow.config`를 ZIP으로 묶는다. ZIP에 정의 파일이 여럿이고 주 파일의 이름이 `main`이 아니면 `--main`으로 주 파일을 지정한다. 입력 매개변수의 목록인 parameter template은 HealthOmics가 정의 파일을 읽어 만들며 설명을 붙이려면 JSON 파일로 직접 낼 수도 있다([AWS 2026, Parameter templates](https://docs.aws.amazon.com/omics/latest/dev/parameter-templates.html)). 컨테이너 이미지는 AWS의 이미지 저장소인 Amazon ECR에 둔다. Docker Hub나 Quay 같은 외부 레지스트리의 이미지는 ECR에 자동으로 복사되도록 연결해서 쓸 수 있다([AWS 2026, Third-party registries supported by pull through cache](https://docs.aws.amazon.com/omics/latest/dev/containers-ptc-registries.html)). Run에 지정하는 IAM Role에는 입력과 출력 버킷, 컨테이너 이미지, 로그에 접근하는 권한이 필요하며 Role의 원리는 2장에 있다. HealthOmics가 이 Role을 쓸 수 있게 하려면 Role의 신뢰 정책에 `omics.amazonaws.com`을 적는다([AWS 2026, Service roles for AWS HealthOmics](https://docs.aws.amazon.com/omics/latest/dev/permissions-service.html)). ECR 저장소마다 HealthOmics 서비스가 이미지를 가져가도록 허용하는 정책도 따로 만들어야 한다([AWS 2026, Amazon ECR permissions](https://docs.aws.amazon.com/omics/latest/dev/permissions-ecr.html)).
-
-샘플마다 달라지는 값은 JSON 파일에 적고 키는 파이프라인이 `params`로 읽는 이름과 같게 쓴다. 참조 유전체의 색인처럼 도구가 함께 읽는 파일도 workflow 정의에 입력으로 적어야 한다([AWS 2026, HealthOmics run inputs](https://docs.aws.amazon.com/omics/latest/dev/workflows-run-inputs.html)). `S01.json`은 FASTQ가 한 쌍인 샘플 S01의 입력을 적은 예이고 색인은 생략했다. 여러 lane에서 시퀀싱해 FASTQ가 여러 쌍인 샘플은 파일 목록을 적은 CSV인 sample sheet를 입력으로 주고 쌍마다 정렬한 결과를 샘플별로 합친 뒤 중복을 표시한다. `create-workflow`가 돌려준 ID를 다음 두 명령에 넣는다. 등록에는 시간이 걸리므로 `wait workflow-active`로 등록이 끝나기를 기다린 뒤 run을 시작한다. 이 예는 서울 리전에서 실행하며 버킷도 모두 서울에 있다고 가정했다. 이름과 번호는 가상의 값이다.
-
-```json
-{
-  "sample_id": "S01",
-  "fastq_1": "s3://example-lab-delivery/run01/S01_R1.fastq.gz",
-  "fastq_2": "s3://example-lab-delivery/run01/S01_R2.fastq.gz",
-  "reference": "s3://example-lab-reference/GRCh38/GRCh38.fa"
-}
-```
-
-```bash
-aws omics create-workflow \
-  --name germline-wgs \
-  --engine NEXTFLOW \
-  --definition-zip fileb://germline-wgs.zip \
-  --region ap-northeast-2
-
-aws omics wait workflow-active --id 1234567 --region ap-northeast-2 && \
-aws omics start-run \
-  --workflow-id 1234567 \
-  --role-arn arn:aws:iam::111122223333:role/OmicsRunRole \
-  --name S01-germline \
-  --parameters file://S01.json \
-  --output-uri s3://example-lab-results/germline/ \
-  --storage-type DYNAMIC \
-  --request-id S01-germline-v1 \
-  --region ap-northeast-2
-```
-
-`wait` 명령은 약 30초 동안만 확인하고 등록에 실패했을 때도 오류로 끝난다. 오류가 나면 `aws omics get-workflow --id 1234567 --region ap-northeast-2`로 상태를 확인한다. `CREATING`이면 둘째 묶음을 다시 실행하고 `FAILED`이면 `statusMessage`에 나온 원인을 고쳐 다시 등록한다. 등록한 정의는 바꿀 수 없으므로 나중에 코드나 `nextflow.config`를 고쳤다면 `create-workflow-version`으로 새 버전을 등록하고 `start-run`의 `--workflow-version-name`에 그 버전을 적는다.
-
-Run이 시작되면 HealthOmics는 run storage라는 임시 파일시스템을 만들고 run이 끝나면 지운다. Task들은 이 파일시스템에서 입력을 읽고 중간 파일을 주고받는다. 용량이 사용량에 맞춰 바뀌는 dynamic과 1,200 GiB부터 미리 정하는 static 가운데 하나를 고른다([AWS 2026, Run storage types](https://docs.aws.amazon.com/omics/latest/dev/workflows-run-types.html)). 사용 안내서는 dynamic을, AWS CLI의 `start-run` 도움말은 static을 기본값으로 적고 있으므로 `--storage-type`을 직접 지정한다. Task의 결과를 S3로 내보내려면 `publishDir`을 `/mnt/workflow/pubdir`로 지정해 그 폴더에 넣는다. 25.10부터는 workflow의 `output` 블록으로도 지정할 수 있다. 실행 보고서처럼 task 밖에서 만든 파일은 25.10 이후 버전에서 `/mnt/workflow/output/`에 쓰면 내보내진다. 이 파일은 출력 위치의 `output/` 아래에 저장된다. `outdir` 매개변수를 쓰는 nf-core 파이프라인은 25.10 이후 버전에서 `outdir`의 값을 `/mnt/workflow/output/`으로 준다([AWS 2026, Workflow definition specifics for Nextflow](https://docs.aws.amazon.com/omics/latest/dev/workflow-definition-nextflow.html)). 서버에서 쓰던 `publishDir "results"`를 그대로 옮기면 결과가 S3에 저장되지 않으므로 첫 시험 run에서 출력 파일의 목록을 확인한다. 결과는 기본으로 `--output-uri` 아래의 run ID 폴더에 저장된다([AWS 2026, Run outputs](https://docs.aws.amazon.com/omics/latest/dev/workflows-run-outputs.html)). 폴더 이름만으로는 어느 샘플인지 알 수 없으므로 샘플 ID와 run ID를 짝지은 표를 따로 저장한다. Task의 로그는 AWS의 로그 저장 서비스인 Amazon CloudWatch Logs에서 보며 S3에는 `logs` 폴더에 Nextflow 엔진의 로그만 저장된다([AWS 2026, Logs in CloudWatch](https://docs.aws.amazon.com/omics/latest/dev/monitoring-cloudwatch-logs.html)).
-
-Task 하나가 오류로 끝나면 HealthOmics는 기본 설정에서 run 전체를 종료한다. Nextflow의 `errorStrategy`를 `retry`로 지정하면 실패한 task를 한 번 더 실행하고 횟수는 `maxRetries`로 늘린다([AWS 2026, Workflow definition specifics for Nextflow](https://docs.aws.amazon.com/omics/latest/dev/workflow-definition-nextflow.html)). HealthOmics 쪽에서 생긴 서비스 오류(HTTP 상태 코드 5XX)를 다시 실행하는 기본 횟수는 문서마다 다르다. 위의 Nextflow 문서는 23 이후 버전에서 두 번까지라고 적고 run 상태를 설명하는 문서는 Nextflow에서는 다시 실행하지 않는다고 적는다([AWS 2026, Monitoring runs](https://docs.aws.amazon.com/omics/latest/dev/monitoring-runs.html)). 그래서 `errorStrategy`와 `maxRetries`를 직접 지정한다. 서비스 오류의 재시도를 끄려면 `omicsRetryOn5xx = false`를 적는다. 일시적인 오류는 다시 실행하면 해결될 수 있지만 손상된 FASTQ나 잘못된 참조 유전체로 생긴 오류는 다시 실행해도 되풀이된다. 메모리가 부족해 실패한 task는 메모리를 늘려야 끝난다([AWS 2026, Run failure reasons](https://docs.aws.amazon.com/omics/latest/dev/workflows-run-errors.html)). Nextflow에서는 메모리를 `{ 32.GB * task.attempt }`로 적어 시도할 때마다 늘릴 수 있다([Nextflow 2026, Dynamic task resources](https://docs.seqera.io/nextflow/process#dynamic-task-resources)). 실패 원인에 따라 재시도할지 정하는 원리는 AWS Batch를 예로 7장에서 다룬다.
-
-Task 하나의 최대 실행 시간은 `time`으로 정한다. 이 시간을 넘긴 task는 실패로 처리되고 `retry`를 지정했으면 다시 실행된다. Private workflow의 요금은 task가 쓴 인스턴스 시간과 run storage로 계산하며 실패하거나 취소한 run에도 그때까지 쓴 만큼 매긴다([AWS 2026, AWS HealthOmics pricing](https://aws.amazon.com/healthomics/pricing/)). 그래서 40명분을 한꺼번에 시작하기 전에 샘플 하나로 시험하고 `time`과 `maxRetries`에 상한을 둔다. 아래 `nextflow.config`는 모든 task를 한 번까지, 정렬은 두 번까지 다시 실행한다. 정렬의 메모리는 첫 시도에 32 GB, 둘째에 64 GB, 셋째에 96 GB를 요청하고 시도마다 8시간을 넘기면 멈춘다. 이 설정은 원인을 가리지 않으므로 손상된 FASTQ로 실패한 task도 정한 횟수만큼 다시 실행된다. 입력 파일의 검사는 run을 시작하기 전에 끝낸다.
-
-```groovy
-manifest {
-  nextflowVersion = '25.10.0'
-}
-
-process {
-  errorStrategy = 'retry'
-  maxRetries = 1
-
-  withName: 'ALIGN' {
-    cpus = 16
-    memory = { 32.GB * task.attempt }
-    time = '8h'
-    maxRetries = 2
-  }
-}
-```
-
-파이프라인의 마지막 단계에서 실패한 run을 처음부터 다시 실행하면 몇 시간 걸린 정렬도 다시 계산한다. Call caching은 끝난 task의 출력을 S3에 저장해 두었다가 다음 run에서 같은 계산이 나오면 그 출력을 쓰는 기능이다([AWS 2026, How call caching works](https://docs.aws.amazon.com/omics/latest/dev/how-run-cache.html)). 기본으로 꺼져 있으며 S3 위치를 지정해 run cache를 만들고 `start-run`의 `--cache-id`로 지정해야 쓸 수 있다. HealthOmics는 Nextflow가 쓰는 비교 방식에 S3 객체의 ETag와 컨테이너 이미지의 내용으로 계산한 고유 값(digest)을 더해 앞 run과 같은 계산인지 판단한다. 실패한 run의 결과만 저장하는 방식(`CACHE_ON_FAILURE`)과 모든 run의 결과를 저장하는 방식(`CACHE_ALWAYS`)이 있다. 많은 샘플을 한꺼번에 실행할 때 뒤의 방식을 쓰면 저장량과 내보내는 시간이 늘어난다. Nextflow에서는 23.10 이후 버전에서 쓸 수 있고 컨테이너와 출력이 정의된 task만 저장된다. 실행할 때마다 바뀌는 값을 매개변수로 넘긴 task와 재시도한 task의 출력은 저장 대상에서 빠진다. 정렬이 둘째 시도에서 성공했다면 다음 run에서 정렬을 다시 계산한다. 난수나 현재 시각을 쓰는 task는 같은 입력에서도 출력이 달라질 수 있으므로 process에 `cache false`를 적어 저장 대상에서 뺀다([AWS 2026, Engine-specific caching features](https://docs.aws.amazon.com/omics/latest/dev/workflow-cache-per-engine.html)). Run 전체의 최대 실행 시간을 넘겼거나 파일시스템의 용량 부족으로 실패하면 출력이 저장되지 않는다. Run의 IAM Role에는 cache를 두는 S3 위치에 접근하는 권한도 필요하다([AWS 2026, Using the run cache](https://docs.aws.amazon.com/omics/latest/dev/workflow-cache-startrun.html)). 그림 9-2는 run 하나의 구조와, 변이 탐색에서 실패한 run을 고쳐 다시 시작했을 때 계산하는 task를 보여 준다.
-
-![그림 9-2. Nextflow run의 구조와 call caching](../assets/figures/ch09_fig02_run-tasks-cache.png)
-
-**그림 9-2. Nextflow run의 구조와 call caching.** (a) Run 하나에서 정렬, 중복 표시, 변이 탐색 task가 차례로 실행된다. Task 사이의 화살표는 실행 순서이고 task와 run storage 사이의 화살표는 파일을 읽고 쓰는 방향이다. 나머지 화살표는 입력과 결과의 이동이다. BAM의 흰 막대는 중복으로 표시한 읽기이며 참조 유전체 입력은 생략했다. 이 예에서는 `publishDir`로 VCF만 지정해 S3 결과 버킷에 저장했으며 run storage는 run이 끝나면 지워진다. (b) 첫 run은 변이 탐색에서 메모리가 부족해 실패했고 run을 끝내는 내보내기 단계에서 정렬과 중복 표시의 출력이 run cache에 저장되었다. 메모리를 늘린 둘째 run은 저장된 두 출력을 가져와 변이 탐색부터 계산하고 VCF를 S3로 내보낸다. 두 run의 시작 시점을 왼쪽에 맞추어 그렸다. 파이프라인의 단계, vCPU 수, 막대의 길이는 가상의 예다.
-
----
-
-## Ready2Run과 private workflow의 선택
-
-Ready2Run은 외부 회사가 HealthOmics에 올려 둔 파이프라인을 입력 파일만 지정해 실행하는 방식이다. 어떤 파이프라인을 쓸 수 있는지는 시기에 따라 달라진다. 2026년 12월 15일에 AlphaFold, ESMFold, GATK-BP, NVIDIA Parabricks, scRNAseq, Ultima Genomics의 Ready2Run이 제공 목록에서 빠졌다([AWS 2026, Document history](https://docs.aws.amazon.com/omics/latest/dev/doc-history.html)). 2026년 12월 말에 쓸 수 있는 것은 Element Biosciences의 Bases2Fastq와 Sentieon의 생식세포 변이, 체세포 변이, 롱리드 분석이다([AWS 2026, Available Ready2Run workflows](https://docs.aws.amazon.com/omics/latest/dev/workflows-r2r-table.html)). Sentieon 파이프라인은 구독이 필요하며 처음 실행하면 2주 동안 쓸 수 있는 평가 라이선스가 나온다([AWS 2026, Ready2Run workflows](https://docs.aws.amazon.com/omics/latest/dev/Ready2Run-workflows.html)). 파이프라인마다 입력 파일의 최대 크기가 정해져 있고 이 값은 늘릴 수 없다. 예를 들어 Sentieon의 32x 전장유전체 FASTQ 분석은 입력을 51 GiB까지 받는다. 요금은 run마다 정한 금액이고 한 시간 안에 취소하거나 실패한 run은 쓴 시간만큼만 낸다. Sentieon 구독료는 따로 낸다([AWS 2026, AWS HealthOmics pricing](https://aws.amazon.com/healthomics/pricing/)). Sentieon은 파이프라인의 정의를 GitHub에 공개하므로 이를 고쳐 private workflow로 등록할 수도 있다. 이 경우에도 Sentieon 라이선스는 필요하다. 오래된 안내서나 블로그에 나오는 GATK, Parabricks, AlphaFold의 Ready2Run 예제는 이제 따라 할 수 없다. 그 도구가 필요하면 정의와 컨테이너를 준비해 private workflow로 실행한다. Ready2Run을 쓰기로 했다면 연구실이 쓰는 리전의 HealthOmics 콘솔에 그 파이프라인이 나오는지 먼저 확인한다.
-
-연구실이 고칠 부분이 있으면 private workflow를 쓴다. 참조 유전체의 버전, 변이 필터, 추가할 품질 검사가 정해져 있는 코호트 연구가 여기에 해당한다. Ready2Run에서는 vCPU와 메모리를 바꾸거나 run group으로 동시 실행 수를 제한할 수 없다([AWS 2026, Available Ready2Run workflows](https://docs.aws.amazon.com/omics/latest/dev/workflows-r2r-table.html)). 끝난 단계의 결과를 call caching으로 다시 쓰는 일도 private workflow에서만 할 수 있다([AWS 2026, How call caching works](https://docs.aws.amazon.com/omics/latest/dev/how-run-cache.html)). 그 대신 연구실이 파이프라인의 버전, 컨테이너 이미지, 시험 자료를 관리해야 한다. Ready2Run은 제공 회사가 정한 분석을 그대로 써도 되고 입력 크기가 한도 안에 드는 경우에 맞는다. 짧은 기간에 적은 수의 샘플을 분석하거나 연구실 파이프라인의 결과를 다른 도구의 결과와 비교할 때 쓸 수 있다. 어느 쪽을 고르든 논문에는 workflow의 이름과 버전, 실행한 날짜, 참조 유전체를 적는다. Ready2Run은 제공이 끝나면 같은 분석을 다시 실행할 수 없으므로 결과 파일과 CloudWatch Logs에서 내보낸 로그를 연구실 버킷에 저장해 둔다.
-
----
-
-## 여러 샘플의 run 자동화
-
-40명분을 분석하려면 샘플마다 run을 하나씩 시작하고 모두 끝난 뒤 코호트 전체의 품질 검사를 실행한다. 한 run에 모든 샘플을 넣을 수도 있지만 샘플마다 run을 나누면 실패한 샘플만 골라 다시 시작할 수 있다. AWS가 공개한 참조 구성에서는 샘플 목록이 담긴 JSON 파일을 S3 버킷에 올리면 Lambda 함수가 이를 읽고 AWS Step Functions를 시작한다([AWS Industries Blog 2024](https://aws.amazon.com/blogs/industries/orchestrating-multiple-aws-healthomics-workflows-at-scale/)). Step Functions는 정해 둔 순서대로 작업을 실행하고 상태를 기록하는 서비스다. JSON에는 샘플 ID, FASTQ의 위치, 실행할 workflow ID가 들어 있다. Step Functions는 샘플마다 run을 동시에 시작하고 일정한 간격으로 상태를 확인하며 샘플별 run이 끝나면 품질 검사 workflow를 시작하고 담당자에게 알린다. 이 예제 코드는 시연용이라고 명시되어 있으므로 실제로 쓰려면 권한, 오류 처리, 동시 실행 수를 연구실에 맞게 고쳐야 한다. 이벤트로 Lambda를 실행하는 방법은 6장에 있다.
-
-같은 workflow를 샘플만 바꾸어 실행한다면 batch run이 더 간단하다. 요청 하나로 run을 최대 100,000개까지 시작할 수 있으며 공통 설정은 한 번만 적고 샘플마다 달라지는 매개변수만 목록으로 준다. 목록은 100개까지 요청에 직접 적고 그보다 많으면 S3에 올린 JSON 파일로 준다([AWS 2026, Batch runs](https://docs.aws.amazon.com/omics/latest/dev/workflows-batch.html)). 각 항목의 `runSettingId`에 샘플 ID를 적어 두면 어느 샘플이 어느 run이 되었는지 조회할 수 있다. 이름이 비슷한 AWS Batch와는 별개의 기능이고 Ready2Run에는 쓸 수 없다. 한꺼번에 시작한 run은 계정의 동시 실행 한도를 넘으면 대기한다([AWS 2026, Monitoring runs](https://docs.aws.amazon.com/omics/latest/dev/monitoring-runs.html)). 급한 분석이 있으면 run group으로 vCPU와 동시 run 수의 상한을 정하고 우선순위를 지정한다([AWS 2026, Run groups](https://docs.aws.amazon.com/omics/latest/dev/creating-run-groups.html)). HealthOmics는 run과 task의 상태가 바뀔 때 AWS 서비스의 이벤트를 받아 다른 서비스에 전달하는 Amazon EventBridge로 이벤트를 보낸다. 이 이벤트를 쓰면 실패한 run만 알림으로 받을 수 있다. 다만 이 이벤트는 빠질 수도 있으므로 모두 끝났는지는 run 목록에서 한 번 더 확인한다([AWS 2026, Using EventBridge](https://docs.aws.amazon.com/omics/latest/dev/eventbridge.html)). S3 이벤트 알림은 같은 이벤트가 두 번 이상 전달될 수 있다([AWS 2026, S3 event notifications](https://docs.aws.amazon.com/AmazonS3/latest/userguide/EventNotifications.html)). 샘플 ID와 분석 버전으로 만든 `--request-id`를 `start-run`에 주면 같은 요청이 다시 와도 run을 한 번만 시작한다([AWS 2026, Starting a run](https://docs.aws.amazon.com/omics/latest/dev/starting-a-run.html)). 실패한 샘플을 다시 실행할 때는 `S01-germline-v1-retry1`처럼 새 ID를 쓴다.
-
----
-
-## 시퀀싱 회사 데이터의 납품과 전처리
-
-시퀀싱 회사가 연구실의 S3 버킷에 파일을 올리면 전처리가 자동으로 시작되게 할 수 있다. 그러려면 파일의 위치와 이름, 메타데이터의 형식, 납품이 끝났음을 알리는 방법을 회사와 미리 정해야 한다. 버킷은 연구실 계정에 만들고 버킷 정책으로 회사 계정이 납품 경로에만 쓸 수 있게 허용한다. 새로 만든 버킷은 기본 설정에서 다른 계정이 올린 객체도 버킷 소유자가 소유한다([AWS 2026, Controlling ownership of objects](https://docs.aws.amazon.com/AmazonS3/latest/userguide/about-object-ownership.html)). 납품 폴더의 이름에는 시퀀싱 실행 ID를 넣어 추가로 시퀀싱한 데이터가 앞의 파일을 덮어쓰지 않게 한다. 메타데이터 파일에는 샘플 ID, FASTQ의 경로, 라이브러리 종류, 시퀀싱에 쓴 flow cell과 그 안의 lane 번호, 파일마다의 체크섬을 적는다. 체크섬은 파일 내용 전체로 계산한 짧은 값이며 MD5가 널리 쓰인다. 전송하다가 파일이 한 바이트라도 바뀌면 값이 달라지므로 보낸 쪽과 받은 쪽의 값을 비교해 손상을 찾는다. 회사가 정렬까지 마친 BAM이나 CRAM을 납품한다면 정렬에 쓴 참조 유전체의 버전과 그 파일의 체크섬도 받는다. 큰 파일을 여러 부분으로 나누어 올리면 S3의 ETag는 파일 전체의 MD5와 다르다([AWS 2026, Checking object integrity for uploads](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html)). 그래서 회사가 준 체크섬은 파일을 읽어 다시 계산한 값과 비교한다. S3 Batch Operations의 Compute checksum을 쓰면 파일을 내려받지 않고 S3에 저장된 객체의 MD5를 계산할 수 있으며 종류는 full object를 고른다([AWS 2026, Checking object integrity for data at rest](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-at-rest.html)). 회사가 데이터를 자기 버킷에 두고 연구실이 가져와야 한다면 4장의 DataSync를 쓴다.
-
-FASTQ가 올라올 때마다 run을 시작하면 한 쌍의 FASTQ 가운데 첫 파일(R1)만 도착한 샘플도 분석하게 된다. 회사가 모든 파일을 올린 뒤 마지막에 메타데이터 파일을 올리기로 정하고 자동화는 이 파일이 생겼을 때만 시작한다. 첫 단계에서 목록에 적힌 파일이 모두 있는지, 체크섬이 맞는지, 샘플 ID가 연구실이 보낸 의뢰 목록과 같은지를 검사한다. 통과한 샘플은 run의 입력이 되고 sequence store를 쓰는 연구실은 이때 read set으로 등록한다. 검사에서 걸린 샘플은 분석하지 않고 담당자에게 알린다. 파일이 손상되었으면 회사에 재전송을 요청하고 회사는 그 샘플만 적은 새 메타데이터 파일을 마지막에 올린다. 샘플 ID가 다르면 담당자가 의뢰 기록을 보고 바로잡는다. 분석이 끝나면 정렬률, 평균 깊이, 중복률을 연구실의 기준과 비교해 품질을 확인한다. 샘플이 뒤바뀌었는지는 유전체 데이터로 추정한 성별을 의뢰 정보와 비교해 확인한다. 성별이 같은 샘플끼리 바뀐 경우는 이 방법으로 찾을 수 없으므로 SNP array 같은 기존 유전자형 자료나 가족 관계가 있으면 함께 비교한다. 기준에 못 미친 샘플을 다시 시퀀싱할지, 분석에서 뺄지는 담당자가 정하고 이유를 기록한다. AWS는 HealthOmics의 사용자에게 결과를 사람이 검토하는 절차를 두라고 요구하며 진단이나 치료 판단에 참고할 결과도 여기에 든다([AWS 2026, What is AWS HealthOmics?](https://docs.aws.amazon.com/omics/latest/dev/what-is-healthomics.html)). 그림 9-3은 샘플 세 개 가운데 하나의 체크섬이 맞지 않는 납품을 예로 이 과정을 보여 준다.
-
-![그림 9-3. 시퀀싱 회사의 납품에서 샘플별 결과까지](../assets/figures/ch09_fig03_delivery-to-results.png)
-
-**그림 9-3. 시퀀싱 회사의 납품에서 샘플별 결과까지.** 시퀀싱 회사는 FASTQ를 먼저 올리고 메타데이터 파일을 마지막에 올린다. 메타데이터 파일이 도착하면 FASTQ를 읽어 계산한 체크섬을 회사가 준 값과 비교한다. 파일의 유무와 샘플 ID 검사는 그림에서 생략했다. 통과한 S01과 S02는 샘플마다 run이 하나씩 시작되고 각 run이 VCF와 QC 지표를 결과 버킷에 저장한다. 두 run이 끝나면 지표를 모아 코호트 QC를 실행하고 보고서를 저장한다. 코호트 QC 막대그래프의 점선은 연구실이 정한 최소 평균 깊이다. S03은 R2의 체크섬이 달라 run이 시작되지 않는다. 담당자의 요청을 받은 회사가 S03의 FASTQ와 새 메타데이터 파일을 다시 올리면 같은 검사를 거쳐 분석하고 코호트 QC는 S03을 넣어 다시 실행한다. 체크섬은 앞의 네 글자만 적었다. 샘플 ID, 체크섬, 평균 깊이는 가상의 예다.
-
-납품 규칙과 함께 run이 실패했을 때 할 일도 정해 둔다. 입력 파일이 잘못되었으면 회사에 재전송을 요청하고 메모리가 부족했던 task는 `memory`를 늘린 새 workflow 버전을 등록해 다시 실행한다. 서비스 오류는 task를 다시 실행하게 설정해 두고 그래도 실패한 run만 새로 시작한다. 누가 알림을 받고 며칠 안에 답할지, 원본과 중간 파일을 언제 지울지도 문서에 적는다. 원본 FASTQ는 납품을 확인했다는 기록과 함께 보관하고 분석에 쓴 workflow 버전, 매개변수, 컨테이너 digest는 결과와 같은 곳에 저장한다. 암호화와 접근 기록을 비롯한 보안 설정은 16장에서 다룬다. 처음에는 샘플 두세 개로 납품부터 결과 확인까지 손으로 한 번 해 보고 정한 규칙대로 처리되는지 확인한 뒤 자동으로 시작하게 한다.

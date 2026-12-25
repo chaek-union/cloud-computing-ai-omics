@@ -6,11 +6,11 @@
 <title>Chunk의 모양과 조회 방향에 따른 읽기 횟수</title>
 </head>
 <body>
-<noscript><img src="ch13-chunk-reads.png" alt="세포 24개와 유전자 24개의 행렬을 chunk 36개로 나누고 9개씩 shard 객체 4개로 묶은 S3 버킷에서, 유전자 하나를 볼 때 읽는 chunk 6개" style="width:100%"></noscript>
+<noscript><img src="ch16-chunk-reads.png" alt="세포 24개와 유전자 24개의 행렬을 chunk 36개로 나누고 9개씩 shard 객체 4개로 묶은 S3 버킷에서, 유전자 하나를 볼 때 읽는 chunk 6개" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
- * 13장 Zarr의 chunk와 sharding.
+ * 16장 Zarr의 chunk와 sharding.
  *
  * 같은 24 x 24 행렬을 chunk 모양만 바꾸어 저장한다. 유전자(열)나 세포(행) 하나를 고르면 그 값이 든 chunk가
  * S3 버킷에서 메모리의 행렬로 옮겨 온다. 마지막에는 4 x 4 chunk 36개를 9개씩 shard 객체로 묶는다.

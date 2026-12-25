@@ -6,7 +6,7 @@
 
 ## 데이터가 있는 곳에서 실행하는 계산
 
-공개 데이터를 쓰는 연구에서도 용량이 문제가 된다. NCBI의 공개 시퀀싱 저장소인 SRA(Sequence Read Archive)에는 2019년에 이미 36 PB의 데이터가 있었다 ([Tanjo et al. 2020, Journal of Human Genetics](https://doi.org/10.1038/s10038-020-00862-1)). 이 가운데 10 TB만 골라 내려받아도 1 Gbps 회선을 전부 쓸 때 약 22시간이 걸리고 받은 파일을 저장할 디스크도 있어야 한다. 같은 데이터를 쓰는 연구실이 저마다 내려받으면 연구실 수만큼 사본이 생긴다. gnomAD는 2020년 10월부터 데이터를 AWS, Microsoft Azure, Google Cloud에 무료로 공개하면서 연구자가 클라우드에 개인 사본을 따로 두지 않아도 된다고 안내했다 ([gnomAD 2020, Open access to gnomAD data on multiple cloud providers](https://gnomad.broadinstitute.org/news/2020-10-open-access-to-gnomad-data-on-multiple-cloud-providers/)). SRA도 공개 데이터와 승인을 받아야 쓸 수 있는 사람 유전체 데이터를 AWS와 Google Cloud에서 바로 읽고 계산할 수 있게 한다 ([NCBI 2022, SRA in the Cloud](https://www.ncbi.nlm.nih.gov/sra/docs/sra-cloud/)). 이렇게 데이터가 저장된 클라우드에 서버를 켜고 그곳에서 계산하는 방식을 `bring compute to data`라고 부른다. 연구자는 먼저 샘플과 파일의 정보를 적은 메타데이터를 질의해 필요한 파일의 경로를 찾고 데이터와 같은 리전(region, AWS가 데이터센터를 운영하는 지역 단위)에 서버를 켠 뒤, 파일을 읽어 계산하고 결과만 저장한다. AWS의 객체 저장 서비스인 Amazon S3(Simple Storage Service)에서 같은 리전의 AWS 서비스로 데이터를 보낼 때는 전송 요금이 없다 ([AWS 2026, Amazon S3 pricing](https://aws.amazon.com/s3/pricing/)). 다른 리전이나 AWS 밖으로 데이터를 보내면 전송 요금이 생길 수 있으므로 서버를 켜기 전에 데이터가 어느 리전에 있는지 확인한다. gnomAD를 S3에서 직접 읽는 방법은 3장, SRA와 AWS Open Data의 공개 데이터를 찾고 가져오는 방법은 4장에서 설명한다.
+공개 데이터를 쓰는 연구에서도 용량이 문제가 된다. NCBI의 공개 시퀀싱 저장소인 SRA(Sequence Read Archive)에는 2019년에 이미 36 PB의 데이터가 있었다 ([Tanjo et al. 2020, Journal of Human Genetics](https://doi.org/10.1038/s10038-020-00862-1)). 이 가운데 10 TB만 골라 내려받아도 1 Gbps 회선을 전부 쓸 때 약 22시간이 걸리고 받은 파일을 저장할 디스크도 있어야 한다. 같은 데이터를 쓰는 연구실이 저마다 내려받으면 연구실 수만큼 사본이 생긴다. gnomAD는 2020년 10월부터 데이터를 AWS, Microsoft Azure, Google Cloud에 무료로 공개하면서 연구자가 클라우드에 개인 사본을 따로 두지 않아도 된다고 안내했다 ([gnomAD 2020, Open access to gnomAD data on multiple cloud providers](https://gnomad.broadinstitute.org/news/2020-10-open-access-to-gnomad-data-on-multiple-cloud-providers/)). SRA도 공개 데이터와 승인을 받아야 쓸 수 있는 사람 유전체 데이터를 AWS와 Google Cloud에서 바로 읽고 계산할 수 있게 한다 ([NCBI 2022, SRA in the Cloud](https://www.ncbi.nlm.nih.gov/sra/docs/sra-cloud/)). 이렇게 데이터가 저장된 클라우드에 서버를 켜고 그곳에서 계산하는 방식을 `bring compute to data`라고 부른다. 연구자는 먼저 샘플과 파일의 정보를 적은 메타데이터를 질의해 필요한 파일의 경로를 찾고 데이터와 같은 리전(region, AWS가 데이터센터를 운영하는 지역 단위)에 서버를 켠 뒤, 파일을 읽어 계산하고 결과만 저장한다. AWS의 객체 저장 서비스인 Amazon S3(Simple Storage Service)에서 같은 리전의 AWS 서비스로 데이터를 보낼 때는 전송 요금이 없다 ([AWS 2026, Amazon S3 pricing](https://aws.amazon.com/s3/pricing/)). 다른 리전이나 AWS 밖으로 데이터를 보내면 전송 요금이 생길 수 있으므로 서버를 켜기 전에 데이터가 어느 리전에 있는지 확인한다. gnomAD를 S3에서 직접 읽는 방법은 11장, SRA와 AWS Open Data의 공개 데이터를 찾고 가져오는 방법은 12장에서 설명한다.
 
 ---
 
@@ -28,7 +28,7 @@
 
 **애니메이션 1-1. 샘플 24개를 처리하는 데 걸리는 시간.** 연구실 서버 4대는 9일, AWS 인스턴스 24대는 1.5일이 걸린다. 샘플 하나의 처리 시간을 1.5일로 가정한 가상의 예이며 인스턴스를 켜고 데이터를 옮기는 시간은 넣지 않았다. 파일 하나는 샘플 하나이고 체크 표시는 처리가 끝난 샘플이다. 파란색은 연구실, 청록색은 AWS를 나타내며 점선 상자는 종료한 인스턴스다. 재생할 때 서버 안에서 늘어나는 노란색은 처리가 진행된 정도다.
 
-AWS에서 켤 수 있는 서버 수에도 한도가 있다. AWS는 계정마다 리전별로 동시에 실행할 수 있는 vCPU(인스턴스에 할당된 가상 CPU) 수의 한도(quota)를 두고 이를 넘는 요청은 실패한다 ([AWS 2026, Amazon EC2 service quotas](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-resource-limits.html)). 일반 인스턴스의 기본 한도는 5 vCPU이므로 첫 분석 전에 계정의 한도를 확인하고 모자라면 증설을 신청한다 ([AWS 2026, Amazon EC2 On-Demand Instances](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-on-demand-instances.html)). 한도를 관리하는 방법은 7장에서 설명한다. 표 1-1은 두 방식을 비용, 용량, 관리의 차이로 비교하며 관리의 구분은 AWS의 공동 책임 모델을 따랐다 ([AWS 2026, Shared Responsibility Model](https://aws.amazon.com/compliance/shared-responsibility-model/)). 매주 비슷한 수의 샘플을 처리해 서버가 거의 비지 않는 연구실에는 온프레미스 서버가 알맞을 수 있다. 대학이나 연구소가 운영하는 공용 클러스터를 쓸 수 있으면 대개 공용 클러스터가 가장 싸지만 CPU 수와 저장량과 실행 시간이 제한되고 프로그램을 마음대로 설치하지 못할 수 있다 ([Data Carpentry 2026, Cloud Genomics](https://datacarpentry.github.io/cloud-genomics/aio.html)). 두 방식을 함께 쓰는 연구도 있다. 앞에서 든 교토대학의 11,238명 WGS 분석은 자체 서버, 슈퍼컴퓨터, 학술 클라우드, AWS에 작업을 나누었다. 연간 비용이 정해진 자체 시스템에 작업을 먼저 배정했고 joint genotyping은 유전체를 나눈 3,169개 구간 가운데 2,371개를 AWS에서 처리했다. 이 센터는 데이터 저장소까지 AWS 같은 상용 클라우드로 옮기는 것은 비용 면에서 아직 유리하지 않다고 판단했다 ([Nagasaki et al. 2023, Human Genome Variation](https://doi.org/10.1038/s41439-023-00231-2)).
+AWS에서 켤 수 있는 서버 수에도 한도가 있다. AWS는 계정마다 리전별로 동시에 실행할 수 있는 vCPU(인스턴스에 할당된 가상 CPU) 수의 한도(quota)를 두고 이를 넘는 요청은 실패한다 ([AWS 2026, Amazon EC2 service quotas](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-resource-limits.html)). 일반 인스턴스의 기본 한도는 5 vCPU이므로 첫 분석 전에 계정의 한도를 확인하고 모자라면 증설을 신청한다 ([AWS 2026, Amazon EC2 On-Demand Instances](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-on-demand-instances.html)). 한도를 관리하는 방법은 8장에서 설명한다. 표 1-1은 두 방식을 비용, 용량, 관리의 차이로 비교하며 관리의 구분은 AWS의 공동 책임 모델을 따랐다 ([AWS 2026, Shared Responsibility Model](https://aws.amazon.com/compliance/shared-responsibility-model/)). 매주 비슷한 수의 샘플을 처리해 서버가 거의 비지 않는 연구실에는 온프레미스 서버가 알맞을 수 있다. 대학이나 연구소가 운영하는 공용 클러스터를 쓸 수 있으면 대개 공용 클러스터가 가장 싸지만 CPU 수와 저장량과 실행 시간이 제한되고 프로그램을 마음대로 설치하지 못할 수 있다 ([Data Carpentry 2026, Cloud Genomics](https://datacarpentry.github.io/cloud-genomics/aio.html)). 두 방식을 함께 쓰는 연구도 있다. 앞에서 든 교토대학의 11,238명 WGS 분석은 자체 서버, 슈퍼컴퓨터, 학술 클라우드, AWS에 작업을 나누었다. 연간 비용이 정해진 자체 시스템에 작업을 먼저 배정했고 joint genotyping은 유전체를 나눈 3,169개 구간 가운데 2,371개를 AWS에서 처리했다. 이 센터는 데이터 저장소까지 AWS 같은 상용 클라우드로 옮기는 것은 비용 면에서 아직 유리하지 않다고 판단했다 ([Nagasaki et al. 2023, Human Genome Variation](https://doi.org/10.1038/s41439-023-00231-2)).
 
 **표 1-1. 온프레미스 서버와 AWS의 비교.**
 
@@ -45,9 +45,9 @@ AWS에서 켤 수 있는 서버 수에도 한도가 있다. AWS는 계정마다 
 
 ## 저장과 계산의 분리, 데이터와 실행 기록의 공유
 
-연구실 서버 한 대로 분석하면 입력 파일과 결과를 그 서버의 디스크에 함께 두기 쉽다. AWS에서는 인스턴스를 종료한 뒤에도 데이터를 써야 하므로 오래 보관할 데이터와 계산에 쓰는 디스크를 나눈다. FASTQ, CRAM(BAM을 참조 유전체에 맞추어 더 압축한 형식), 변이를 적은 VCF, 참조 유전체, 결과 표는 Amazon S3에 둔다. S3는 파일을 객체(object)로 저장하고 버킷(bucket) 이름과 키(key)로 찾으며 여러 인스턴스와 AWS 서비스가 같은 객체를 읽을 수 있다. 정렬 프로그램이 쓰는 임시 파일처럼 계산하는 동안에만 필요한 파일은 Amazon EBS(Elastic Block Store)에 둔다. EBS는 인스턴스에 디스크로 연결하는 저장소다. 미국 국립보건원(NIH)의 교육용 클라우드 안내서도 데이터를 S3에 보관하고 분석할 파일만 인스턴스로 복사하고 결과를 다시 S3로 보내라고 권한다 ([NIH Cloud Lab 2026, AWS Jumpstart](https://cloud.nih.gov/resources/cloudlab/aws-jumpstart/)). 데이터를 S3에 두면 단계마다 다른 인스턴스를 고를 수 있다. 정렬에는 CPU가 많은 인스턴스를 쓰고 메모리가 모자라 실패한 단계는 메모리가 더 큰 인스턴스에서 같은 입력으로 다시 실행한다. S3와 EBS의 차이와 인스턴스를 고르는 기준은 2장, EBS를 연결하고 관리하는 방법은 5장에서 설명한다.
+연구실 서버 한 대로 분석하면 입력 파일과 결과를 그 서버의 디스크에 함께 두기 쉽다. AWS에서는 인스턴스를 종료한 뒤에도 데이터를 써야 하므로 오래 보관할 데이터와 계산에 쓰는 디스크를 나눈다. FASTQ, CRAM(BAM을 참조 유전체에 맞추어 더 압축한 형식), 변이를 적은 VCF, 참조 유전체, 결과 표는 Amazon S3에 둔다. S3는 파일을 객체(object)로 저장하고 버킷(bucket) 이름과 키(key)로 찾으며 여러 인스턴스와 AWS 서비스가 같은 객체를 읽을 수 있다. 정렬 프로그램이 쓰는 임시 파일처럼 계산하는 동안에만 필요한 파일은 Amazon EBS(Elastic Block Store)에 둔다. EBS는 인스턴스에 디스크로 연결하는 저장소다. 미국 국립보건원(NIH)의 교육용 클라우드 안내서도 데이터를 S3에 보관하고 분석할 파일만 인스턴스로 복사하고 결과를 다시 S3로 보내라고 권한다 ([NIH Cloud Lab 2026, AWS Jumpstart](https://cloud.nih.gov/resources/cloudlab/aws-jumpstart/)). 데이터를 S3에 두면 단계마다 다른 인스턴스를 고를 수 있다. 정렬에는 CPU가 많은 인스턴스를 쓰고 메모리가 모자라 실패한 단계는 메모리가 더 큰 인스턴스에서 같은 입력으로 다시 실행한다. S3와 EBS의 차이는 2장과 4장, 인스턴스를 고르는 기준은 3장, EBS를 연결하고 관리하는 방법은 6장에서 설명한다.
 
-공동 연구자에게 S3의 읽기 권한을 주면 파일을 복사해 보내지 않아도 같은 입력으로 분석할 수 있다. 인스턴스와 서비스의 접근 권한은 IAM(Identity and Access Management) Role로 관리한다. IAM Role은 허용할 동작을 정해 둔 역할이며 이 역할을 받은 인스턴스나 서비스는 일정 시간 동안만 유효한 자격 증명을 쓴다. 입력이 같아도 프로그램 버전이 다르면 결과가 달라질 수 있으므로 프로그램과 라이브러리를 컨테이너(container) 이미지 하나로 묶어 함께 쓴다. 이미지를 `latest` 같은 태그로 부르면 시간이 지나 다른 버전을 받을 수 있어서 버전 태그나 이미지 ID를 정확히 적어야 한다 ([Tanjo et al. 2020, Journal of Human Genetics](https://doi.org/10.1038/s10038-020-00862-1)). 분석 단계와 입력과 출력을 Nextflow, WDL, CWL 같은 워크플로(workflow) 언어로 적으면 같은 분석을 다른 시스템에서 다시 실행하기 쉽다. AWS CloudTrail은 계정에서 누가 언제 어떤 자원을 만들거나 바꾸었는지 기록하며 최근 90일의 기록은 따로 설정하지 않아도 볼 수 있다. S3 객체를 누가 읽었는지는 기본으로 기록되지 않으므로 필요하면 데이터 이벤트(data event) 기록을 켜야 한다 ([AWS 2026, AWS CloudTrail User Guide](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-user-guide.html); [AWS 2026, Logging data events](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html)). 분석에 쓴 입력 목록, 참조 유전체 버전, 매개변수, 컨테이너 버전은 연구실이 파일로 저장해야 한다. 이 기록을 만드는 방법은 9장과 16장에서 설명한다.
+공동 연구자에게 S3의 읽기 권한을 주면 파일을 복사해 보내지 않아도 같은 입력으로 분석할 수 있다. 인스턴스와 서비스의 접근 권한은 IAM(Identity and Access Management) Role로 관리한다. IAM Role은 허용할 동작을 정해 둔 역할이며 이 역할을 받은 인스턴스나 서비스는 일정 시간 동안만 유효한 자격 증명을 쓴다. 입력이 같아도 프로그램 버전이 다르면 결과가 달라질 수 있으므로 프로그램과 라이브러리를 컨테이너(container) 이미지 하나로 묶어 함께 쓴다. 이미지를 `latest` 같은 태그로 부르면 시간이 지나 다른 버전을 받을 수 있어서 버전 태그나 이미지 ID를 정확히 적어야 한다 ([Tanjo et al. 2020, Journal of Human Genetics](https://doi.org/10.1038/s10038-020-00862-1)). 분석 단계와 입력과 출력을 Nextflow, WDL, CWL 같은 워크플로(workflow) 언어로 적으면 같은 분석을 다른 시스템에서 다시 실행하기 쉽다. AWS CloudTrail은 계정에서 누가 언제 어떤 자원을 만들거나 바꾸었는지 기록하며 최근 90일의 기록은 따로 설정하지 않아도 볼 수 있다. S3 객체를 누가 읽었는지는 기본으로 기록되지 않으므로 필요하면 데이터 이벤트(data event) 기록을 켜야 한다 ([AWS 2026, AWS CloudTrail User Guide](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-user-guide.html); [AWS 2026, Logging data events](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html)). 분석에 쓴 입력 목록, 참조 유전체 버전, 매개변수, 컨테이너 버전은 연구실이 파일로 저장해야 한다. 이 기록을 만드는 방법은 10장과 19장에서 설명한다.
 
 ---
 
@@ -65,24 +65,24 @@ AWS에서 켤 수 있는 서버 수에도 한도가 있다. AWS는 계정마다 
 
 | 분석 단계 | 서비스 | 하는 일 | 다루는 장 |
 |---|---|---|---|
-| 데이터 반입 | AWS DataSync | 시퀀싱 센터, 병원, 다른 클라우드의 파일을 S3로 옮긴다 | 4장 |
-| 저장 | Amazon S3 | 원본과 결과를 보관하고 거의 읽지 않는 파일은 저장 단가가 낮은 S3 Glacier 스토리지 클래스에 둔다 | 2장, 3장 |
-| 작업 디스크 | Amazon EBS | 인스턴스의 운영체제와 임시 파일을 저장한다 | 2장, 5장 |
-| 권한 | IAM Role | 인스턴스와 서비스가 읽고 쓸 수 있는 범위를 정한다 | 2장, 16장 |
-| 서버 한 대의 계산 | Amazon EC2 | 원하는 사양의 가상 서버를 켠다 | 2장, 5장 |
-| 많은 작업의 실행 | AWS Batch | 작업 수에 맞추어 서버를 늘리고 줄인다 | 6장, 7장 |
-| 클러스터 운영 | AWS ParallelCluster, Amazon EKS | Slurm 클러스터와 Kubernetes 클러스터를 만든다 | 6장 |
-| 워크플로 실행 | AWS HealthOmics | Nextflow, WDL, CWL로 쓴 오믹스 워크플로를 실행한다 | 9장 |
-| 코호트 계산 | Amazon EMR | Spark로 계산을 여러 서버에 나눈다 | 8장 |
-| 질의와 그래프 | Amazon Athena, AWS Quick | S3의 테이블을 SQL로 질의하고 결과를 그래프로 그린다 | 4장, 15장 |
-| 머신러닝 | Amazon SageMaker AI | 모델을 학습하고 배포한다 | 12장 |
-| 생성형 AI | Amazon Bedrock | foundation model을 호출한다 | 14장, 18장 |
-| 코드 작성 | Kiro | AI 기능이 있는 개발 환경에서 분석 코드를 쓰고 고친다 | 14장 |
+| 데이터 반입 | AWS DataSync | 시퀀싱 센터, 병원, 다른 클라우드의 파일을 S3로 옮긴다 | 12장 |
+| 저장 | Amazon S3 | 원본과 결과를 보관하고 거의 읽지 않는 파일은 저장 단가가 낮은 S3 Glacier 스토리지 클래스에 둔다 | 2장, 11장 |
+| 작업 디스크 | Amazon EBS | 인스턴스의 운영체제와 임시 파일을 저장한다 | 4장, 6장 |
+| 권한 | IAM Role | 인스턴스와 서비스가 읽고 쓸 수 있는 범위를 정한다 | 5장, 19장 |
+| 서버 한 대의 계산 | Amazon EC2 | 원하는 사양의 가상 서버를 켠다 | 3장, 6장 |
+| 많은 작업의 실행 | AWS Batch | 작업 수에 맞추어 서버를 늘리고 줄인다 | 7장, 8장 |
+| 클러스터 운영 | AWS ParallelCluster, Amazon EKS | Slurm 클러스터와 Kubernetes 클러스터를 만든다 | 7장 |
+| 워크플로 실행 | AWS HealthOmics | Nextflow, WDL, CWL로 쓴 오믹스 워크플로를 실행한다 | 10장 |
+| 코호트 계산 | Amazon EMR | Spark로 계산을 여러 서버에 나눈다 | 9장 |
+| 질의와 그래프 | Amazon Athena, AWS Quick | S3의 테이블을 SQL로 질의하고 결과를 그래프로 그린다 | 12장, 18장 |
+| 머신러닝 | Amazon SageMaker AI | 모델을 학습하고 배포한다 | 15장 |
+| 생성형 AI | Amazon Bedrock | foundation model을 호출한다 | 17장, 21장 |
+| 코드 작성 | Kiro | AI 기능이 있는 개발 환경에서 분석 코드를 쓰고 고친다 | 17장 |
 
 ---
 
 ## 비용이 생기는 항목과 첫 분석의 구성
 
-이 책의 분석에서 나오는 AWS 요금은 대부분 계산, 저장, 전송에서 생긴다. EC2 요금은 인스턴스를 켠 때부터 종료하거나 중지할 때까지 나온다. 인스턴스를 중지하면 인스턴스 요금은 멈추지만 EBS 볼륨의 저장 요금은 계속 나온다 ([AWS 2026, Amazon EC2 instance state changes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-lifecycle.html)). 인스턴스를 종료하면 함께 만든 운영체제 디스크는 기본으로 지워지므로 결과를 먼저 S3에 저장한다 ([AWS 2026, Preserve data when an instance is terminated](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/preserving-volumes-on-termination.html)). S3 요금은 저장한 양과 기간, 파일을 읽고 쓰는 요청 수에 따라 매긴다. 인터넷에서 S3로 올리는 전송은 무료이고 AWS에서 인터넷으로 내보내는 전송은 모든 서비스를 합쳐 한 달에 100 GB까지 무료다 ([AWS 2026, Amazon S3 pricing](https://aws.amazon.com/s3/pricing/)). 그래서 S3의 WGS 파일 5 TB를 연구실로 모두 내려받으면 계산을 하지 않아도 전송 요금이 나온다. 결과 표처럼 작은 파일만 내려받고 큰 파일은 AWS에서 읽으면 전송 요금을 줄일 수 있다. 분석이 끝난 뒤 지우지 않은 중간 파일과 중간에 끊긴 업로드의 조각에도 저장 요금이 나온다. 이런 비용을 찾고 줄이는 방법은 20장에서 설명한다. 단가는 리전과 인스턴스 종류에 따라 다르므로 분석을 시작하기 전에 AWS Pricing Calculator로 예상 금액을 계산한다.
+이 책의 분석에서 나오는 AWS 요금은 대부분 계산, 저장, 전송에서 생긴다. EC2 요금은 인스턴스를 켠 때부터 종료하거나 중지할 때까지 나온다. 인스턴스를 중지하면 인스턴스 요금은 멈추지만 EBS 볼륨의 저장 요금은 계속 나온다 ([AWS 2026, Amazon EC2 instance state changes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-lifecycle.html)). 인스턴스를 종료하면 함께 만든 운영체제 디스크는 기본으로 지워지므로 결과를 먼저 S3에 저장한다 ([AWS 2026, Preserve data when an instance is terminated](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/preserving-volumes-on-termination.html)). S3 요금은 저장한 양과 기간, 파일을 읽고 쓰는 요청 수에 따라 매긴다. 인터넷에서 S3로 올리는 전송은 무료이고 AWS에서 인터넷으로 내보내는 전송은 모든 서비스를 합쳐 한 달에 100 GB까지 무료다 ([AWS 2026, Amazon S3 pricing](https://aws.amazon.com/s3/pricing/)). 그래서 S3의 WGS 파일 5 TB를 연구실로 모두 내려받으면 계산을 하지 않아도 전송 요금이 나온다. 결과 표처럼 작은 파일만 내려받고 큰 파일은 AWS에서 읽으면 전송 요금을 줄일 수 있다. 분석이 끝난 뒤 지우지 않은 중간 파일과 중간에 끊긴 업로드의 조각에도 저장 요금이 나온다. 이런 비용을 찾고 줄이는 방법은 23장에서 설명한다. 단가는 리전과 인스턴스 종류에 따라 다르므로 분석을 시작하기 전에 AWS Pricing Calculator로 예상 금액을 계산한다.
 
 첫 분석에는 S3 버킷 하나, EBS 볼륨을 연결한 EC2 인스턴스 한 대, IAM Role 하나면 된다. 먼저 AWS Budgets에서 월 예산을 정하고 지출이 그 금액에 가까워지면 메일을 받도록 설정한다. 비용 정보는 하루에 최대 세 번 갱신되어 알림이 늦을 수 있으므로 작업이 끝나면 인스턴스를 직접 종료한다 ([AWS 2026, Managing your costs with AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html)). 버킷에 작은 FASTQ 한 쌍을 올리고 그 버킷만 읽고 쓸 수 있는 IAM Role을 만든다. 버킷과 같은 리전에 인스턴스를 켜고 이 Role을 연결한 뒤 FASTQ를 인스턴스로 복사해 품질 검사와 정렬을 실행한다. 결과를 버킷에 저장하고 파일이 제대로 올라갔는지 확인한 다음 인스턴스를 종료하고 따로 추가한 EBS 볼륨이 있으면 지운다. 이때 입력과 결과의 크기, 걸린 시간, 인스턴스 종류, 요금을 적어 둔다. 이어서 WGS 한 명을 같은 방법으로 끝까지 분석하면 샘플 하나에 드는 시간과 저장량을 알 수 있다. 여기에 샘플 수를 곱하면 샘플별 단계에 드는 인스턴스 사용 시간, 저장량, 예산을 어림할 수 있다. 여러 사람의 변이를 함께 계산하는 단계는 시간과 비용을 따로 잰다. 샘플이 수십 개로 늘어 인스턴스를 하나씩 켜고 끄기 어려워지면 Batch나 HealthOmics를 쓰고 여러 사람의 변이를 한꺼번에 계산할 때는 EMR을 쓸 수 있다.

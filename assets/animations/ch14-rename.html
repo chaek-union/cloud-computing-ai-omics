@@ -6,11 +6,11 @@
 <title>파일 이름 바꾸기가 S3 범용 버킷과 디렉터리 버킷에서 처리되는 과정</title>
 </head>
 <body>
-<noscript><img src="ch11-rename.png" alt="범용 버킷에서는 조각 12개를 새 키로 복사한 뒤 원래 객체를 지우고, 디렉터리 버킷에서는 키만 바뀐 모습" style="width:100%"></noscript>
+<noscript><img src="ch14-rename.png" alt="범용 버킷에서는 조각 12개를 새 키로 복사한 뒤 원래 객체를 지우고, 디렉터리 버킷에서는 키만 바뀐 모습" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
- * 11장. 파일 이름 바꾸기와 버킷 유형.
+ * 14장. 파일 이름 바꾸기와 버킷 유형.
  *
  * 같은 mv 명령을 두 버킷에서 실행한다. 위쪽은 범용 버킷을 s3fs-fuse로 마운트한 경우다. 6 GiB 객체를
  * 512 MiB 조각 12개로 나누어 최대 10개씩 새 키로 복사하고(UploadPartCopy), 조각이 다 모이면 새 객체를

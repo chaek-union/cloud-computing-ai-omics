@@ -1,192 +1,194 @@
-# 8장. EMR과 Hail로 하는 대규모 WGS 분석
+# 8장. Spot, Batch, Fleet로 하는 대규모 병렬 작업 운영
 
-샘플 100명의 WGS 변이를 분석하던 서버에서 수천 명의 데이터를 처리하려면 디스크와 메모리가 부족하고 실행 시간도 길어진다. 새 샘플이 들어오면 genotype 표에 열이 하나 더해지고 그 사람에게서 처음 발견된 변이만큼 행도 늘어난다. HGDP와 1000 Genomes를 합친 데이터에서 변이 위치의 수는 샘플 수의 0.46제곱에 비례해 늘었고 모든 샘플의 genotype을 한 표에 적는 project VCF의 크기는 샘플 수보다 빠르게 커졌다 ([Poterba et al. 2024, The Scalable Variant Call Representation](https://doi.org/10.1093/bioinformatics/btae746)). 유전체 좌표를 여러 구간으로 나누고 서버 여러 대가 한 구간씩 맡으면 실행 시간을 줄일 수 있다. Spark는 이렇게 데이터를 나누어 여러 서버에서 동시에 계산하는 프로그램이다. 여러 서버를 직접 쓰는 연구자는 서버를 띄우고 Spark를 설치하며 실패한 작업의 로그를 모으고 분석이 끝난 서버를 끄는 일도 직접 맡는다. Hadoop은 여러 서버의 디스크와 CPU를 묶어 쓰게 하는 프로그램 모음이고 Amazon EMR은 Spark와 Hadoop이 설치된 클러스터를 만들고 관리하는 AWS 서비스다 ([AWS 2026, What is Amazon EMR?](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-what-is-emr.html)). Hail은 변이와 샘플의 행렬을 Spark로 나누어 계산하는 Python 라이브러리다. Hail의 VariantDataset(VDS)은 샘플이 수십만 명으로 늘어도 저장 용량이 샘플 수에 비례해 늘도록 만든 형식이며 gnomAD와 All of Us가 이 형식으로 변이를 저장했다.
-
----
-
-## EMR 클러스터와 S3
-
-EC2에서 실행하는 EMR 클러스터는 primary, core, task라는 세 종류의 노드로 이루어진다. Primary 노드는 작업을 나누어 주고 진행 상태와 노드의 이상을 확인한다. Core 노드는 계산을 실행하면서 클러스터의 분산 파일시스템인 HDFS에 데이터를 저장하고 task 노드는 계산만 실행한다 ([AWS 2026, Understand node types](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-master-core-task-nodes.html)). Core 노드가 갑자기 사라지면 그 노드에 있던 HDFS 데이터를 잃을 수 있지만 task 노드에는 HDFS 데이터가 없다. 그래서 Spot 인스턴스는 task 노드에 먼저 쓴다. EMR 6.x부터는 작업 전체를 관리하는 프로세스인 application master가 task 노드에서도 실행될 수 있고 이 프로세스가 있는 노드가 Spot 중단으로 종료되면 작업이 실패할 수 있다. Task 노드에 Spot을 쓸 때는 클러스터를 만들 때 `--configurations`의 `yarn-site`에서 YARN의 node label을 켜고(`yarn.node-labels.enabled: true`, `yarn.node-labels.am.default-node-label-expression: 'CORE'`) application master를 core 노드에서만 실행하게 한다. YARN은 클러스터의 CPU와 메모리를 작업에 나누어 주는 프로그램이다 ([AWS 2026, Cluster configuration guidelines](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-plan-instances-guidelines.html)). Spot 요금과 중단된 작업의 재시도는 7장에서 설명한다. HDFS에 저장한 데이터는 클러스터를 종료하면 사라지므로 원본 VCF와 분석 결과는 S3에 두고 HDFS에는 계산 중에만 쓰는 파일을 둔다. EMR에서 실행한 Spark는 `s3://` 경로를 파일 경로처럼 읽고 쓴다. EMR 7.10.0부터 EMRFS 대신 S3A라는 프로그램이 이 연결을 맡고 `s3://` 주소는 그대로 쓴다 ([AWS 2026, Working with storage and file systems](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-plan-file-systems.html)). 한 번 S3에 올린 VCF와 annotation 테이블은 새 클러스터를 만들 때마다 복사하지 않고 읽는다.
-
-클러스터의 크기와 종료 시점은 설정으로 정한다. Managed scaling을 켜면 EMR이 작업량을 보고 정해 둔 범위 안에서 core와 task 노드의 수를 바꾼다. `MaximumCoreCapacityUnits`로 core 노드의 상한을 정하면 그 이상의 용량은 task 노드로 늘어난다 ([AWS 2026, Using managed scaling](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-managed-scaling.html)). EMR 요금은 EC2와 EBS 요금에 더해지고 최소 1분, 그 뒤로는 초 단위로 청구된다 ([AWS 2026, Amazon EMR pricing](https://aws.amazon.com/emr/pricing/)). 분석이 끝난 클러스터를 켜 두면 노드 수만큼 요금이 계속 나온다. 자동 종료 정책에 유휴 시간을 지정하면 그 시간 동안 작업이 없던 클러스터를 EMR이 종료한다 ([AWS 2026, Using an auto-termination policy](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-auto-termination-policy.html)). 작업 로그는 클러스터를 만들 때 `--log-uri`로 지정한 S3 경로에 저장되므로 종료한 뒤에도 실패 원인을 찾을 수 있다. Quota가 부족하면 노드를 요청한 만큼 띄우지 못하며 확인하고 늘리는 방법은 7장에서 다룬다.
+유전자 집합 하나가 질환과 연관되는지 permutation test로 검정한다고 하자. 표현형 라벨을 섞고 통계량을 다시 계산하는 데 2초가 걸리면 100,000회를 반복하는 데 vCPU 하나로 약 56시간이 든다. 이 계산은 500회씩 200개로 나누어 여러 서버에서 실행하고 결과를 합칠 수 있다. 조각 하나는 약 17분이면 끝나고, 실패한 조각만 다시 계산하면 된다. 그래서 도중에 중단될 수 있는 대신 값이 싼 Spot Instance를 쓰기에 알맞다. 조각이 수백 개로 늘면 한꺼번에 실행하지 못할 수 있다. 계정이 동시에 쓸 수 있는 vCPU 수에는 한도가 있어서, 한도를 넘은 조각은 앞의 조각이 끝날 때까지 기다린다. 서버가 중단되면 그 서버가 어느 조각을 계산하고 있었는지도 찾아야 한다. 7장에서 본 AWS Batch는 조각을 대기열에 넣고 필요한 만큼 서버를 늘리며, 재시도를 설정하면 실패한 조각을 다시 실행한다. 이 permutation test의 횟수와 계산 시간은 가상의 예다. 이 검정은 한 번에 5분이 걸리는 7장의 permutation test와는 다르다.
 
 ---
 
-## Hail의 자료구조와 파티션
+## 독립 작업으로 나뉘는 오믹스 계산
 
-Hail의 `MatrixTable`은 변이를 행, 샘플을 열로 둔 행렬이다(그림 8-1(a)). 변이 데이터에서는 행을 `locus`와 `alleles`로 찾고 열을 샘플 이름 `s`로 찾는다. 각 행과 열에 대응하는 entry에는 샘플마다 다른 값이 들어간다. `GT`는 genotype, `AD`는 allele별 리드 수, `DP`는 전체 리드 수, `GQ`는 genotype의 신뢰도다. 변이의 annotation은 행 필드에, 표현형과 공변량은 열 필드에, 데이터 전체에 하나뿐인 값은 global 필드에 둔다 ([Hail 2026, MatrixTable Overview](https://hail.is/docs/0.2/overview/matrix_table.html)). 유전자별 annotation이나 샘플 정보처럼 행만 있는 표는 `Table`로 읽고 키가 같은 행이나 열에 결합한다. Hail은 MatrixTable의 행을 파티션으로 나누어 저장하고 코어들이 파티션을 동시에 읽어 계산한다(그림 8-1(b)). 노드를 늘리면 동시에 계산하는 파티션이 늘어난다. 파티션이 코어보다 적으면 할 일이 없는 코어가 생기므로 코어 하나에 파티션을 적어도 2~4개 둔다 ([Hail 2026, MatrixTable.repartition](https://hail.is/docs/0.2/hail.MatrixTable.html#hail.MatrixTable.repartition)). 변이를 많이 걸러 내어 행이 얼마 없는 파티션이 늘었을 때는 파티션을 합치면 처리 시간을 줄일 수 있다.
+서로 의존하지 않는 계산은 순서를 바꾸거나 다른 서버로 옮겨 실행할 수 있다. 오믹스 분석에서는 표 8-1의 다섯 종류가 대표적이다. Permutation testing은 표현형 라벨을 수천에서 수만 번 섞고 통계량을 다시 계산해 경험적 p-value를 얻는다. 라벨을 m번 섞었을 때 얻을 수 있는 가장 작은 p-value는 1/(m+1)이므로 ([Phipson and Smyth 2010, Permutation P-values Should Never Be Zero](https://doi.org/10.2202/1544-6115.1585)) 유의수준이 엄격할수록 반복 횟수가 늘어난다. Bootstrap은 표본을 다시 뽑아 같은 추정을 되풀이하고 신뢰구간과 추정값의 안정성을 구한다. Simulation은 random seed마다 따로 실행하는 계산이다. 표본에서 조상으로 거슬러 가는 coalescent simulation, 세대를 앞으로 진행시키는 forward-time 유전 시뮬레이션, 통계 모델에서 모의 데이터를 만드는 일이 여기에 든다. Parametric sweep은 머신러닝 모델의 하이퍼파라미터, QC 임계값, variant calling 필터의 조합을 하나씩 실행해 비교한다. Cohort shard 분석은 수만 명의 코호트를 샘플 묶음이나 유전체 구간으로 나누어 분석하고 결과를 합친다. 대규모 VCF의 구간별 annotation과 single-cell 데이터의 배치별 전처리도 같은 방식으로 나눈다.
 
-![그림 8-1. MatrixTable과 EMR 클러스터의 파티션 처리](../assets/figures/ch08_fig01_hail-partitions.png)
+**표 8-1. 독립 작업으로 나뉘는 오믹스 계산.**
 
-**그림 8-1. MatrixTable과 EMR 클러스터의 파티션 처리.** (a) MatrixTable의 행, 열, entry, global 필드. 가로 점선은 파티션의 경계이고 파티션은 유전자와 관계없이 위치 순서로 나뉜다. `locus`에는 22번 염색체의 위치만 적었고 주황색은 참조와 다른 allele이 있는 genotype, `./.`은 판정하지 못한 genotype이다. (b) Core 노드와 task 노드에 있는 CPU 코어가 S3에 저장한 파티션을 하나씩 읽어 계산한다. 숫자는 파티션의 번호이고 초록색은 계산 중인 파티션, 회색은 대기 중인 파티션이다. (a)의 값과 (b)의 노드와 파티션 수는 가상의 예다.
+| 작업 유형 | 작업 하나의 계산 | 나누는 단위 | 결과를 합치는 방법 |
+|---|---|---|---|
+| Permutation, label shuffling | 라벨을 섞고 통계량 계산 | 반복 범위와 seed | 관측값 이상인 통계량의 수 b를 세어 (b+1)/(m+1) 계산 |
+| Bootstrap | 표본을 다시 뽑아 추정 | 반복 범위와 seed | 추정값을 모아 신뢰구간 계산 |
+| Simulation | seed 하나로 모의 데이터 생성과 분석 | seed | seed별 결과를 모아 분포 계산 |
+| Parametric sweep | 파라미터 조합 하나로 분석 실행 | 파라미터 조합 | 조합별 결과를 한 표에서 비교 |
+| Cohort shard 분석 | 샘플 묶음이나 유전체 구간 하나를 분석 | 샘플 목록이나 구간 | 구간이나 샘플 순서대로 합침 |
 
-행마다 따로 계산하는 필터는 한 파티션 안에서 끝난다. 변이를 유전자별로 묶거나 행의 키를 바꾸면 여러 파티션에 흩어진 행을 다시 모아야 하고 이 과정을 셔플(shuffle)이라고 한다. 셔플은 중간 결과를 디스크에 쓰고 네트워크로 옮기므로 Spark 연산 가운데 비용이 크다 ([Apache Spark 2026, Shuffle operations](https://spark.apache.org/docs/4.1.1/rdd-programming-guide.html#shuffle-operations)). 셔플이 긴 단계에서는 코어 수와 함께 노드의 메모리, 임시 디스크, 네트워크 대역폭을 확인한다. 계산이 많은 작업에는 CPU 비중이 큰 인스턴스가, 메모리를 많이 쓰는 작업에는 메모리 비중이 큰 인스턴스가 유리할 수 있으므로 대표 데이터로 시험 클러스터를 돌려 사용률을 보고 고른다 ([AWS 2026, Cluster configuration guidelines](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-plan-instances-guidelines.html)). 인스턴스 계열의 차이는 2장에서 설명한다. Hail은 `filter_rows`나 `annotate_rows`를 만나면 계산할 내용만 기록하고 `show`나 `count`나 `write`처럼 결과가 필요한 명령에서 한꺼번에 실행한다 ([Hail 2026, Expressions Overview](https://hail.is/docs/0.2/overview/expressions.html)). 같은 중간 결과를 여러 번 쓰는 분석에서는 `checkpoint`로 S3에 저장해 두어야 앞 단계를 되풀이해 계산하지 않는다.
+다섯 종류는 연구 목적이 달라도 실행을 준비하는 방법이 같다. 먼저 작업마다 달라지는 값인 seed, 반복 범위, 파라미터 조합, 샘플 묶음, 유전체 구간을 표로 적는다. 이 표를 manifest라고 하고, manifest의 한 행이 맡은 계산 묶음을 샤드(shard)라고 한다. 작업 하나가 샤드 하나를 계산하고, 샤드 번호를 넣은 이름으로 결과 파일을 저장한다. 샤드 하나가 실패해도 다른 샤드의 결과는 그대로 쓴다. Seed와 입력, 소프트웨어 버전을 고정하면 실패한 샤드를 다시 계산해 같은 결과를 얻을 수 있다. 계산 도중 서버끼리 중간값을 계속 주고받는 작업은 이 방법으로 나눌 수 없다. AWS도 서버 사이의 의존성이 강한(tightly coupled) 작업에는 Spot Instance를 권하지 않는다 ([AWS 2026, Best practices for Amazon EC2 Spot](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html)). 모든 샤드의 통계량을 모아 p-value를 구하는 마지막 계산은 샤드가 다 끝난 뒤 별도의 작업으로 실행한다.
 
 ---
 
-## Project VCF와 VariantDataset
+## Spot 중단과 2분 알림
 
-그림 8-2는 네 샘플의 같은 열두 위치를 project VCF와 VDS로 저장한 예다. Project VCF는 적어도 한 샘플에서 변이가 나온 위치만 행으로 두고 그 행에 모든 샘플의 genotype을 적는다(그림 8-2(a)). 한 사람에게만 있는 변이에도 모든 샘플의 칸이 생기므로 코호트가 커질수록 `0/0`을 적은 칸이 많아진다. 행이 없는 위치에서는 모든 샘플이 참조 염기를 가졌는지, 리드가 부족해 genotype을 정하지 못했는지 알 수 없다. VDS는 `variant_data`와 `reference_data`라는 두 MatrixTable로 이루어진다(그림 8-2(b)). `variant_data`에는 샘플마다 참조와 다른 genotype을 저장하고 변이를 찾는 프로그램에 따라 genotype을 정하지 못한 기록도 일부 들어간다. `reference_data`에는 reference block을 저장한다 ([Hail 2026, Variant Dataset](https://hail.is/docs/0.2/vds/index.html)). Reference block은 한 샘플에서 참조 염기로 판정된 이웃한 위치들을 시작 위치, 마지막 위치인 `END`, `DP`와 `GQ` 같은 품질 값으로 적은 한 줄의 기록이다. Hail 0.2.134부터는 VDS 파일에 `END` 대신 block의 길이인 `LEN`을 저장하고 읽을 때 `END`를 계산해 함께 보여 준다 ([Hail 2026, Change Log](https://hail.is/docs/0.2/change_log.html)). 이 block은 GVCF에서 온다. GVCF는 한 샘플의 변이와 참조 구간을 함께 적은 VCF이고 VDS는 여러 샘플의 GVCF를 `hl.vds.new_combiner`로 합쳐 만든다. GVCF에 있던 block을 그대로 옮기므로 VDS에서는 변이가 없는 위치에서도 샘플마다 참조로 판정했는지 확인할 수 있다.
+Spot Instance는 AWS에서 쓰이지 않는 EC2 용량을 On-Demand보다 최대 90% 싼 값에 빌려 쓰는 방식이다. 실행 중의 성능과 기능은 On-Demand와 같지만, EC2가 그 용량을 회수해야 하면 인스턴스를 중단(interruption)시킨다 ([AWS 2026, Best practices for Amazon EC2 Spot](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html)). 중단된 인스턴스는 따로 정하지 않으면 terminate된다 ([AWS 2026, Behavior of Spot Instance interruptions](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/interruption-behavior.html)). EC2는 stop하거나 terminate하기 2분 전에 중단 알림(interruption notice)을 보낸다. 알림은 AWS 서비스의 이벤트를 받아 다른 작업을 시작시키는 Amazon EventBridge로 오고, 인스턴스 안에서는 자기 정보를 조회하는 instance metadata의 `http://169.254.169.254/latest/meta-data/spot/instance-action`에서 확인한다. AWS는 이 항목을 5초마다 확인하도록 권한다. 알림의 전달은 보장되지 않으므로(best effort) 받지 못할 수도 있다. 중단 때 메모리 내용을 디스크에 저장하고 멈추는 hibernate를 하도록 설정하면 알림과 동시에 hibernate가 시작되어 2분의 여유가 없다 ([AWS 2026, Spot Instance interruption notices](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-instance-termination-notices.html)). 중단될 위험이 커졌을 때 오는 rebalance recommendation은 2분 알림보다 먼저 올 수 있지만 두 신호가 함께 올 때도 있다 ([AWS 2026, EC2 instance rebalance recommendations](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/rebalance-recommendations.html)).
 
-![그림 8-2. 같은 네 샘플을 저장한 project VCF와 VDS](../assets/figures/ch08_fig02_pvcf-vds.png)
+큰 BAM 파일을 정렬하던 작업을 2분 안에 끝내고 결과를 모두 올리기는 어렵다. 알림을 받지 못하는 경우까지 생각하면, 서버가 갑자기 없어져도 잃는 계산이 적도록 작업을 나누어야 한다. AWS Batch 문서는 Spot에서 한 시간 이상 걸리는 잡을 피하고, 잡을 30분 이하로 나누거나 중간 상태를 저장한 checkpoint를 쓰도록 권한다 ([AWS 2026, Use Amazon EC2 Spot best practices for AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice6.html)). 17분짜리 permutation 샤드가 중단되면 최대 17분의 계산만 다시 하면 되므로 checkpoint가 필요 없다. 입력, manifest, 결과는 인스턴스의 디스크와 별도로 S3에 저장한다. 인스턴스가 terminate될 때 EBS와 instance store의 데이터가 어떻게 되는지는 6장에서 설명한다. Batch는 중단 알림을 받은 인스턴스에 새 잡을 배치하지 않고 실행 중인 잡만 계속하게 한다. 이 Spot Instance draining 기능은 2026년 10월 9일 이후 만들거나 갱신한 컴퓨팅 환경 가운데 컨테이너 실행 서비스인 Amazon ECS를 쓰는 환경에서 기본으로 켜진다 ([AWS 2026, Use Amazon EC2 Spot best practices for AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice6.html)). 한 시간 넘게 걸리고 도중에 멈추면 처음부터 다시 해야 하는 계산에는 On-Demand가 맞다 ([AWS 2026, Amazon EC2 On-Demand or Amazon EC2 Spot](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice5.html)).
 
-**그림 8-2. 같은 네 샘플을 저장한 project VCF와 VDS.** (a) Project VCF에는 변이가 나온 두 위치의 행만 있고 행마다 네 샘플의 genotype이 모두 있다. (b) VDS의 `reference_data`는 샘플별 reference block을, `variant_data`는 변이가 나온 샘플의 genotype을 저장한다. 막대 안에는 `GQ`와 `END`를 적었고 `variant_data`의 빈 칸은 저장하지 않은 값이며 그 샘플이 참조로 판정되었는지는 `reference_data`에서 확인한다. S4는 9~12번 위치에 리드가 없다. (c) gnomAD v4.0의 엑솜 955,213개를 VDS로 저장한 용량과 project VCF로 저장했을 때의 추정 용량. (a)와 (b)는 가상의 GVCF 네 개를 Hail로 합쳐 얻은 결과다.
+---
 
-한 샘플의 GVCF에서 `GQ`가 같은 구간에 드는 것처럼 품질이 비슷한 이웃 위치는 한 block으로 묶인다. 애니메이션 8-1은 위치마다 있던 기록이 block으로 묶이는 과정과 다른 샘플에서 변이가 나온 위치의 genotype을 block에서 찾는 과정을 보여 준다. 변이가 드물고 품질이 고른 구간일수록 한 줄로 묶이는 위치가 많아진다. 엑솜 955,213개를 모은 gnomAD v4.0은 VDS로 18 TB였고 project VCF로 만들었다면 897 TB가 필요했을 것으로 추정되었다(그림 8-2(c)) ([gnomAD Production Team 2023, gnomAD v4.0](https://gnomad.broadinstitute.org/news/2023-11-gnomad-v4-0/)). All of Us의 전장유전체 245,350명은 GVCF로 292.6 TiB, VDS로 20.95 TiB였다. 형식마다 저장한 필드와 block을 나눈 `GQ` 간격이 다르므로 두 용량의 차이에는 이 선택의 영향도 들어 있다 ([Poterba et al. 2024](https://doi.org/10.1093/bioinformatics/btae746)). 뒤이어 공개된 gnomAD v4.1은 VDS에 있는 참조 정보를 써서 변이가 나오지 않은 위치까지 allele number(AN)를 계산해 공개했다 ([gnomAD Production Team 2024, gnomAD v4.1](https://gnomad.broadinstitute.org/news/2024-04-gnomad-v4-1/)). AN은 그 위치에서 genotype을 판정한 allele의 총수이므로 변이가 없다는 결과가 몇 명을 판정해 얻은 것인지 알려 준다. 그림 8-2의 11번 위치에서는 S1, S2, S3에만 reference block이 있고 한 사람의 allele은 두 개이므로 AN이 6이다. S3에 올라간 gnomAD의 경로와 배포 형식은 3장에서 설명한다.
+## Spot vCPU quota와 용량 부족
 
-<iframe src="../assets/animations/ch08-reference-block.html" title="위치별 참조 기록이 reference block으로 묶이고 다른 샘플의 변이 위치를 block에서 찾는 과정" loading="lazy" style="display:block;width:100%;height:495px;margin:1.5em 0 1em;border:0">
+EC2 Fleet은 요청 한 번으로 수십, 수백, 수천 대의 인스턴스를 시작할 수 있다 ([AWS 2026, EC2 Fleet and Spot Fleet](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/Fleets.html)). Fleet에 요청하는 용량을 target capacity라고 하며 인스턴스나 vCPU 같은 단위의 수로 적는다. 기본 한도는 fleet 하나에 10,000, 한 리전의 모든 fleet을 합해 100,000이다 ([AWS 2026, Quotas for EC2 Fleet and Spot Fleet](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/fleet-quotas.html)). 새 계정에서는 이 한도에 이르기 전에 Spot vCPU quota에 걸린다. Spot vCPU quota는 계정과 리전마다 동시에 실행할 수 있는 Spot 인스턴스의 vCPU 합계이고, C, M, R 계열이 들어가는 Standard 그룹의 기본값은 5다. G, P 같은 가속 인스턴스 그룹의 기본값은 0이다 ([AWS 2026, Spot Instance quotas](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-spot-limits.html)). `c7i.large` 1,000대는 vCPU 2,000개를 쓰므로 기본값에서는 대부분을 시작하지 못한다. 그림 8-1은 vCPU 하나를 쓰는 샤드 200개를 `c7i.large`에서 실행할 때의 차이를 보인다. Quota가 5이면 vCPU 2개짜리 서버를 두 대만 띄울 수 있어 샤드가 4개씩 실행되고, 전체 계산에 약 13시간 53분이 걸린다. Quota가 64이면 1시간 7분, 256이면 200개가 모두 동시에 실행되어 17분이 걸린다. EC2가 사용량에 따라 quota를 자동으로 조정하지만, 큰 분석을 앞두고 있으면 Service Quotas 콘솔에서 `All Standard (A, C, D, H, I, M, R, T, Z) Spot Instance Requests` 항목의 증가를 미리 요청한다. 같은 계정과 리전에서 다른 연구원이 쓰는 Spot 인스턴스도 이 합계에 들어간다. 현재 quota는 아래의 명령으로 확인한다. `L-34B43A08`은 Standard 그룹의 Spot vCPU quota를 가리키는 코드다. `--region`에는 분석을 실행할 리전을 적는다.
 
-![위치별 참조 기록이 reference block으로 묶이고 다른 샘플의 변이 위치를 block에서 찾는 과정](../assets/animations/ch08-reference-block.png)
+```bash
+aws service-quotas get-service-quota \
+  --service-code ec2 \
+  --quota-code L-34B43A08 \
+  --region us-east-1 \
+  --query 'Quota.Value'
+```
+
+![그림 8-1. Spot vCPU quota에 따른 동시 실행 수와 전체 계산 시간](../assets/figures/ch08_fig01_vcpu-quota.png)
+
+**그림 8-1. Spot vCPU quota에 따른 동시 실행 수와 전체 계산 시간.** Quota는 한 계정이 한 리전에서 동시에 쓸 수 있는 Spot vCPU의 합계다. (a) `c7i.large`(vCPU 2개)에서 vCPU 하나를 쓰는 샤드를 실행할 때 동시에 도는 샤드의 수. 칸 하나가 vCPU 하나이고, 초록색 칸이 샤드를 계산한다. 점선 상자 하나는 더 띄울 수 있는 서버 한 대다. (b) 샤드 200개를 모두 끝내는 데 걸리는 시간. 색 띠 하나가 동시에 실행된 샤드 묶음 하나이며 묶음마다 1,000초가 걸린다. Quota 64의 마지막 묶음은 샤드 8개다. 샤드의 수와 계산 시간은 가상의 예이고, quota 안에서 띄울 수 있는 서버를 필요한 만큼 모두 띄운다고 보았다. 인스턴스를 시작하는 시간, Spot 중단, Batch의 `maxvCpus` 설정은 계산에 넣지 않았다. Standard 그룹의 기본 quota 5는 AWS 문서의 값이다.
+
+Quota가 충분해도 AWS에 빈 용량이 없으면 인스턴스를 받지 못한다. AWS는 Spot에서 요청한 용량 전체를 바로 주거나 계속 유지한다고 보장하지 않는다. 인스턴스 타입 하나와 가용 영역 하나를 묶은 단위를 Spot capacity pool이라고 하며, 빈 용량은 pool마다 다르고 수시로 바뀐다. 그래서 AWS는 작업마다 적어도 10개의 인스턴스 타입을 허용하고 VPC의 모든 가용 영역을 쓰도록 권한다 ([AWS 2026, Best practices for Amazon EC2 Spot](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html)). Permutation 샤드처럼 특별한 하드웨어가 필요 없는 작업은 `c7i`, `c6i`, `m7i`, `m6i`의 여러 크기를 함께 허용할 수 있다. Batch 잡이 `RUNNABLE` 상태에서 오래 기다리면 `aws batch describe-jobs --jobs <잡 ID> --query 'jobs[0].statusReason'`으로 이유를 확인한다. Array job에서는 부모 잡이 `PENDING`으로 표시되므로 `aws batch list-jobs --array-job-id <부모 잡 ID> --job-status RUNNABLE`로 기다리는 자식 잡을 찾아 그 ID를 넣는다. 이유는 대기열의 맨 앞에서 기다리는 잡에 적힌다 ([AWS 2026, Jobs stuck in a RUNNABLE status](https://docs.aws.amazon.com/batch/latest/userguide/job_stuck_in_runnable.html)). `CAPACITY:INSUFFICIENT_INSTANCE_CAPACITY`가 있으면 용량이 부족하다는 뜻이므로 인스턴스 타입을 더 허용한다 ([AWS 2026, Jobs stuck in RUNNABLE due to capacity](https://docs.aws.amazon.com/batch/latest/userguide/job_stuck_in_runnable_capacity.html)). Batch가 늘릴 수 있는 vCPU의 최댓값은 컴퓨팅 환경의 `maxvCpus`로 정한다. Batch는 필요하면 이 값을 인스턴스 한 대만큼 넘길 수 있다 ([AWS 2026, Instance type allocation strategies for AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/allocation-strategies.html)). 그래서 quota보다 충분히 작은 인스턴스 타입만 허용하고, `maxvCpus`를 quota에서 가장 큰 타입의 vCPU 수를 뺀 값으로 정하면 이 컴퓨팅 환경만으로는 quota를 넘지 않는다. 같은 계정과 리전에서 다른 Spot 인스턴스도 쓰고 있으면 그 vCPU 수도 뺀다. 표 8-2는 큰 분석을 제출하기 전에 확인할 항목이다.
+
+**표 8-2. 대규모 Spot 작업을 제출하기 전에 확인할 값.**
+
+| 항목 | 정해지는 것 | 확인할 내용 |
+|---|---|---|
+| Spot vCPU quota | 계정과 리전에서 동시에 실행하는 Spot vCPU의 합계 | 띄울 인스턴스의 수에 인스턴스당 vCPU를 곱한 값을 quota와 비교 |
+| Batch 컴퓨팅 환경의 `maxvCpus` | Batch가 늘릴 수 있는 vCPU의 최댓값 | Spot vCPU quota에서 다른 Spot 인스턴스가 쓰는 vCPU 수와 가장 큰 인스턴스 타입의 vCPU 수를 뺀 값으로 설정 |
+| Fleet target capacity | EC2 Fleet을 직접 쓸 때 요청할 수 있는 용량 | Fleet당 10,000, 리전 합계 100,000의 기본값과 비교 |
+| 빈 용량 | 지금 받을 수 있는 인스턴스의 수 | 인스턴스 타입 10개 이상과 모든 가용 영역을 허용 |
+| 샤드 하나의 계산 시간 | 중단될 때 다시 해야 하는 계산의 양 | 샤드 하나를 직접 실행해 30분 이하인지 측정 |
+
+---
+
+## 샤드와 array job
+
+샤드의 크기는 시작에 드는 시간과 중단될 때 잃는 계산을 견주어 정한다. 2초짜리 permutation을 하나씩 제출하면 잡을 배치하고 컨테이너를 시작하는 시간이 계산보다 길어질 수 있다. AWS는 몇 초짜리 계산을 여러 개 묶어 잡 하나가 3~5분 걸리게 하도록 권한다 ([AWS 2026, When to use AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice1.html)). Spot에서는 30분 이하로 나누도록 권하므로 샤드 하나를 3분에서 30분 사이로 정한다. Permutation 500회는 1,000초, 약 17분이므로 이 범위에 든다. 샤드를 제출하기 전에 하나를 직접 실행해 시간과 메모리를 재고, 그 값으로 묶을 횟수를 정한다. 샤드마다 계산 시간이 크게 다르면 가장 오래 걸리는 샤드를 기준으로 나눈다. 예를 들어 유전체를 같은 길이로 나누어도 변이 수가 많은 구간은 더 오래 걸린다. Bootstrap 1,000회, 시뮬레이션 seed 10,000개, 파라미터 조합 5,000개도 같은 방법으로 묶는다.
+
+AWS Batch의 array job은 같은 잡 정의를 쓰는 잡 여러 개를 요청 한 번으로 제출한다. Array 크기는 2에서 10,000까지 정할 수 있고, 크기를 200으로 정하면 자식 잡(child job) 200개가 생긴다. 각 자식 잡은 환경 변수 `AWS_BATCH_JOB_ARRAY_INDEX`로 0부터 199까지 서로 다른 번호를 받는다 ([AWS 2026, Array jobs](https://docs.aws.amazon.com/batch/latest/userguide/array_jobs.html)). 번호를 seed로 바로 쓸 수도 있지만, manifest에서 번호에 맞는 행을 읽으면 샘플 목록이나 유전체 구간도 같은 스크립트로 처리할 수 있다. 그림 8-2에서 37번 자식 잡은 manifest의 38번째 행을 읽고 seed 1037로 라벨을 500번 섞는다. 번호는 0부터, 파일의 행은 1부터 세므로 하나 차이가 난다. 샤드가 10,000개를 넘으면 manifest와 array job을 함께 여러 개로 나누거나 한 샤드의 반복 횟수를 늘린다. 한 자식 잡이 실패해도 다른 자식 잡은 계속 실행되고, 모두 끝난 뒤 부모 잡이 `FAILED`로 표시된다. 결과를 합치는 잡은 `--depends-on jobId=<array job의 ID>`를 넣어 제출하면 모든 자식 잡이 성공한 뒤 시작한다. 자식 잡이 하나라도 끝내 실패하면 합치는 잡도 실행되지 않고 `FAILED`가 된다 ([AWS 2026, Job dependencies](https://docs.aws.amazon.com/batch/latest/userguide/job_dependencies.html)).
+
+![그림 8-2. Permutation 100,000회를 샤드 200개로 나눈 array job](../assets/figures/ch08_fig02_array-job.png)
+
+**그림 8-2. Permutation 100,000회를 샤드 200개로 나눈 array job.** (a) Manifest의 한 행이 샤드 하나이고, 자식 잡은 자기 번호에 1을 더한 행을 읽는다. (b) 37번 자식 잡은 환자군과 대조군 라벨을 섞어 통계량을 구하는 일을 500번 되풀이한다. (c) 샤드마다 결과 파일 하나를 S3에 저장하고, 마지막 잡이 200개 파일을 모아 귀무분포를 만든 뒤 관측값과 비교한다. 막대의 높이는 통계량의 개수다. 행 번호와 열 이름은 설명을 위해 적었으며 파일에는 넣지 않는다. 샘플의 점수와 라벨은 가상의 예이고, 분포는 그 값으로 라벨을 100,000번 섞어 계산했다.
+
+아래의 첫 명령은 샤드 200개의 manifest를 만들어 S3에 올리고, 이어지는 `run_shard.sh`는 컨테이너 안에서 자식 잡마다 실행된다. 버킷 이름은 가상의 값이다. `permute.R`은 연구자가 만든 분석 코드이고, 표현형과 유전자 집합 점수 같은 입력 파일도 이 코드가 S3에서 읽는다고 가정한다. `BUCKET`과 `MANIFEST`는 잡을 제출할 때 정한다. 스크립트는 계산이 끝난 뒤 결과 파일을 한 번에 올린다. S3는 객체의 일부만 저장하지 않으므로 ([AWS 2026, PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html)) 파일이 있으면 업로드가 끝난 것이다. 업로드 도중 서버가 중단되면 파일이 보이지 않고, 다시 실행된 샤드가 처음부터 계산한다. Seed를 manifest에 적어 두었으므로 어느 서버에서 다시 실행해도 같은 라벨 순서로 계산한다. 스크립트가 `set -euo pipefail`로 시작하므로 분석 코드가 오류를 내면 업로드하지 않고 0이 아닌 종료 코드로 끝난다. Batch는 이 종료 코드를 보고 잡의 성공과 실패를 나눈다. 이미 끝난 샤드의 결과가 달라지도록 분석 코드나 입력을 바꾸었으면 스크립트의 `KEY`에 적은 결과 경로도 새로 정하고, 다음 절에서 빠진 샤드를 찾는 명령의 경로도 같은 값으로 바꾼다. 같은 경로를 쓰면 예전 결과가 있는 샤드를 건너뛰어 두 버전의 결과가 섞인다.
+
+```bash
+for i in $(seq 0 199); do
+  printf 'shard-%03d\t%d\t500\n' "$i" "$((1000 + i))"
+done > manifest.tsv
+aws s3 cp manifest.tsv s3://my-lab-bucket/perm/
+```
+
+```bash
+#!/bin/bash
+# run_shard.sh: manifest의 한 행을 읽어 샤드 하나를 계산한다
+set -euo pipefail
+
+aws s3 cp "s3://${BUCKET}/perm/${MANIFEST}" manifest.tsv
+
+# 번호는 0부터, 행은 1부터 센다. 번호가 없으면 첫 행을 읽는다
+# 열은 shard_id, seed, n_perm이다
+LINE=$((${AWS_BATCH_JOB_ARRAY_INDEX:-0} + 1))
+read -r SHARD SEED N_PERM <<< "$(sed -n "${LINE}p" manifest.tsv)"
+if [ -z "$SHARD" ]; then
+  echo "${MANIFEST}에 ${LINE}번째 행이 없다" >&2
+  exit 1
+fi
+KEY="perm/results/${SHARD}.tsv.gz"
+
+# 결과가 이미 있으면 다시 계산하지 않는다
+if aws s3api head-object --bucket "$BUCKET" --key "$KEY" > /dev/null 2>&1; then
+  echo "${SHARD}: 결과가 있어 건너뛴다"
+  exit 0
+fi
+
+Rscript permute.R --seed "$SEED" --n "$N_PERM" --out "${SHARD}.tsv.gz"
+aws s3 cp "${SHARD}.tsv.gz" "s3://${BUCKET}/${KEY}"
+```
+
+---
+
+## 재시도, timeout, 빠진 샤드의 재실행
+
+샤드가 실패하는 원인은 여러 가지이고, 원인마다 할 일이 다르다. Spot 중단은 같은 샤드를 다른 서버에서 실행하면 해결되지만, 코드 오류나 잘못된 입력은 몇 번을 다시 실행해도 똑같이 실패한다. Batch의 재시도는 0이 아닌 종료 코드, EC2 인스턴스의 장애나 종료, AWS 내부 오류로 실패한 잡에 적용된다. 기본값은 한 번만 시도하는 것이고, 시도 횟수는 1에서 10까지 정할 수 있다. `evaluateOnExit`에 조건을 적으면 실패 원인에 따라 다시 실행할지 끝낼지를 정한다 ([AWS 2026, Automated job retries](https://docs.aws.amazon.com/batch/latest/userguide/job_retries.html)). 다음 설정은 서버가 중단되어 `statusReason`이 `Host EC2`로 시작하는 실패와 컨테이너를 시작하지 못한 실패만 다시 실행하고, 다른 실패는 바로 끝낸다. `attempts`는 첫 시도를 포함한 횟수다. 마지막의 `EXIT` 조건을 빼면 어느 조건에도 맞지 않는 실패까지 다시 실행된다. 재시도하는 잡은 대기열의 맨 앞에 놓인다 ([AWS 2026, Use Amazon EC2 Spot best practices for AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice6.html)). 애니메이션 8-1은 서버 한 대가 중단되었을 때 그 서버에서 계산하던 샤드만 다시 실행되는 과정을 보인다. 다른 서버의 샤드는 계속 계산되고, 이미 저장된 결과는 다시 계산되지 않는다.
+
+```json
+{
+  "attempts": 5,
+  "evaluateOnExit": [
+    {"onStatusReason": "Host EC2*", "action": "RETRY"},
+    {"onStatusReason": "Task failed to start*", "action": "RETRY"},
+    {"onReason": "*", "action": "EXIT"}
+  ]
+}
+```
+
+<iframe src="../assets/animations/ch08-spot-rerun.html" title="Spot 서버 한 대가 중단된 뒤 끝나지 않은 샤드만 다시 실행되는 과정" loading="lazy" style="display:block;width:100%;height:466px;margin:1.5em 0 1em;border:0">
+
+![Spot 서버 한 대가 중단된 뒤 끝나지 않은 샤드만 다시 실행되는 과정](../assets/animations/ch08-spot-rerun.png)
 
 </iframe>
 
-**애니메이션 8-1. Reference block의 생성과 조회.** S1의 GVCF에서 참조 염기로 판정된 이웃 위치들이 두 block으로 묶이고 4번 위치의 변이는 `variant_data`에 저장된다. S3에서 변이가 나온 9번 위치의 S1 genotype은 5번에서 시작해 12번에서 끝나는 block을 찾아 `0/0`으로 채운다. 그림 8-2의 네 샘플 가운데 S1과 S3만 그렸다.
+**애니메이션 8-1. Spot 중단 뒤 끝나지 않은 샤드의 재실행.** 서버 네 대가 샤드를 두 개씩 계산한다. 서버 한 대가 중단 알림을 받고 2분 뒤 종료되면, 계산하던 샤드 두 개는 대기열의 맨 앞으로 돌아가 새 서버에서 처음부터 다시 계산된다. 중단 전후의 몇 분은 다른 구간보다 느리게 재생하며, 계산이 끝난 뒤 서버가 줄어드는 과정은 그리지 않았다. 서버와 샤드의 수, 계산 시간은 가상의 예다.
 
----
-
-## Local allele과 dense 변환
-
-많은 사람을 모으면 한 위치에서 여러 allele이 발견된다. VCF의 `AD`는 allele마다 값을 하나씩 적고 `PL`은 가능한 이배체 genotype마다 리드와 얼마나 맞는지를 나타내는 값을 하나씩 적는다. Allele이 n개일 때 `PL` 값은 n(n+1)/2개이므로 allele이 2개이면 3개, 10개이면 55개, 100개이면 5,050개가 된다(그림 8-3(b)). 한 사람은 그 가운데 많아야 두 종류를 가지므로 배열의 값 대부분은 그 사람에게 없는 allele을 가리킨다. 코호트에서 발견된 allele에 차례로 붙인 번호를 전역 번호라고 하면 VDS는 샘플마다 필요한 allele의 전역 번호만 `LA`에 적는다. `LA` 안에서의 순서가 그 샘플의 지역 번호이고 VDS는 지역 번호에 맞춘 `LGT`, `LAD`, `LPL`을 저장한다. 예를 들어 A, AA, AAA, AAAA, AAAAA가 발견된 위치에서 AA와 AAAA를 가진 샘플은 `LA=[0,1,3]`과 `LAD=[0,14,16]`으로 기록되고 전역 번호를 쓰면 `AD=[0,14,0,16,0]`이 된다(그림 8-3(a)) ([Poterba et al. 2024](https://doi.org/10.1093/bioinformatics/btae746)). `LGT=1/2`의 1과 2는 지역 번호이므로 전역 genotype은 `1/3`이다. `hl.vds.local_to_global`은 지역 배열을 전역 배열로 펼친다. 이 변환은 정보를 더하지 않으면서 데이터를 크게 불릴 수 있으므로 project VCF를 만들 때처럼 전역 배열이 필요한 경우에만 쓴다 ([Hail 2026, local_to_global](https://hail.is/docs/0.2/vds/hail.vds.local_to_global.html)).
-
-![그림 8-3. Local allele의 번호와 PL 배열의 길이](../assets/figures/ch08_fig03_local-alleles.png)
-
-**그림 8-3. Local allele의 번호와 PL 배열의 길이.** (a) Allele 다섯 개가 발견된 위치에서 AA와 AAAA를 가진 샘플의 `AD`를 전역 번호와 지역 번호로 저장한 예. 주황색은 샘플이 가진 allele, 흰색은 참조 allele, 회색은 샘플에 없는 비참조 allele이다. (b) Allele 수에 따라 샘플 하나에 저장하는 값의 수. 가로축과 세로축은 로그 눈금이고 회색 점은 `PL`, 남색 점은 `LPL`이다. 두 선의 간격은 `LPL`을 써서 줄어드는 비율이다. `LPL`은 지역 번호로 저장한 `PL`이고 allele이 3개 이상일 때는 참조와 비참조 allele 두 개를 저장한 경우의 값이다. Allele이 2개나 3개이면 두 값이 같다.
-
-모든 변이와 모든 샘플의 genotype이 함께 필요한 분석에서는 `hl.vds.to_dense_mt`로 VDS를 dense MatrixTable로 바꾼다. 이 함수는 변이가 있는 행마다 각 샘플의 reference block을 찾아 `0/0`을 채운다. 어떤 위치를 덮는 block은 그 위치나 더 앞쪽에서 시작하므로 Hail은 앞쪽 행을 거슬러 읽어야 하고 전체 코호트를 dense로 바꾸는 작업은 느리고 비용이 많이 든다 ([Poterba et al. 2024](https://doi.org/10.1093/bioinformatics/btae746)). 분석할 샘플과 구간을 먼저 고르면 변환할 양이 줄어든다. `hl.vds.truncate_reference_blocks`로 긴 block을 정해 둔 길이에서 나누어 두면 앞쪽을 어디까지 읽을지 정해져 좁은 구간을 빠르게 찾을 수 있다 ([Hail 2026, truncate_reference_blocks](https://hail.is/docs/0.2/vds/hail.vds.truncate_reference_blocks.html)). Block의 최대 길이가 기록되지 않은 VDS에서는 `filter_intervals`가 `reference_data` 전체를 읽는다. 이때는 `hl.vds.store_ref_block_max_length`로 최대 길이를 기록해 둔다 ([Hail 2026, store_ref_block_max_length](https://hail.is/docs/0.2/vds/hail.vds.store_ref_block_max_length.html)). Rare variant를 가진 사람을 세는 burden 분석은 `variant_data`만, coverage 분석은 `reference_data`만 읽어도 된다 ([Hail 2026, Variant Dataset](https://hail.is/docs/0.2/vds/index.html)). 아래 코드는 샘플 목록과 한 구간을 고른 뒤 dense로 바꾼다. `lgt_to_gt`는 지역 번호로 적힌 `LGT`를 전역 번호의 `GT`로 바꾼다. 버킷 이름은 가상의 값이다.
-
-```python
-import hail as hl
-
-vds = hl.vds.read_vds("s3://my-cohort-bucket/vds/cohort.vds")
-samples = hl.import_table("s3://my-cohort-bucket/meta/samples.tsv", key="s")
-interval = hl.parse_locus_interval("chr22:20000001-20100000", reference_genome="GRCh38")
-
-vds = hl.vds.filter_samples(vds, samples, keep=True)
-vds = hl.vds.filter_intervals(vds, [interval], keep=True)
-
-mt = hl.vds.to_dense_mt(vds)
-mt = mt.annotate_entries(GT=hl.vds.lgt_to_gt(mt.LGT, mt.LA))
-```
-
----
-
-## VCF import에서 association 검정까지
-
-Project VCF로 받은 데이터는 `hl.import_vcf`로 읽어 MatrixTable로 저장한 뒤 분석한다. VCF는 읽을 때마다 압축을 풀고 글자를 숫자로 바꾸어야 하므로 처음 한 번만 읽고 다음 단계부터는 S3에 저장한 `.mt`를 읽는다. 입력은 `.vcf`이거나 bgzip으로 압축한 `.vcf.bgz`여야 여러 코어가 나누어 읽는다. 파일 이름이 `.vcf.gz`이면 기본 설정에서 오류가 난다. 확장자만 `.gz`이고 bgzip으로 압축한 파일이면 `force_bgz=True`를 주거나 이름을 `.vcf.bgz`로 바꾼다. 일반 gzip 파일은 `force=True`로 읽을 수 있지만 파일 하나를 코어 하나가 처리하므로 bgzip으로 다시 압축한다 ([Hail 2026, import_vcf](https://hail.is/docs/0.2/methods/impex.html#hail.methods.import_vcf)). `split_multi_hts`는 allele이 셋 이상인 행을 allele 두 개씩의 행으로 나눈다. 아래 코드는 22번 염색체의 VCF를 읽어 MatrixTable로 저장하고 샘플 정보를 열 필드로 결합한다. 샘플 표에는 샘플 이름 `s`, 표현형 `phenotype`, 성별 `is_female`, principal component analysis (PCA) 점수인 `PC1`과 `PC2`가 있다고 가정한다. `impute=True`는 열의 자료형을 값에서 추정하므로 숫자로만 된 샘플 이름을 정수로 읽지 않도록 `s`의 자료형은 문자열로 지정한다. 버킷 이름은 가상의 값이다.
-
-```python
-import hail as hl
-
-bucket = "s3://my-cohort-bucket"
-hl.init(app_name="wgs-chr22", tmp_dir=f"{bucket}/tmp/")
-hl.default_reference("GRCh38")
-
-mt = hl.import_vcf(f"{bucket}/vcf/chr22.vcf.bgz", array_elements_required=False)
-mt = hl.split_multi_hts(mt)
-mt.write(f"{bucket}/mt/chr22.mt", overwrite=True)
-
-mt = hl.read_matrix_table(f"{bucket}/mt/chr22.mt")
-samples = hl.import_table(f"{bucket}/meta/samples.tsv", key="s", impute=True,
-                          types={"s": hl.tstr})
-mt = mt.annotate_cols(**samples[mt.s])
-```
-
-품질 관리에서는 샘플과 변이를 차례로 거른다. Call rate는 genotype이 정해진 비율이다. `sample_qc`는 샘플마다 call rate와 평균 depth 같은 값을 계산해 열 필드에 더하고 `variant_qc`는 변이마다 call rate와 allele frequency 같은 값을 행 필드에 더한다. 샘플을 거른 뒤에 변이 지표를 계산하므로 제외한 샘플이 변이의 call rate와 빈도에 들어가지 않는다. VCF의 `FILTER`가 `PASS`인 행은 `mt.filters`가 빈 집합이므로 `hl.len(mt.filters) == 0`으로 고른다. `FILTER`가 `.`인 행은 값이 비어 있어 이 조건에서 함께 빠진다. 코드의 0.97과 0.9는 예로 든 기준이며 실제 기준은 자기 데이터에서 지표의 분포를 보고 정한다. Annotation 테이블을 `locus`와 `alleles`를 키로 만들어 두면 변이마다 유전자 이름과 예측된 영향을 행 필드로 결합할 수 있다.
-
-```python
-mt = mt.filter_rows(hl.len(mt.filters) == 0)
-mt = hl.sample_qc(mt)
-mt = mt.filter_cols(mt.sample_qc.call_rate >= 0.97)
-mt = hl.variant_qc(mt)
-mt = mt.filter_rows(mt.variant_qc.call_rate >= 0.9)
-
-ann = hl.read_table(f"{bucket}/annotation/chr22_consequence.ht")
-mt = mt.annotate_rows(gene=ann[mt.row_key].gene,
-                      consequence=ann[mt.row_key].consequence)
-mt = mt.checkpoint(f"{bucket}/mt/chr22.qc.mt", overwrite=True)
-```
-
-Rare variant는 가진 사람이 적어 변이 하나씩 검정하면 차이를 찾기 어려우므로 유전자별로 모아 검정한다. 분석 조건에 맞아 검정에 넣는 변이를 qualifying variant라고 하고 아래 예에서는 코호트의 allele frequency가 0.001보다 낮은 `stop_gained` 변이를 고른다. `group_rows_by`와 `aggregate`는 같은 유전자의 변이를 모아 샘플마다 비참조 allele의 수를 센다. 유전자마다 행을 다시 모으는 단계라서 셔플이 생기지만 앞에서 qualifying variant만 골랐으므로 옮길 행이 적다. 마지막으로 `linear_regression_rows`가 유전자마다 비참조 allele의 수와 연속형 표현형의 관계를 검정한다. 공변량의 첫 값 `1.0`은 절편이다. 환자와 대조군처럼 두 값만 있는 표현형에는 `logistic_regression_rows`를 쓰고 `test="wald"`처럼 검정 방법을 지정한다 ([Hail 2026, linear_regression_rows](https://hail.is/docs/0.2/methods/stats.html#hail.methods.linear_regression_rows)). 결과 표는 S3에 내보내므로 클러스터를 종료한 뒤에도 연구실 서버나 노트북에서 읽을 수 있다.
-
-```python
-rare = mt.filter_rows((mt.variant_qc.AF[1] > 0) & (mt.variant_qc.AF[1] < 0.001)
-                      & (mt.consequence == "stop_gained"))
-burden = rare.group_rows_by(rare.gene).aggregate(
-    n_alt=hl.agg.sum(rare.GT.n_alt_alleles()))
-
-result = hl.linear_regression_rows(
-    y=burden.phenotype,
-    x=burden.n_alt,
-    covariates=[1.0, burden.is_female, burden.PC1, burden.PC2])
-result.export(f"{bucket}/results/chr22_stop_gained_burden.tsv.bgz")
-```
-
----
-
-## EMR의 세 실행 형태
-
-EMR은 EC2, EKS, Serverless의 세 형태로 실행할 수 있다(표 8-1). EMR on EC2에서는 노드의 인스턴스 종류와 수를 정하고 노드에 접속하며 클러스터가 시작될 때 실행할 설치 스크립트(bootstrap action)를 지정한다. EMR on EKS는 이미 운영하는 Amazon EKS 클러스터에서 Spark 작업을 실행하므로 컨테이너를 여러 서버에 배치하는 프로그램인 Kubernetes에서 도는 다른 작업과 서버를 함께 쓸 수 있다 ([AWS 2026, Amazon EMR on EKS](https://docs.aws.amazon.com/emr/latest/EMR-on-EKS-DevelopmentGuide/emr-eks.html)). EMR Serverless는 작업을 제출하면 worker를 띄우고 기본 설정에서는 15분 동안 쓰지 않은 application을 멈춘다 ([AWS 2026, Application behavior](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/app-behavior.html)). Application은 EMR 버전과 worker의 상한을 정해 두고 작업을 제출하는 단위다. Serverless worker 하나는 최대 32 vCPU와 메모리 244 GB를 쓰고 표준 임시 디스크의 크기는 20~200 GB에서 정한다. 큰 테이블을 셔플할 때는 이 메모리와 디스크로 충분한지 시험한다. 작업의 기본 제한 시간은 12시간이며 `executionTimeoutMinutes`로 바꾼다 ([AWS 2026, Running jobs from the AWS CLI](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/jobs-cli.html)). EKS에서는 Hail을 넣은 컨테이너 이미지를 만들어 지정한다 ([AWS 2026, Customizing Docker images](https://docs.aws.amazon.com/emr/latest/EMR-on-EKS-DevelopmentGuide/docker-custom-images.html)). Serverless에서는 컨테이너 이미지를 지정하거나 ([AWS 2026, Customizing an EMR Serverless image](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/application-custom-image.html)) Python 라이브러리를 설치한 가상환경을 묶어 S3에 올리고 작업에 지정한다 ([AWS 2026, Using Python libraries](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/using-python-libraries.html)). BLAS와 LAPACK 같은 시스템 라이브러리는 Python 가상환경에 들어가지 않으므로 Hail에는 컨테이너 이미지를 먼저 고려한다.
-
-**표 8-1. EMR의 세 실행 형태.**
-
-| 형태 | 연구자가 관리하는 것 | Hail을 넣는 방법 | 제한과 준비 | 맞는 상황 |
-|---|---|---|---|---|
-| EMR on EC2 | 노드의 종류와 수, 종료 시점 | Primary 노드에 설치하고 bootstrap action으로 모든 노드에 라이브러리 설치 | HDFS 데이터는 클러스터와 함께 삭제 | Hail 클러스터를 처음 만들 때, 노드 구성을 바꾸며 시험할 때 |
-| EMR on EKS | EKS 클러스터와 컨테이너 이미지 | 컨테이너 이미지 | EKS를 운영할 사람이 필요 | 기관이 이미 EKS를 운영할 때 |
-| EMR Serverless | 작업 설정과 실행 환경 | 컨테이너 이미지나 묶어 올린 Python 가상환경 | Worker당 최대 32 vCPU와 244 GB, 기본 제한 시간 12시간 | 작업을 가끔 제출하고 노드를 관리할 사람이 없을 때 |
-
-Hail을 처음 쓰는 연구실에는 EMR on EC2가 맞다. Spark 클러스터의 노드에 Hail을 설치하는 공식 절차를 따를 수 있고 문제가 생기면 노드에 접속해 로그를 확인할 수 있다 ([Hail 2026, Install Hail on a Spark Cluster](https://hail.is/docs/0.2/install/other-cluster.html)). Hail에는 EMR용 도구가 들어 있지 않고 공식 문서는 Avillach Lab의 도구를 소개한다. 이 도구는 AWS 자원을 설정 파일대로 만드는 서비스인 CloudFormation으로 클러스터를 띄운다 ([Hail 2026, Amazon Web Services](https://hail.is/docs/0.2/cloud/amazon_web_services.html)). 이 도구의 [저장소](https://github.com/hms-dbmi/hail-on-AWS-spot-instances)는 2020년 6월 뒤로 갱신되지 않았으므로 지금의 Hail과 맞는지 먼저 확인한다. 기관에 EKS를 운영하는 팀이 있으면 그 팀이 쓰는 이미지 빌드와 권한 설정에 Hail을 더하는 방법이 있다. Serverless로 옮길 때는 계정에서 동시에 쓸 수 있는 vCPU의 quota를 확인한다. 기본값은 계정 전체에서 16이므로 worker들의 vCPU를 더해 16을 넘기려면 먼저 늘려야 한다 ([AWS 2026, Endpoints and quotas](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/endpoints-quotas.html)). 실행 형태를 바꾸면 Hail을 설치하는 방법, 작업을 제출하는 명령, 메모리와 디스크 설정을 고친다.
-
----
-
-## 로컬 실습의 EMR 이전
-
-[`joonan-lab/hail_tutorial`](https://github.com/joonan-lab/hail_tutorial)은 1000 Genomes의 22번 염색체 일부를 개인 컴퓨터나 Colab에서 분석하는 Hail 실습이다. VCF를 읽어 가계와 샘플 정보를 결합하고 샘플과 변이의 품질을 확인하며 PCA와 annotation을 거쳐 de novo variant (DNV)와 rare variant를 고른 뒤 회귀 분석을 실행한다. 이 순서와 Hail 함수는 EMR에서도 같다. EMR로 옮길 때는 입력과 출력 경로를 S3로 바꾸고 `hl.init`의 `tmp_dir`에 모든 노드가 읽고 쓸 수 있는 S3나 HDFS 경로를 지정한다. 노드 하나의 로컬 디스크를 임시 경로로 쓰면 다른 노드가 그 파일을 찾지 못한다. Hail과 Spark의 버전도 맞춘다. 2022년에 만든 실습은 Java 8을 쓰지만 2026년 11월에 나온 Hail 0.2.140은 Spark 4.1, Scala 2.13, Java 17 이상, Python 3.12 이상이 필요하다 ([Hail 2026, Change Log](https://hail.is/docs/0.2/change_log.html)). 아래에서는 EMR의 장기 지원 버전인 `emr-spark-8.1.0`을 쓴다. 이 버전은 Spark 4.1.1과 Java 17을 담고 있고 Python은 3.11과 3.13을 함께 설치한다 ([AWS 2026, emr-spark-8.1.0](https://docs.aws.amazon.com/emr/latest/ReleaseGuide/emr-spark810-release.html)). `emr-spark-8.x`의 운영체제인 Amazon Linux 2023의 `python3`는 3.9이고 PySpark의 기본 Python은 3.11이다 ([AWS 2026, emr-spark-8.0.0](https://docs.aws.amazon.com/emr/latest/ReleaseGuide/emr-spark800-release.html)). 두 버전 모두 Hail의 요구보다 낮으므로 Hail을 빌드할 때와 실행할 때 3.13을 지정한다. Spark 3.5를 담은 `emr-7.14.0`에서는 0.2.139까지의 Hail을 쓴다 ([AWS 2026, Application versions in Amazon EMR 7.x releases](https://docs.aws.amazon.com/emr/latest/ReleaseGuide/emr-release-app-versions-7.x.html)).
-
-Hail을 클러스터에 설치하려면 primary 노드에서 Java 21 JDK로 Hail을 소스에서 빌드하고 모든 core와 task 노드에 선형대수 라이브러리인 BLAS와 LAPACK을 설치한다 ([Hail 2026, Install Hail on a Spark Cluster](https://hail.is/docs/0.2/install/other-cluster.html)). Hail 문서의 `apt-get` 명령은 Debian용이고 Amazon Linux 2023에서는 `dnf`를 쓴다. 노드마다 해야 하는 라이브러리 설치는 스크립트로 만들어 S3에 올리고 bootstrap action으로 지정한다. 아래 명령에서 쓰는 `install-blas.sh`에는 `#!/bin/bash`와 `sudo dnf install -y blas lapack` 두 줄을 적는다. Bootstrap action은 EMR이 Spark를 설치하기 전에 모든 노드에서 실행되고 나중에 늘어난 노드에서도 실행된다 ([AWS 2026, Create bootstrap actions](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-plan-bootstrap.html)). 아래 명령은 primary 노드 하나와 core 노드 두 개로 시험용 클러스터를 만들고 두 시간 동안 쓰지 않으면 종료하게 한다. 버킷, 키, 서브넷, 역할의 이름은 자기 계정의 값으로 바꾸고 `--service-role`과 `InstanceProfile`에 적은 역할은 미리 만들어 둔다. `--tags`에 적은 태그는 EMR의 기본 정책이 요구하므로 서브넷과 이미 있는 보안 그룹에도 같은 태그를 단다. EMR이 보안 그룹을 새로 만들게 하려면 VPC에도 단다 ([AWS 2026, Getting started with Amazon EMR](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-gs.html)).
+무한 반복에 빠진 프로세스는 실패로 끝나지 않으므로 재시도로 처리할 수 없다. Batch에는 기본 timeout이 없어서 따로 정하지 않으면 컨테이너가 끝날 때까지 서버 비용이 계속 나간다. `attemptDurationSeconds`에 60초 이상의 값을 적으면 한 번의 시도가 그 시간을 넘을 때 Batch가 잡을 종료한다. 먼저 종료를 요청하는 `SIGTERM` 신호를 보내고, 30초 뒤에도 컨테이너가 실행 중이면 `SIGKILL`로 강제 종료한다. Timeout으로 종료된 잡은 재시도하지 않는다. 다른 이유로 실패해 재시도할 때는 시간을 처음부터 다시 잰다 ([AWS 2026, Job timeouts](https://docs.aws.amazon.com/batch/latest/userguide/job_timeouts.html)). 17분짜리 샤드라면 두 배가 넘는 40분, 2,400초가 알맞다. 너무 짧게 정하면 느린 인스턴스 타입에서 정상으로 계산하던 샤드까지 강제로 종료된다. 그림 8-3은 이 설정에서 네 샤드가 끝나는 과정이고, 표 8-3은 원인마다 할 일을 정리한 것이다. 위의 JSON을 `retry.json`으로 저장하고 다음과 같이 제출한다. 잡 대기열, 잡 정의, 컴퓨팅 환경의 역할과 거기에 적을 값은 7장에서 설명한다.
 
 ```bash
-aws emr create-cluster \
-  --name "hail-chr22-test" \
-  --release-label emr-spark-8.1.0 \
-  --applications Name=Spark \
-  --service-role EMR_DefaultRole_V2 \
-  --ec2-attributes 'KeyName=my-key,SubnetId=subnet-0123456789abcdef0,InstanceProfile=EMR_EC2_DefaultRole' \
-  --instance-type m5.xlarge \
-  --instance-count 3 \
-  --bootstrap-actions Path="s3://my-cohort-bucket/bootstrap/install-blas.sh" \
-  --log-uri s3://my-cohort-bucket/logs/ \
-  --tags for-use-with-amazon-emr-managed-policies=true \
-  --auto-termination-policy IdleTimeout=7200
+aws batch submit-job \
+  --job-name perm-100k \
+  --job-queue spot-queue \
+  --job-definition perm-shard:1 \
+  --array-properties size=200 \
+  --retry-strategy file://retry.json \
+  --timeout attemptDurationSeconds=2400 \
+  --container-overrides 'environment=[{name=BUCKET,value=my-lab-bucket},{name=MANIFEST,value=manifest.tsv}]'
 ```
 
-클러스터가 준비되면 primary 노드에 사용자 이름 `hadoop`으로 SSH 접속해 아래 첫 번째 블록으로 Hail을 빌드한다. 접속하려면 primary 노드의 보안 그룹에서 자기 IP 주소에 22번 포트를 열어 둔다 ([AWS 2026, Getting started with Amazon EMR](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-gs.html)). 첫 번째 블록은 Hail 설치 문서의 예에 이 클러스터의 Spark와 Python 버전을 적용했다. 환경변수 `JAVA_HOME`에는 앞줄에서 설치한 JDK 21의 경로를 지정한다. 빌드는 YARN에서 도는 작업이 아니어서 그동안에도 유휴 시간이 쌓이므로 `IdleTimeout`을 빌드에 걸리는 시간보다 길게 잡는다 ([AWS 2026, Using an auto-termination policy](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-auto-termination-policy.html)). 빌드가 끝나면 두 번째 블록의 `spark-submit`으로 Hail 스크립트를 제출한다. 두 번째 블록은 Hail 설치 문서의 예에서 JAR 파일의 경로를 이 설치에 맞게 고치고 driver와 executor 모두 Python 3.13을 쓰도록 지정했다. JAR 파일에는 Hail의 Java 코드가 들어 있고 Kryo는 노드 사이에 보낼 데이터를 바이트로 바꾸는 라이브러리다. 두 블록 모두 실제 클러스터에서 확인하지 않았으므로 작은 클러스터에서 빌드가 끝나는지 먼저 본다. `extraClassPath`를 새로 지정하면 EMR이 넣어 둔 기본값이 빠질 수 있으므로 S3 파일을 읽는 작은 스크립트로 먼저 시험한다. 이어서 22번 염색체의 작은 구간만 잘라 낸 VCF를 `import_vcf`로 읽고 `mt.count()`가 끝나는지 확인한 뒤 `VCF import에서 association 검정까지` 절의 코드를 실행한다. 22번 염색체를 분석한 시간에 전체 변이 수와 22번 염색체 변이 수의 비율을 곱하면 같은 크기의 클러스터에서 걸릴 시간을 어림할 수 있다 ([Hail 2026, General Advice](https://hail.is/docs/0.2/cloud/general_advice.html)). PCA처럼 계산량이 데이터 크기에 비례하지 않는 단계는 이 방법으로 어림할 수 없으므로 크기가 다른 표본에서 시간을 따로 잰다.
+![그림 8-3. 실패 원인에 따른 재시도와 종료](../assets/figures/ch08_fig03_retry-timeout.png)
 
-```bash
-# primary 노드에서 Hail을 빌드한다
-sudo dnf install -y git make gcc-c++ java-21-amazon-corretto-devel lz4-devel python3.13-pip
-git clone --branch 0.2.140 https://github.com/hail-is/hail.git
-cd hail/hail
-python3.13 -m pip install build uv
-export PATH="$HOME/.local/bin:$PATH"
-JAVAC=$(rpm -ql java-21-amazon-corretto-devel | grep '/bin/javac$' | head -n 1)
-export JAVA_HOME="${JAVAC%/bin/javac}"
-make install-on-cluster HAIL_BUILD_MODE=Release HAIL_COMPILE_NATIVES=1 \
-  SPARK_VERSION=4.1.1 HAIL_PYTHON3=python3.13
-```
+**그림 8-3. 실패 원인에 따른 재시도와 종료.** 가로 방향은 첫 시도를 시작한 뒤의 시간이고, 빨간 막대는 시도가 중단되거나 실패한 때다. 샤드 012는 한 번에 끝난다. 샤드 037은 7분에 중단 알림을 받고 9분에 멈춘 뒤, 3분을 기다려 다른 서버에서 처음부터 다시 계산한다. 샤드 081은 분석 코드가 종료 코드 1을 내어 재시도하지 않는다. 샤드 144는 반복에 빠져 40분 timeout에서 끝나고 재시도하지 않는다. 앞의 두 샤드만 S3에 결과 파일이 있다. 샤드 번호와 시각은 가상의 예다.
+
+**표 8-3. 샤드가 실패하는 원인과 처리 방법.**
+
+| 원인 | Batch의 처리 | 연구자가 할 일 |
+|---|---|---|
+| Spot 중단 | `Host EC2*` 조건에 맞아 자동으로 재시도 | 재시도 횟수를 모두 쓴 샤드만 다시 제출 |
+| 컨테이너를 시작하지 못한 오류 | `Task failed to start*` 조건에 맞아 자동으로 재시도 | 되풀이되면 이미지 주소와 IAM Role을 확인 |
+| 코드 오류, 잘못된 입력 | `EXIT` 조건에 맞아 바로 `FAILED` | CloudWatch Logs에서 오류를 읽고 고친 뒤 다시 제출. 이미 끝난 샤드의 결과도 달라지면 결과 경로를 새로 정하고 전체를 다시 계산 |
+| 끝나지 않는 계산 | Timeout에서 종료하고 재시도하지 않음 | 입력과 코드를 확인하고 필요하면 샤드를 더 작게 나눔 |
+| 결과 파일 누락 | 처리하지 않음 | Manifest와 S3의 결과 목록을 비교 |
+
+Batch의 상태와 별도로 결과 파일의 목록도 확인한다. Batch는 `SUCCEEDED`와 `FAILED` 잡의 상태를 적어도 7일 동안 보관한다 ([AWS 2026, Job states](https://docs.aws.amazon.com/batch/latest/userguide/job_states.html)). S3의 manifest와 결과 파일은 지우기 전까지 그대로 있으므로 몇 달 뒤에도 어느 샤드가 끝났는지 알 수 있다. 아래의 명령은 결과 파일의 목록을 manifest와 비교해 결과가 없는 샤드의 행만 골라 새 manifest를 만든다. 행이 12개이면 `MANIFEST` 값을 새 파일로 바꾸고 array 크기를 12로 정해 다시 제출한다. Array 크기는 2 이상이어야 하므로 샤드가 하나만 빠졌으면 `--array-properties`를 빼고 일반 잡으로 제출한다. 이때는 번호가 없으므로 `run_shard.sh`가 manifest의 첫 행을 읽는다. 빠진 샤드를 모두 계산한 뒤 결과를 합치는 잡을 다시 제출한다.
 
 ```bash
-# primary 노드에서 Hail 스크립트를 제출한다
-HAIL_HOME=$(python3.13 -m pip show hail | awk '/^Location:/ {print $2 "/hail"}')
-JAR="$HAIL_HOME/backend/hail-all-spark.jar"
-PY313=$(command -v python3.13)
-spark-submit \
-  --jars "$JAR" \
-  --conf spark.driver.extraClassPath="$JAR" \
-  --conf spark.executor.extraClassPath=./hail-all-spark.jar \
-  --conf spark.serializer=org.apache.spark.serializer.KryoSerializer \
-  --conf spark.kryo.registrator=is.hail.kryo.HailKryoRegistrator \
-  --conf spark.pyspark.python="$PY313" \
-  --conf spark.pyspark.driver.python="$PY313" \
-  hail-script.py
+aws s3 cp s3://my-lab-bucket/perm/manifest.tsv .
+
+# S3에 결과가 있는 샤드의 이름
+aws s3 ls s3://my-lab-bucket/perm/results/ \
+  | awk '{print $4}' | sed 's/\.tsv\.gz$//' > done.txt
+
+# 결과가 없는 샤드의 행만 고른다
+awk 'FILENAME == "done.txt" {done[$1]; next} !($1 in done)' \
+  done.txt manifest.tsv > manifest-rerun.tsv
+
+wc -l < manifest-rerun.tsv
+aws s3 cp manifest-rerun.tsv s3://my-lab-bucket/perm/
 ```
+
+---
+
+## Batch, EC2 Fleet, Ansible의 선택 기준
+
+Ansible로 Spot 인스턴스를 수백 대 만들고 서버마다 반복 범위를 나누어 주는 방법도 쓸 수 있다. 팀이 SSH와 Linux 운영에 익숙하고 계산을 한 번만 하면 된다면, 컨테이너와 대기열을 새로 배우는 것보다 빨리 끝낼 수 있다. 그러나 서버가 중단되면 playbook을 실행한 사람이 어느 범위가 끝나지 않았는지 찾아 다시 나누어야 한다. Quota 때문에 실제로 몇 대가 떴는지, 인스턴스 타입이 섞여도 결과가 같은 이름으로 모이는지도 직접 확인해야 한다. Ansible에서 EC2를 만드는 `ec2_instance` 모듈은 Spot 인스턴스 생성을 지원하지 않고 `ec2_spot_instance` 모듈을 쓰도록 안내한다 ([Ansible 2026, amazon.aws.ec2_instance module](https://docs.ansible.com/ansible/latest/collections/amazon/aws/ec2_instance_module.html); [Ansible 2026, amazon.aws.ec2_spot_instance module](https://docs.ansible.com/ansible/latest/collections/amazon/aws/ec2_spot_instance_module.html)). `ec2_spot_instance` 모듈은 `RequestSpotInstances` API를 호출한다 ([Ansible 2026, ec2_spot_instance.py](https://github.com/ansible-collections/amazon.aws/blob/main/plugins/modules/ec2_spot_instance.py)). AWS는 이 API를 더 투자할 계획이 없는 legacy API로 분류하고 쓰지 않도록 강하게 권한다 ([AWS 2026, RequestSpotInstances](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_RequestSpotInstances.html)). 그래서 한 번만 실행할 계산도 Spot 인스턴스는 뒤에서 설명할 EC2 Fleet의 `instant` 유형으로 시작하고, 서버 설정과 반복 범위의 배분만 Ansible로 한다. 여러 번 되풀이할 분석에서는 Ansible로 AMI, 공통 패키지, 진단 스크립트를 준비하고, 서버를 늘리는 일은 Batch나 EC2 Fleet에 맡긴다. 샤드를 서버에 나누는 일은 Batch가 맡고, EC2 Fleet을 쓰면 연구실의 스케줄러가 맡는다. Ansible의 playbook은 7장에서 설명한다.
+
+EC2 Fleet은 인스턴스를 관리하고 Batch는 잡을 관리한다. Fleet은 콘솔에서 만들 수 없고 명령줄에서 요청한다. 요청에는 AMI와 보안 그룹 같은 시작 설정을 저장한 launch template, 필요한 용량, 허용할 인스턴스 타입, 서브넷을 적는다. 요청 유형이 `maintain`이면 중단된 Spot 인스턴스를 자동으로 보충하고, `request`와 `instant`는 용량을 한 번만 요청한다 ([AWS 2026, EC2 Fleet and Spot Fleet request types](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-fleet-request-type.html)). 새 인스턴스가 어느 샤드를 계산할지는 정해 주지 않으므로 연구실이 스케줄러를 따로 운영해야 한다. 콘솔에서 만들 수 있는 Spot Fleet은 `RequestSpotInstances`처럼 legacy API를 쓰므로 새로 시작할 때는 EC2 Fleet이나, 인스턴스 수를 정한 범위에서 유지하는 Auto Scaling group을 쓴다 ([AWS 2026, Which is the best fleet method to use?](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/which-fleet-method-to-use.html)). Batch는 잡 대기열, array job, 재시도, timeout, 로그를 제공하고 대기열에 쌓인 잡에 맞추어 인스턴스를 늘린다. Spot을 쓰는 컴퓨팅 환경에서는 할당 전략을 `SPOT_PRICE_CAPACITY_OPTIMIZED`로 정한다. 중단될 가능성이 낮은 pool 가운데 값이 싼 것을 고르는 전략이며, AWS는 대부분의 경우 `SPOT_CAPACITY_OPTIMIZED`보다 이 전략을 권한다. 할당 전략을 적지 않으면 `BEST_FIT`이 쓰인다 ([AWS 2026, Instance type allocation strategies for AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/allocation-strategies.html)). EC2 Fleet에서 같은 역할을 하는 전략은 `price-capacity-optimized`이며, 기본값이 `lowest-price`이므로 직접 바꾸어야 한다 ([AWS 2026, Best practices for Amazon EC2 Spot](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html)).
+
+표 8-4는 상황에 따라 먼저 검토할 구성이다. 되풀이하는 분석에 Batch를 권하는 까닭은 대기열과 재시도 설정을 한 번 만들어 두면 다음 분석에서는 manifest, 이미지, 결과 경로만 바꾸면 되기 때문이다. 이 장의 permutation test라면 Spot을 쓰는 컴퓨팅 환경과 잡 대기열을 먼저 만든다. 컨테이너 이미지에는 AWS CLI, R, `run_shard.sh`, `permute.R`을 넣는다. 잡 정의에는 이 이미지와 S3 버킷을 읽고 쓸 IAM Role을 적는다. 어느 구성을 고르든 manifest와 결과 파일은 S3에 저장한다. 그러면 Ansible로 시작한 분석을 나중에 Batch로 옮겨도 이미 끝난 샤드를 다시 계산하지 않는다. 처음 실행할 때는 array 크기를 2로 정해 샤드 두 개만 제출하고, 결과 파일과 로그, 실제 계산 시간을 확인한 뒤 200개를 제출한다.
+
+**표 8-4. 상황에 따른 대규모 병렬 작업의 구성.**
+
+| 상황 | 먼저 검토할 구성 | 연구실이 직접 할 일 |
+|---|---|---|
+| 되풀이하는 대규모 분석, 여러 사람이 함께 쓰는 대기열 | AWS Batch array job과 Spot 컴퓨팅 환경 | 컨테이너 이미지, IAM Role, manifest, 재시도와 timeout 설정 |
+| 자체 스케줄러를 운영하고 인스턴스를 세밀하게 제어 | EC2 Fleet | 작업 배분, 재시도, 로그 수집 |
+| 한 번만 실행하는 계산, SSH와 Ansible에 익숙한 작은 팀 | EC2 Fleet의 `instant` 유형으로 시작한 Spot 인스턴스와 Ansible | 범위 배분, 중단된 서버의 확인과 재실행, 인스턴스 종료 |
