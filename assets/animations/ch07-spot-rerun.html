@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spot 중단 뒤 끝나지 않은 샤드의 재실행</title>
+</head>
+<body>
+<noscript><img src="ch07-spot-rerun.png" alt="Spot 서버 한 대가 중단된 뒤 끝나지 않은 샤드만 다시 실행되는 과정" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 7장 재시도 절. Spot 서버 한 대가 중단되었을 때 다시 계산하는 범위.
+ *
+ * 샤드 24개를 서버 네 대가 두 개씩 계산한다. 배치, 종료, 재시도는 아래 simulate()가 대기열 규칙대로
+ * 계산하고 그림은 그 기록을 그린다. 중단된 서버의 샤드는 대기열의 맨 앞으로 돌아간다.
+ * 노란색은 중단 알림을 받은 서버에만 쓴다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const RED = [214, 106, 84]
+  const MARK = [255, 205, 72]
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+  const N = 24
+  const NAMES = ['A', 'B', 'C', 'D', 'E']
+  const NOTICE = 24 // 서버 C가 중단 알림을 받는 시각(분)
+  const KILL = 26 // 2분 뒤 종료
+  const READY = 29 // 새 서버 E가 작업을 받는 시각
+  const MOVE = 0.6 // 샤드가 옮겨 가는 시간(초)
+  const two = (n) => String(n).padStart(2, '0')
+
+  /* ---- 대기열과 서버의 기록(분 단위) ---- */
+  const run = (() => {
+    const random = seeded(7)
+    const need = Array.from({ length: N }, () => 15 + 4 * random())
+    const queue = Array.from({ length: N }, (_, i) => i)
+    const slots = [0, 1, 2, 3].flatMap((s) => [0, 1].map((k) => ({ s, k, job: null })))
+    const tries = [] // {shard, s, k, from, to, done}
+    const log = [{ at: 0, queue: [...queue] }]
+    const fill = (at) => {
+      for (const slot of slots) {
+        if (slot.job || !queue.length || (slot.s === 2 && at >= NOTICE)) continue
+        const shard = queue.shift()
+        slot.job = { shard, s: slot.s, k: slot.k, from: at, to: at + need[shard], done: true }
+        tries.push(slot.job)
+      }
+      log.push({ at, queue: [...queue] })
+    }
+    fill(0)
+    let killed = false
+    let ready = false
+    for (;;) {
+      const busy = slots.filter((x) => x.job)
+      if (!busy.length && !queue.length) break
+      const next = busy.reduce((a, b) => (b.job.to < a.job.to ? b : a), busy[0])
+      const at = next ? next.job.to : Infinity
+      if (!killed && at > KILL) {
+        killed = true
+        const lost = slots.filter((x) => x.s === 2 && x.job)
+        for (const x of lost) Object.assign(x.job, { to: KILL, done: false })
+        queue.unshift(...lost.map((x) => x.job.shard).sort((a, b) => a - b))
+        for (let i = slots.length - 1; i >= 0; i--) if (slots[i].s === 2) slots.splice(i, 1)
+        fill(KILL)
+      } else if (killed && !ready && at > READY) {
+        ready = true
+        slots.push({ s: 4, k: 0, job: null }, { s: 4, k: 1, job: null })
+        fill(READY)
+      } else {
+        next.job = null
+        fill(at)
+      }
+    }
+    return { tries, log, need, end: Math.max(...tries.map((t) => t.to)), lost: tries.filter((t) => !t.done).map((t) => t.shard) }
+  })()
+  const again = new Set(run.lost)
+  const names = run.lost.map(two)
+  const REDONE = Math.max(...run.tries.filter((t) => t.done && again.has(t.shard)).map((t) => t.to)) // 두 샤드의 재계산이 끝난 시각
+
+  /* ---- 화면 시각(초)과 계산 시각(분) ---- */
+  const KEYS = [[1.6, 0], [8.4, NOTICE - 0.6], [9.2, NOTICE], [13.2, KILL], [16.2, KILL + 0.6], [18.0, READY], [21.0, READY + 3], [31.5, run.end]]
+  const END = 33
+  const along = (v, a, b) => {
+    if (v <= KEYS[0][a]) return KEYS[0][b]
+    for (let i = 1; i < KEYS.length; i++) {
+      const p = KEYS[i - 1]
+      const q = KEYS[i]
+      if (v <= q[a]) return mix(p[b], q[b], (v - p[a]) / (q[a] - p[a]))
+    }
+    return KEYS.at(-1)[b]
+  }
+  const minute = (time) => along(time, 0, 1)
+  const second = (min) => along(min, 1, 0)
+
+  /* 샤드마다 [시각(초), 장소]의 목록. 장소는 대기열, 서버 칸, 결과 폴더 가운데 하나다. */
+  const paths = Array.from({ length: N }, () => [])
+  // 바로 앞 기록의 대기열에서 순서가 같으면 움직이지 않은 것이다. 첫 기록은 처음 화면이다.
+  run.log.forEach(({ at, queue }, step) => queue.forEach((shard, i) => {
+    if (step && run.log[step - 1].queue.indexOf(shard) === i) return
+    paths[shard].push({ t: step ? second(at) : -9, at: 'queue', i })
+  }))
+  for (const job of run.tries) {
+    paths[job.shard].push({ t: second(job.from), at: 'server', job })
+    if (job.done) paths[job.shard].push({ t: second(job.to), at: 'file' })
+  }
+  // 같은 시각이면 대기열이 먼저다. 중단된 샤드는 서버 칸에서 대기열로 돌아온다.
+  const RANK = { queue: 0, server: 1, file: 2 }
+  for (const path of paths) path.sort((a, b) => a.t - b.t || RANK[a.at] - RANK[b.at])
+
+  let P
+  function setup(view) {
+    const { narrow } = view
+    P = narrow
+      ? { W: 350, H: 590, cw: 33, ch: 21, gx: 7, gy: 6, cols: 8, q: [18, 44], srv: [18, 148, 314, 46, 6], res: [18, 452], bar: 72, slotY: 20 }
+      : { W: 722, H: 392, cw: 34, ch: 24, gx: 7, gy: 8, cols: 4, q: [20, 66], srv: [214, 46, 286, 58, 8], res: [540, 66], bar: 66, slotY: 27 }
+    P.font = view.font
+    P.narrow = narrow
+  }
+  const cell = ([x, y], i) => [x + (i % P.cols) * (P.cw + P.gx), y + Math.floor(i / P.cols) * (P.ch + P.gy)]
+  const box = (s) => ({ x: P.srv[0], y: P.srv[1] + s * (P.srv[3] + P.srv[4]), w: P.srv[2], h: P.srv[3] })
+  const slotAt = (s, k) => {
+    const b = box(s)
+    return [b.x + 58 + k * (P.cw + P.bar + (P.narrow ? 20 : 10)), b.y + P.slotY]
+  }
+  const place = (p, shard) => (p.at === 'queue' ? cell(P.q, p.i) : p.at === 'file' ? cell(P.res, shard) : slotAt(p.job.s, p.job.k))
+
+  /** 그 시각에 샤드가 있는 곳과 바로 앞 장소에서 옮겨 온 정도 */
+  function where(shard, time) {
+    const path = paths[shard]
+    let i = 0
+    while (i + 1 < path.length && path[i + 1].t <= time) i++
+    const now = path[i]
+    const go = i ? phase(time, now.t, now.t + MOVE) : 1
+    const to = place(now, shard)
+    const from = i ? place(path[i - 1], shard) : to
+    return { now, go, x: mix(from[0], to[0], go), y: mix(from[1], to[1], go) }
+  }
+
+  /* ---- 그리기 ---- */
+  function write(pen, text, x, y, { size = 12, weight = 400, align = 'left', color = INK, alpha = 1 } = {}) {
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(text, x, y)
+  }
+  function round(pen, x, y, w, h, r, fill, stroke, width = 1, dash = []) {
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    if (fill) { pen.fillStyle = fill; pen.fill() }
+    if (stroke) {
+      pen.setLineDash(dash)
+      pen.strokeStyle = stroke
+      pen.lineWidth = width
+      pen.stroke()
+      pen.setLineDash([])
+    }
+  }
+  /** 결과 파일. 오른쪽 위 모서리가 접힌 종이다. */
+  function sheet(pen, x, y, w, h, fill, stroke, width) {
+    const c = 7
+    pen.beginPath()
+    pen.moveTo(x, y); pen.lineTo(x + w - c, y); pen.lineTo(x + w, y + c); pen.lineTo(x + w, y + h); pen.lineTo(x, y + h)
+    pen.closePath()
+    pen.fillStyle = fill
+    pen.fill()
+    pen.strokeStyle = stroke
+    pen.lineWidth = width
+    pen.stroke()
+    pen.beginPath()
+    pen.moveTo(x + w - c, y); pen.lineTo(x + w - c, y + c); pen.lineTo(x + w, y + c)
+    pen.stroke()
+  }
+
+  function server(pen, s, time, min) {
+    const b = box(s)
+    const born = s === 4 ? phase(time, second(KILL) + 1.2, second(KILL) + 2) : 1
+    if (born <= 0) return
+    const dead = s === 2 ? phase(time, second(KILL), second(KILL) + 0.5) : 0
+    const warned = s === 2 && min >= NOTICE && min < KILL
+    pen.save()
+    pen.globalAlpha = born
+    if (dead < 1) {
+      pen.save()
+      pen.globalAlpha = born * (1 - dead)
+      pen.shadowColor = 'rgba(28,52,56,0.18)'
+      pen.shadowBlur = 10
+      pen.shadowOffsetY = 3
+      round(pen, b.x, b.y, b.w, b.h, 5, warned ? rgba([255, 241, 204], 1) : '#fff')
+      pen.restore()
+    }
+    round(pen, b.x, b.y, b.w, b.h, 5, null, dead ? rgba(RED, 0.9) : warned ? rgba([214, 150, 20], 1) : rgba(INK, 0.5), warned ? 2 : 1, dead > 0.5 ? [4, 3] : [])
+    // 전면의 통풍구와 전원등
+    for (let i = 0; i < 4; i++) { pen.fillStyle = rgba(INK, dead ? 0.12 : 0.28); pen.fillRect(b.x + 12, b.y + b.h - 22 + i * 4.2, 26, 1.8) }
+    pen.beginPath()
+    pen.arc(b.x + 45, b.y + b.h - 15, 2.6, 0, 7)
+    pen.fillStyle = dead || (s === 4 && min < READY) ? rgba(INK, 0.2) : warned ? rgba(RED, 1) : rgba([58, 142, 128], 1)
+    pen.fill()
+    write(pen, `서버 ${NAMES[s]}`, b.x + 11, b.y + 17, { weight: 600, size: 12.5 })
+    const state = s === 2 && warned ? '중단 알림' : dead ? '중단됨' : s === 4 && min < READY ? '시작 중' : ''
+    if (state) write(pen, state, b.x + 58, b.y + (P.narrow ? 15 : 17), { size: 12, weight: 600, color: warned || dead ? [168, 62, 42] : INK })
+    if (warned) {
+      const left = Math.max(0, Math.round((KILL - min) * 60))
+      write(pen, `종료까지 ${Math.floor(left / 60)}:${two(left % 60)}`, b.x + b.w - 12, b.y + (P.narrow ? 15 : 17), { size: 12.5, weight: 600, align: 'right' })
+    }
+    for (const k of [0, 1]) {
+      const [x, y] = slotAt(s, k)
+      round(pen, x, y, P.cw, P.ch, 3, null, rgba(INK, dead ? 0.15 : 0.22), 0.8, [2, 2])
+      const job = run.tries.find((j) => j.s === s && j.k === k && time >= second(j.from) && (time < second(j.to) || !j.done))
+      const done = job ? clamp((Math.min(min, job.to) - job.from) / run.need[job.shard]) : 0
+      const bx = x + P.cw + 6
+      const by = y + P.ch / 2 - 3.5
+      round(pen, bx, by, P.bar - 12, 7, 3.5, rgba(INK, dead ? 0.06 : 0.1))
+      if (done > 0) round(pen, bx, by, Math.max(7, (P.bar - 12) * done), 7, 3.5, dead ? rgba(RED, 0.55) : rgba(TEAL, 1))
+      if (dead > 0 && job) write(pen, two(job.shard), x + P.cw / 2, y + P.ch / 2 + 4.3, { align: 'center', color: [168, 62, 42], alpha: dead * 0.9 })
+    }
+    pen.restore()
+  }
+
+  function card(pen, shard, time) {
+    const { now, go, x, y } = where(shard, time)
+    const filed = now.at === 'file' ? go : 0
+    const back = again.has(shard) && time >= second(KILL)
+    const moving = go > 0 && go < 1
+    pen.save()
+    if (moving) { pen.shadowColor = 'rgba(28,52,56,0.3)'; pen.shadowBlur = 8; pen.shadowOffsetY = 3 }
+    const edge = back ? rgba(RED, 1) : rgba(INK, 0.55)
+    const width = back ? 2 : 0.9
+    if (filed > 0.5) sheet(pen, x, y, P.cw, P.ch, rgba([221, 233, 233], 1), edge, width)
+    else round(pen, x, y, P.cw, P.ch, 3, now.at === 'server' ? rgba([201, 224, 221], 1) : '#fff', edge, width)
+    pen.restore()
+    write(pen, two(shard), x + P.cw / 2, y + P.ch / 2 + 4.3, { align: 'center', weight: moving || back ? 600 : 400 })
+  }
+
+  /** 멈춘 카드, 대기열 안에서 움직이는 카드, 서버나 결과 폴더로 가는 카드의 순서로 위에 그린다. */
+  function layer(shard, time) {
+    const { now, go } = where(shard, time)
+    return go >= 1 ? 0 : now.at === 'queue' && !again.has(shard) ? 1 : 2
+  }
+
+  function paint(pen, time) {
+    const min = minute(time)
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, P.W, P.H)
+    const waiting = paths.filter((_, i) => where(i, time).now.at === 'queue').length
+    const files = paths.filter((_, i) => where(i, time).now.at === 'file').length
+    const head = (text, note, [x, y]) => {
+      write(pen, text, x, y, { size: 13, weight: 600 })
+      const w = pen.measureText(text).width
+      write(pen, note, x + w + 7, y, { size: 12 })
+    }
+    if (P.narrow) {
+      head('대기열', `샤드 ${waiting}개`, [18, 30])
+      head('Spot Instance', '', [18, 138])
+      head('S3 결과 폴더', `파일 ${files}개`, [18, 438])
+      write(pen, `${Math.floor(min)}분`, 332, 30, { size: 13, weight: 600, align: 'right' })
+    } else {
+      head('대기열', `샤드 ${waiting}개`, [20, 30])
+      write(pen, '앞에서부터 차례로 나감', 20, 50, { size: 11.5 })
+      head('Spot Instance', '', [214, 30])
+      head('S3 결과 폴더', '', [540, 30])
+      write(pen, `파일 ${files}개`, 540, 50, { size: 11.5 })
+      write(pen, `${Math.floor(min)}분`, 500, 30, { size: 13, weight: 600, align: 'right' })
+    }
+    for (let i = 0; i < N; i++) {
+      const [qx, qy] = cell(P.q, i)
+      round(pen, qx, qy, P.cw, P.ch, 3, rgba(INK, 0.04))
+      const [rx, ry] = cell(P.res, i)
+      round(pen, rx, ry, P.cw, P.ch, 1, null, rgba(INK, 0.22), 0.8, [2, 2])
+    }
+    for (let s = 0; s < 5; s++) server(pen, s, time, min)
+    const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => layer(a, time) - layer(b, time))
+    for (const i of order) card(pen, i, time)
+    const note = phase(time, second(run.end) + 0.3, second(run.end) + 0.9)
+    if (note > 0) {
+      const [x, y] = P.narrow ? [18, 552] : [540, 274]
+      pen.save()
+      pen.globalAlpha = note
+      sheet(pen, x, y, 20, 15, rgba([221, 233, 233], 1), rgba(RED, 1), 2)
+      write(pen, '두 번째 시도로 완료', x + 27, y + 12, { size: 12 })
+      pen.restore()
+    }
+  }
+
+  const pair = `${names[0]}번과 ${names[1]}번`
+  conceptAnimation({
+    seconds: END,
+    size: (view) => (view.narrow ? [350, 590] : [722, 392]),
+    setup,
+    paint,
+    caption(time) {
+      const min = minute(time)
+      if (time < 1.6) return '샤드 24개가 대기열에 있다. Spot 서버 네 대가 샤드를 두 개씩 계산한다.'
+      if (min < NOTICE) return '샤드 하나가 끝날 때마다 결과 파일 하나가 S3에 저장되고, 대기열의 맨 앞 샤드가 빈 칸에 들어간다.'
+      if (min < KILL) return '서버 C가 중단 알림을 받았다. 2분 뒤에 서버가 종료되므로 새 샤드를 받지 않는다.'
+      if (min < READY) return `서버 C에서 계산하던 ${pair} 샤드가 대기열의 맨 앞으로 돌아간다. 이미 저장된 결과 파일은 그대로 있다.`
+      if (min < REDONE) return '새로 시작한 서버 E가 두 샤드를 처음부터 다시 계산한다. 다른 서버는 하던 계산을 계속한다.'
+      if (time < second(run.end)) return `${pair} 샤드의 결과도 저장되었다. 서버들이 나머지 샤드를 계산한다.`
+      return `결과 파일 24개가 모두 저장되었다. 다시 계산한 샤드는 중단된 서버에 있던 ${pair} 두 개다.`
+    },
+    alt: () => `Spot 서버 네 대가 샤드 24개를 계산하는 도중 서버 C가 중단된다. 그 서버에서 계산하던 ${pair} 샤드만 새 서버 E에서 다시 계산되고 결과 파일 24개가 S3에 저장된다.`,
+  })
+})()
+</script>
+</body>
+</html>
