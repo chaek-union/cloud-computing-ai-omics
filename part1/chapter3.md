@@ -1,55 +1,132 @@
 # 3장. S3에서 직접 읽는 공개 데이터 - gnomAD
 
-대규모 유전체 공공 자원을 다루는 방식은 지난 몇 년 사이에 눈에 띄게 바뀌었다. 예전에는 연구자가 FTP나 Globus 같은 전송 경로를 통해 큰 파일을 자기 기관 서버로 내려받고, 그 복사본 위에서 필터링과 통계 분석을 수행하는 방식이 거의 표준이었다. 이 방식은 데이터셋이 작고 갱신 주기가 느릴 때는 어느 정도 합리적이었다. 그러나 수십만 명에서 백만 명 규모의 코호트가 등장하면서 같은 데이터를 여러 기관이 반복해서 저장하고, 서로 다른 시점의 복사본을 유지하고, 매번 이동 비용을 감당하는 방식은 점점 비현실적이 되었다. 공개 데이터 자원이 클라우드 객체 스토리지에 놓이기 시작한 배경에는 바로 이 구조적 한계가 있다.
+희귀질환 환자의 exome에서 후보 변이를 찾으면 그 변이가 일반 인구에 얼마나 흔한지 확인한다. 이때 쓰는 참조 자료가 여러 시퀀싱 연구의 데이터를 모아 변이별 빈도를 계산한 gnomAD(Genome Aggregation Database)다. 2026년 3월에 나온 v4.1.1에는 730,947명의 exome과 76,215명의 genome에서 구한 빈도가 들어 있다 ([gnomAD 2026, Data](https://gnomad.broadinstitute.org/downloads#v4)). 변이 몇 개는 gnomAD 웹 브라우저에서 검색하면 된다. 수천 개를 한꺼번에 거르려면 파일이 필요한데, v4.1.1의 exome과 genome VCF는 압축한 크기가 모두 765 GB다. 연구실마다 이 파일을 내려받으면 같은 데이터가 여러 서버에 쌓이고 새 버전이 나올 때마다 내려받기를 되풀이한다. 같은 파일이 AWS의 공개 S3 버킷에도 올라와 있으므로 연구자는 자기 복사본을 만들지 않고 필요한 부분만 원격으로 읽을 수 있다. 연구실 컴퓨터에서 유전자 PCSK9 구간의 exome 변이를 조회했더니 전송된 데이터는 약 11 MB였다.
 
 ---
 
-## 공개 데이터 배포 방식의 변화
+## 내려받는 방식과 S3에서 읽는 방식
 
-gnomAD는 이 변화를 설명하기에 가장 좋은 사례다. gnomAD 팀은 2020년 다중 클라우드 접근 공지에서, 데이터를 공개 클라우드에 두는 이유를 중복 복사 제거, 자원 절약, 다른 클라우드 데이터셋과의 통합, 그리고 더 넓은 접근성 확보라는 네 가지 관점에서 설명했다. 이 메시지는 연구자가 공용 객체 스토리지에 있는 대규모 참조 자원을 직접 참조하고 그 근처에서 계산하는 새로운 분석 습관을 뜻한다. 이때 핵심 문장이 바로 `bring compute to data`이다. 즉 클라우드 시대의 유전체 분석은 어디에 있는 데이터를 어떤 방식으로 바로 읽을 것인가를 먼저 설계하는 일이다 ([gnomAD team 2020, Open access to gnomAD data on multiple cloud providers](https://gnomad.broadinstitute.org/news/2020-10-open-access-to-gnomad-data-on-multiple-cloud-providers/); [AWS Open Data Registry 2026, Genome Aggregation Database (gnomAD)](https://registry.opendata.aws/broad-gnomad/)).
+예전에는 공개 유전체 데이터를 쓰려면 FTP나 Globus로 파일을 기관 서버에 내려받고 그 복사본으로 분석했다. 파일이 작고 새 버전이 드물게 나오면 이 방식으로 충분하다. 코호트가 수십만 명으로 커지면 내려받는 시간과 저장 비용이 함께 늘고 연구실마다 받은 때가 달라 서로 다른 버전으로 분석하는 일도 생긴다. 2020년 10월에 gnomAD 팀은 AWS, Microsoft Azure, Google Cloud에서 모든 데이터를 무료로 읽을 수 있게 했다. 클라우드 안에 개인 복사본을 따로 두지 않아 장기 저장 비용과 복사 전송 요금이 들지 않고 같은 클라우드에 있는 다른 유전체 데이터와 함께 분석하기도 쉽다는 이유였다 ([gnomAD 2020, Open access to gnomAD data on multiple cloud providers](https://gnomad.broadinstitute.org/news/2020-10-open-access-to-gnomad-data-on-multiple-cloud-providers/)). Azure에서는 2025년 8월 15일에 제공이 끝났고 지금은 AWS와 Google Cloud에서 읽을 수 있다 ([gnomAD 2025, Deprecation of gnomAD Data on Azure Open Datasets](https://gnomad.broadinstitute.org/news/2025-07-azure-open-datasets-deprecation/)). AWS에서는 Open Data Sponsorship Program이 공개 버킷의 저장 비용과 인터넷이나 다른 리전으로 나가는 전송 비용을 부담한다 ([AWS 2026, AWS Open Data Sponsorship Program FAQs](https://aws.amazon.com/opendata/faqs/)). 연구자는 자기 계정에서 실행한 서버와 저장한 결과의 비용만 낸다. 그림 3-1은 세 연구실이 각자 파일을 내려받을 때와 같은 S3 경로를 읽을 때를 비교한다.
 
----
+![연구실마다 내려받은 복사본과 여러 계정이 함께 읽는 S3 경로](../assets/figures/ch03_fig01_copy-or-read.png)
 
-## gnomAD 데이터 포털과 S3 배포 구조
+**그림 3-1. 전체 VCF를 내려받는 방식과 S3에서 읽는 방식.** (a) 연구실이 전체 파일을 내려받는 방식. 받은 때가 다르면 서버에 있는 버전도 다르다. 화살표의 굵기는 파일 크기에 비례한다. (b) 여러 AWS 계정의 EC2 인스턴스가 같은 S3 경로에서 필요한 줄만 읽는 방식. 연구실과 계정은 가상의 예이고 (a)의 크기는 버전마다 exome과 genome VCF를 더한 값이다.
 
-AWS Open Data Registry는 gnomAD를 공개 S3 자원으로 소개하고, 대표 버킷으로 `s3://gnomad-public-us-east-1/`를 안내한다. 초보자는 여기서 `S3 버킷(bucket)`과 `객체 경로(object path)`라는 개념을 함께 익힌다. 버킷은 데이터가 담기는 최상위 저장 공간이고, 개별 파일이나 테이블은 그 아래 객체 키를 통해 접근된다. 로컬 디스크의 폴더와 비슷하게 보일 수 있지만, 실제로는 객체 스토리지여서 접근 방식과 비용 구조가 POSIX 파일시스템과 다르다. 오믹스 연구자 입장에서는 이것이 "어디에 있는 공개 자원을 어떻게 읽을 것인가"라는 실용적 질문으로 곧바로 이어진다.
+표 3-1은 두 방식에서 연구자가 하는 일을 비교한다. S3에서 읽으면 새 버전이 나와도 전체 파일을 다시 옮기지 않고 경로의 버전 번호만 바꾼다. 애니메이션 3-1은 v4.0, v4.1, v4.1.1이 나오는 동안 전송량이 어떻게 늘어나는지 보여 준다. 두 VCF(exome과 genome)의 크기는 v4.0이 1,195 GB, v4.1이 761 GB, v4.1.1이 765 GB다. 세 버전을 모두 내려받은 연구실은 약 2.7 TB를 전송하고 버전마다 PCSK9 구간의 exome 변이만 조회한 연구실은 모두 합쳐 약 39 MB를 전송한다. 전체 파일과 유전자 하나를 비교한 값이므로 조회할 유전자가 늘어나면 차이는 줄어든다. 인터넷이 막힌 서버에서 분석하거나 같은 파일을 처음부터 끝까지 여러 번 읽는 작업이라면 복사본을 하나 두면 더 빠를 수 있다. EC2에서 읽을 때는 버킷과 같은 us-east-1 리전에서 인스턴스를 켠다. 같은 리전 안에서는 S3와 EC2 사이의 전송 요금이 없고 버킷이 다른 계정에 있어도 마찬가지다 ([AWS 2026, Amazon S3 pricing](https://aws.amazon.com/s3/pricing/)).
 
-gnomAD를 S3에서 제공하면서 두 가지 변화가 동시에 일어났다. 첫째, 사용자는 큰 참조 자원을 매번 개인 저장소에 복사하지 않아도 된다. 둘째, 같은 클라우드 안에서 EC2, EMR, Hail, Athena 같은 계산 계층이 공용 데이터를 직접 읽을 수 있으므로, 분석 출발점이 훨씬 일관되고 재현 가능해진다. 예를 들어 어떤 연구자가 같은 버전의 gnomAD release를 같은 S3 경로에서 읽는다면, 최소한 참조 자원의 위치와 버전에 대해서는 같은 출발선을 공유하게 된다. 따라서 S3 위의 gnomAD는 협업용 공용 참조 레이어(shared reference layer)로 이해할 수 있다.
+**표 3-1. 전체 VCF를 내려받을 때와 S3에서 직접 읽을 때의 비교.**
 
-표 3-1은 전통적 다운로드 방식과 S3 직접 참조 방식의 차이를 교육용으로 단순화해 비교한다. 데이터 이동을 줄일수록 저장 중복과 운영 복잡성이 함께 줄어든다. 특히 코호트가 커질수록 이동 비용과 정합성 관리 비용이 더 크게 작용하므로, 참조 자원은 가능한 한 공용 위치에 두고 계산을 옮기는 방식이 유리해진다. 같은 원리가 뒤에서 다룰 SRA, EMR, Hail, HealthOmics 장에도 반복해서 나온다.
-
-**표 3-1. 공개 유전체 자원 접근 방식의 비교.**
-
-| 항목 | 전통적 다운로드 방식 | S3 직접 참조 방식 |
+| 항목 | 내려받은 복사본 | S3에서 직접 읽기 |
 |---|---|---|
-| 출발점 | 파일을 기관 서버로 먼저 복사 | 공용 객체 스토리지 경로를 직접 참조 |
-| 저장 요구 | 기관별 중복 복사본이 쉽게 늘어남 | 공용 자원을 공유하고 로컬 복사를 줄임 |
-| 갱신 관리 | 새 release가 나오면 다시 동기화 필요 | 버전된 경로를 기준으로 직접 참조 가능 |
-| 협업 | 각자 다른 복사본을 쓸 가능성 큼 | 같은 경로와 같은 release를 공유하기 쉬움 |
-| 대규모 코호트 적합성 | 이동과 저장 비용이 커짐 | 계산을 데이터 가까이에서 수행하기 쉬움 |
+| 처음 하는 일 | 전체 파일을 기관 서버로 전송한다 | S3 경로와 조회할 구간을 지정한다 |
+| 연구실의 저장 공간 | 버전마다 전체 파일 크기만큼 쓴다 | 조회 결과만 저장한다 |
+| 새 버전이 나왔을 때 | 전체 파일을 다시 전송한다 | 경로의 버전 번호를 바꾼다 |
+| 공동 연구자와 맞추는 방법 | 서로 가진 버전을 확인한다 | 같은 경로를 알려 준다 |
+| 연구실이 내는 비용 | 저장 장치와 서버 | 분석에 쓴 서버와 결과 저장 |
+
+<iframe src="../assets/animations/ch03-copy-or-read.html" title="gnomAD의 새 버전이 나올 때마다 늘어나는 전송량" loading="lazy" style="display:block;width:100%;height:540px;margin:1.5em 0 1em;border:0">
+
+![gnomAD의 새 버전이 나올 때마다 늘어나는 전송량](../assets/animations/ch03-copy-or-read.png)
+
+</iframe>
+
+**애니메이션 3-1. 새 버전이 나올 때마다 늘어나는 전송량.** 한 연구실은 exome과 genome VCF 전체를 내려받고 다른 연구실은 chr1 exome VCF에서 PCSK9 구간만 조회한다. 움직이는 속도는 실제 전송 시간과 관계없고 두 디스크 그림의 눈금은 같다. 전체 크기는 버킷의 파일 크기를 더한 값이고 조회한 양은 2026년 12월에 bcftools 1.25로 직접 잰 값이다.
 
 ---
 
-## Hail VDS - 분산 데이터셋
+## 공개 버킷의 gnomAD 버전과 경로
 
-gnomAD를 이야기할 때 자주 등장하는 `VDS`는 분석 지향적인 데이터 표현이며, 여기서 주의 깊게 설명해야 하는 개념이다. Hail 문서에 따르면 VariantDataset(VDS)은 cohort-level genomic data를 표현하기 위한 희소(sparse), 분리(split) 구조이며, `reference_data`와 `variant_data`를 별도의 MatrixTable로 나누어 저장한다. 다시 말해 참조 블록과 실제 변이 정보를 나누어 저장함으로써 대규모 코호트에 더 잘 맞는 질의와 계산을 가능하게 한다. 따라서 VDS는 저장 형식인 동시에 계산 구조다 ([Hail 2026, VariantDataset](https://hail.is/docs/0.2/vds/hail.vds.VariantDataset.html)).
+AWS의 공개 데이터 목록에 등록된 gnomAD 버킷은 `gnomad-public-us-east-1`이고 us-east-1 리전에 있다 ([Registry of Open Data on AWS 2026, Genome Aggregation Database (gnomAD)](https://registry.opendata.aws/broad-gnomad/)). S3 경로에서 버킷 이름 뒤에 오는 문자열 전체가 객체 하나를 가리키는 키다. 키에 들어 있는 `/`를 기준으로 목록을 묶어 볼 수 있어서 폴더처럼 보인다 ([AWS 2026, Organizing objects using prefixes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-prefixes.html)). 키의 앞부분에 버전, 파일 형식, 자료 종류가 차례로 들어 있으므로 경로만 보아도 무슨 파일인지 알 수 있다. 그림 3-2는 `release/` 아래의 최근 버전과 chr1 exome VCF의 경로를 나누어 그렸다. 버전을 고를 때는 reference genome도 확인한다. 버전 2는 GRCh37, 버전 4는 GRCh38의 좌표를 쓴다. 버전 2.1에는 exome 125,748명과 genome 15,708명이 들어 있고 그 데이터의 대부분이 v4.1에도 포함되었다 ([gnomAD 2026, What's the difference between the different versions of gnomAD?](https://gnomad.broadinstitute.org/help/whats-the-difference-between-the-different-versions-of-gnomad)). 환자 데이터를 GRCh37로 정렬했다면 v2를 쓰거나 좌표를 GRCh38로 변환한 뒤 v4와 비교한다.
 
-이 차이는 gnomAD v4.0 release note에서 매우 인상적인 숫자로 드러난다. 2023년 11월 공개된 v4.0 공지에 따르면, gnomAD는 release용 730,947 exomes를 만들기 위해 실제로 955,213 samples 규모의 전체 데이터를 처리했으며, 이 전체 v4 dataset은 VDS 형식 덕분에 18 TB만 사용했다. 같은 데이터를 전통적 project VCF로 저장했다면 897 TB가 필요했을 것이라고 설명한다. 이 수치는 VDS가 대규모 코호트를 어떻게 표현할 것인가의 문제임을 잘 말해 준다. 즉 VDS는 대규모 callset을 분석 가능한 구조로 유지하기 위한 데이터 모델이다 ([gnomAD Production Team 2023, gnomAD v4.0](https://gnomad.broadinstitute.org/news/2023-11-gnomad-v4-0/)).
+![gnomAD 버킷의 버전별 폴더와 객체 경로의 구성](../assets/figures/ch03_fig02_bucket-paths.png)
 
-또한 VDS는 무엇을 저장하느냐만 바꾸는 것이 아니라, 무엇을 질문할 수 있느냐도 바꾼다. gnomAD v4.1 공지는 VDS 덕분에 all callable sites에서 allele number를 유지할 수 있었고, 변이가 관찰되지 않은 위치까지 포함한 allele number 파일을 제공할 수 있었다고 설명한다. 이는 기존 callset 처리에서 변이가 없는 위치의 정보가 쉽게 사라지던 문제와 대비된다. 학생 입장에서는 이것을 "질문 가능한 범위가 넓어졌다"라고 이해하면 유익하다. 유전체 데이터 구조가 과학적 해석의 범위를 결정한다 ([Chao et al. 2024, gnomAD v4.1](https://gnomad.broadinstitute.org/news/2024-04-gnomad-v4-1)).
+**그림 3-2. 공개 버킷의 폴더와 객체 경로.** (a) `release/` 아래의 최근 버전과 버전마다 들어 있는 주요 파일. AN은 allele number이고 constraint의 크기는 TSV 파일의 값이며 4.1.1과 4.1.2의 파일은 압축되어 있다. (b) v4.1.1의 chr1 exome VCF를 가리키는 경로. 크기는 2026년 12월에 버킷에서 조회했다.
+
+버킷의 목록은 AWS 계정이 없어도 볼 수 있다. 아래 첫 명령은 버전 목록을, 둘째 명령은 v4.1.1 exome VCF의 파일 이름과 크기를 출력한다. `--no-sign-request`는 자격 증명 없이 요청하는 옵션이며 4장에서 자세히 설명한다. 출력에는 2.0.1부터 4.1.2까지의 버전이 나오며 바뀐 파일만 담은 작은 버전이 따로 올라오므로 자료마다 최신 버전 번호가 다르다. 4.1.2에는 유전자별 constraint 지표만 있고 변이 빈도를 담은 최신 VCF는 4.1.1에 있다. 두 데이터(exome과 genome)를 합친 통합 빈도(joint frequency)와 모든 위치의 allele number는 4.1에 있다. 표 3-2에 v4에서 자주 쓰는 파일의 경로와 크기를 정리했다. Hail Table은 파일 하나처럼 보이지만 수만 개의 객체로 이루어진 폴더이므로 내려받는다면 폴더 전체를 받아야 한다.
+
+```bash
+aws s3 ls s3://gnomad-public-us-east-1/release/ --no-sign-request
+aws s3 ls s3://gnomad-public-us-east-1/release/4.1.1/vcf/exomes/ --no-sign-request --human-readable
+```
+
+**표 3-2. 자주 쓰는 gnomAD v4 파일.** 경로는 `s3://gnomad-public-us-east-1/release/` 뒤에 이어진다. 크기는 2026년 12월에 조회했고 1 GB는 10억 바이트다.
+
+| 자료 | 경로 | 크기 | 쓰는 일 |
+|---|---|---|---|
+| Exome VCF | `4.1.1/vcf/exomes/` | 199 GB(염색체별 24개) | 유전자나 좌표로 변이 조회 |
+| Genome VCF | `4.1.1/vcf/genomes/` | 566 GB(염색체별 24개) | Noncoding 영역의 변이 조회 |
+| Exome Hail Table | `4.1.1/ht/exomes/` | 258 GB | 많은 변이의 필터링과 집계 |
+| Genome Hail Table | `4.1.1/ht/genomes/` | 708 GB | 많은 변이의 필터링과 집계 |
+| 통합 빈도 VCF | `4.1/vcf/joint/` | 877 GB | Exome과 genome을 합친 빈도 |
+| 모든 위치의 allele number | `4.1/tsv/` | Exome 1.1 GB, genome 12 GB | 변이가 없는 위치에서 검사한 사람 수 확인 |
+| 유전자별 constraint | `4.1.2/constraint/` | TSV 575 MB | LOEUF 같은 유전자 지표 |
 
 ---
 
-## 공용 참조 레이어와 재현성
+## 유전자 하나의 원격 조회
 
-공용 클라우드 자원을 쓰면 재현성과 협업의 출발점을 맞추기 쉽다. 전통적 방식에서는 같은 gnomAD release를 연구실마다 따로 보관하고, 어느 시점에 어떤 버전을 받았는지, 어떤 전처리를 추가했는지, 로컬에서 어떤 인덱스를 다시 만들었는지 추적하기 어려운 경우가 많았다. 반면 공용 객체 스토리지에 있는 versioned release를 직접 참조하면, 적어도 참조 자원의 위치와 버전에 대해서는 더 안정적으로 기록할 수 있다. 이후 동일한 Hail 버전, 동일한 container image, 동일한 workflow를 결합하면 분석 출발점이 더 단단해진다. 재현성은 분석에 들어가기 전부터 같은 공용 레이어를 공유하는 운영 습관이다.
+VCF와 인덱스 파일(`.tbi`)이 S3에 함께 있으면 bcftools는 전체 파일을 내려받지 않고 지정한 구간만 읽는다. 아래 명령은 v4.1.1의 chr1 exome VCF에서 PCSK9 구간(GRCh38, chr1:55,039,445-55,064,852)을 골라 여덟 개 열만 저장한다. 버킷이 공개되어 있으므로 HTTPS 주소를 그대로 쓰고 자격 증명은 필요하지 않다. 염색체 1번(chr1) 파일의 크기는 18.9 GB인데 이 조회에서 전송된 데이터는 인덱스와 VCF 머리글을 포함해 약 11 MB였다. 결과는 9,187줄이고 품질 기준을 통과해 `FILTER`가 `PASS`인 변이는 4,435개다. 그 가운데 4,199개는 AF가 0.0001보다 낮다. `AC0`은 품질이 낮은 genotype을 뺀 뒤 alternate allele이 하나도 없다는 표시이므로 빈도를 비교하기 전에 `FILTER`를 확인한다. 같은 위치에도 염기가 다른 변이가 여러 줄로 들어 있으므로 환자의 후보 변이와 비교할 때는 위치, REF, ALT가 모두 같은 줄을 찾는다. 인덱스로 필요한 부분을 찾는 원리는 10장에서 설명한다.
 
-gnomAD가 2024년 8월 browser Hail Tables를 공개한 것도 같은 흐름으로 읽을 수 있다. 이 발표로 연구자는 웹 브라우저 뒤에서만 보이던 데이터 구조에 재사용 가능한 Hail Table 형태로 직접 접근할 수 있게 되었다. 브라우저에서 보는 요약 정보와 실제 분석 자원이 더 가까워질수록, "웹에서 본 내용을 다시 로컬에서 재구성해야 하는 불필요한 노동"이 줄어든다. 공개 참조 자원이 분석 가능한 테이블과 라이브러리 형태로 확장될수록, 더 많은 연구자가 같은 공용 참조 레이어 위에서 분석할 수 있다 ([gnomAD browser 2024, Release gnomAD browser tables](https://gnomad.broadinstitute.org/news/2024-08-release-gnomad-browser-tables/)).
+```bash
+URL=https://gnomad-public-us-east-1.s3.us-east-1.amazonaws.com/release/4.1.1/vcf/exomes/gnomad.exomes.v4.1.1.sites.chr1.vcf.bgz
+
+bcftools query -r chr1:55039445-55064852 \
+  -f '%CHROM\t%POS\t%REF\t%ALT\t%FILTER\t%AC\t%AN\t%AF\n' \
+  "$URL" > pcsk9.gnomad-4.1.1.tsv
+```
 
 ---
 
-## Hail, Spark, Athena로 gnomAD 읽기
+## VDS로 만든 callset과 공개되는 사이트 표
 
-gnomAD를 S3에서 읽을 때는 그 위에 어떤 질의 계층과 어떤 도구를 올릴지 정한다. Hail은 대규모 희소 유전체 데이터를 분산 연산 환경에서 다루는 대표적 도구이고, Spark 기반 분석 계층과 함께 사용할 때 진가를 발휘한다. AWS 쪽에서는 Athena-ready lakehouse 데이터나 공개 테이블 자원이 추가되면서, 매번 거대한 VCF를 모두 내려받지 않아도 특정 cohort filter, annotation query, 빈도 확인 같은 작업을 더 직접적으로 설계할 수 있게 되었다. 즉 같은 공용 S3 자원이라도 어떤 도구로 접근하느냐에 따라 사용 경험은 크게 달라진다.
+여러 사람의 genotype을 변이마다 집계한 표를 사이트 표라고 한다. 앞에서 조회한 gnomAD VCF가 사이트 표이며 한 줄에 변이 하나의 위치와 빈도가 들어 있다. 그림 3-3(a)처럼 alternate allele의 수(allele count, AC)를 genotype이 확인된 allele의 수(allele number, AN)로 나누면 allele frequency(AF)가 된다. 해당 위치의 genotype을 읽지 못한 사람은 AN에서 빠지므로 위치마다 AN이 다르다. 그림 3-3(b)에 표시한 PCSK9의 p.Arg46Leu 변이는 exome에서 AC가 21,634, AN이 1,428,186이고 AF는 약 0.015다. 개인별 genotype은 gnomAD에서 제공하지 않는다 ([gnomAD 2026, Can I get access to individual-level genotype data from gnomAD?](https://gnomad.broadinstitute.org/help/can-i-get-access-to-individual-level-genotype-data-from-gnomad)). 개인별 genotype이 필요하면 gnomAD v3.1.2와 함께 공개된 Human Genome Diversity Project와 1000 Genomes Project의 callset을 쓴다. 자기 코호트의 변이를 거르거나 빈도를 비교하는 일에는 사이트 표로 충분하다.
 
-2025년 1월 공개된 gnomAD toolbox는 이 흐름을 현재형으로 잘 보여 준다. 이 공지는 v4 exomes와 genomes short variant release VCF 전체가 약 1.4 TB이므로, 모든 사용자가 이를 통째로 내려받아 처리하는 방식은 현실적이지 않다고 지적한다. 대신 toolbox를 통해 로컬 복사 없이 gnomAD data를 더 쉽게 질의하도록 돕는 방법을 제시한다. 실제 접근성은 클라우드에 올려 둔 데이터 위에 query-friendly 도구와 테이블이 있어야 높아진다. 즉 gnomAD는 공개 다운로드 자원이면서 동시에 공용 분석 플랫폼의 일부이고, S3는 그 플랫폼의 기반 저장 계층이다.
+![여러 사람의 genotype이 AC, AN, AF로 집계되는 과정과 PCSK9 변이의 빈도](../assets/figures/ch03_fig03_genotypes-to-sites.png)
+
+**그림 3-3. 개인 genotype에서 사이트 표까지.** (a) 여섯 사람의 genotype을 위치마다 집계한 가상의 예. 원 하나가 allele 하나다. 해당 위치의 genotype을 읽지 못한 사람은 AN에서 빠지고 변이가 없는 위치의 AN은 별도 파일에 있다. (b) 앞 절의 명령으로 조회한 gnomAD v4.1.1 exome의 PCSK9 변이 가운데 `PASS`인 4,435개. 점 하나가 변이 하나이고 세로축은 로그 눈금이다. Exon은 Ensembl의 ENST00000302118에서 가져왔다. 표시한 exon 밖인 55.051 Mb 부근의 변이는 대부분 다른 transcript(ENST00000490692)의 exon에 있다.
+
+사이트 표를 만들려면 먼저 모든 사람의 genotype을 한 데이터로 묶은 callset이 필요하다. 버전 4의 exome callset은 730,947명을 공개 대상으로 고르기 전에 955,213명을 처리했고 이 전체 데이터를 Hail의 VDS(VariantDataset)로 저장했다. VDS의 크기는 18 TB였으며 같은 데이터를 project VCF로 만들면 897 TB가 될 것으로 추산했다 ([gnomAD 2023, gnomAD v4.0](https://gnomad.broadinstitute.org/news/2023-11-gnomad-v4-0/)). VDS는 변이가 없는 구간에서 genotype을 확인했다는 기록도 보존하므로 변이가 한 번도 나오지 않은 위치의 AN을 계산할 수 있다. 이 계산은 v4.1부터 모든 callable site에 적용되었다. 이전에는 exome에서만 발견된 변이에 exome의 AN만 적었다. 1-55039909-TC-T 변이의 경우 v4.1은 exome의 AN 1,413,216과 genome의 AN 152,174를 더해 1,565,390으로 적는다 ([gnomAD 2024, gnomAD v4.1](https://gnomad.broadinstitute.org/news/2024-04-gnomad-v4-1)). 환자의 변이가 gnomAD에 없을 때도 모든 위치의 AN 파일을 확인한다. 그 위치의 AN이 크면 많은 사람을 검사했는데 나오지 않은 변이이고 파일에 위치 자체가 없으면 genotype이 확인된 사람이 한 명도 없다. VDS의 내부 구조와 Hail에서 다루는 방법은 8장에서 설명한다.
+
+---
+
+## 버전 기록과 재현성
+
+같은 유전자를 조회해도 gnomAD의 버전이 다르면 결과가 달라질 수 있다. 버전 4.0은 allele number 계산에 문제가 있어 v4.1에서 고쳤다 ([gnomAD 2024, gnomAD v4.1](https://gnomad.broadinstitute.org/news/2024-04-gnomad-v4-1)). 버전 4.1.1에서는 loss-of-function 변이의 신뢰도를 정하는 LOFTEE의 기준을 바꾸어 exome 변이 79,920개가 high confidence에서 low confidence로 바뀌었다. 유전자의 constraint를 나타내는 LOEUF의 권장 기준도 v2의 0.35 미만에서 0.45 미만으로 바뀌었다 ([gnomAD 2026, gnomAD v4.1.1](https://gnomad.broadinstitute.org/news/2026-03-gnomad-v4-1-1/)). 여섯 달 뒤에 나온 v4.1.2는 v4.1.1 constraint 파일에서 순위와 구간을 적은 열의 오류를 고쳤다 ([gnomAD 2026, gnomAD v4.1.2](https://gnomad.broadinstitute.org/news/2026-09-gnomad-v4-1-2/)). 논문의 방법에는 버전 번호가 들어 있는 전체 S3 경로, 조회한 구간, 조회한 날짜, bcftools나 Hail의 버전을 함께 적는다. `gnomAD v4`라는 표기만 있으면 다른 사람이 v4.0, v4.1, v4.1.1 가운데 어느 파일을 읽어야 하는지 알기 어렵다. 예전 버전도 버킷에 있으므로 경로를 알면 같은 파일로 다시 분석할 수 있다. 아래 명령이 출력하는 `ETag`, `VersionId`, `ContentLength`를 적어 두면 나중에 같은 객체인지 비교할 수 있다. 공개 데이터의 제공이 끝나는 일도 있으므로 논문에 쓴 조회 결과는 연구실 버킷에 따로 저장한다. 분석 프로그램의 버전을 컨테이너로 고정하는 방법은 16장에서 다룬다.
+
+```bash
+aws s3api head-object --no-sign-request \
+  --bucket gnomad-public-us-east-1 \
+  --key release/4.1.1/vcf/exomes/gnomad.exomes.v4.1.1.sites.chr1.vcf.bgz
+```
+
+---
+
+## 질의 규모에 맞는 도구
+
+조회할 변이가 몇 개인지, 전체 데이터를 집계하는지에 따라 쓸 도구가 다르다. 표 3-3에 네 가지 경우를 정리했다. 변이 수십 개는 gnomAD 브라우저나 그 브라우저가 쓰는 API로 확인한다 ([gnomAD 2026, Data](https://gnomad.broadinstitute.org/downloads)). 유전자 몇 개는 `유전자 하나의 원격 조회` 절의 bcftools 명령으로 조회한다. 모든 유전자의 변이를 빈도 구간별로 세는 작업처럼 전체 데이터를 읽어야 하면 Hail Table과 Spark 클러스터를 쓴다. 아래 코드는 S3의 Hail Table에서 PCSK9 구간을 골라 bcftools로 조회할 때와 같은 열을 저장한다. `freq`는 샘플 묶음별 빈도를 담은 배열이고 `adj`는 품질 기준을 통과한 genotype만 센 묶음이다 ([gnomAD 2026, gnomAD v4 Hail Tables](https://gnomad.broadinstitute.org/help/v4-hts)). 실행하면 bcftools의 결과와 같은 9,187줄이 나오며 `PASS`인 변이는 `filters`가 빈 목록으로 표시된다. `s3a://`로 시작하는 경로는 Hadoop의 S3 커넥터가 읽으므로 이 커넥터를 갖춘 Spark 환경에서 실행한다. EMR에서 Hail을 실행하는 방법은 8장에 있다.
+
+```python
+import hail as hl
+
+path = ("s3a://gnomad-public-us-east-1/release/4.1.1/ht/exomes/"
+        "gnomad.exomes.v4.1.1.sites.ht")
+ht = hl.read_table(path)
+
+pcsk9 = hl.parse_locus_interval("[chr1:55039445-chr1:55064852]", reference_genome="GRCh38")
+ht = hl.filter_intervals(ht, [pcsk9])
+
+adj = ht.freq[ht.freq_index_dict["adj"]]
+ht = ht.select("filters", AC=adj.AC, AN=adj.AN, AF=adj.AF)
+ht.export("pcsk9.gnomad-4.1.1.hail.tsv")
+```
+
+**표 3-3. 질의 규모에 따라 고르는 도구.**
+
+| 하려는 일 | 도구 | 읽는 데이터 |
+|---|---|---|
+| 변이 수십 개의 빈도 확인 | gnomAD 브라우저와 API | 웹에서 제공하는 데이터 |
+| 유전자 몇 개의 변이 목록 | bcftools | S3의 VCF와 인덱스 |
+| 전체 변이의 필터링과 집계 | Hail과 Spark | S3의 Hail Table |
+| 자기 코호트의 변이 표와 SQL로 결합 | Athena | 필요한 열을 뽑아 자기 버킷에 저장한 Parquet |
+
+웹에서 보던 내용을 분석 코드에서 쓸 수 있게 하는 파일과 도구도 gnomAD 팀이 공개한다. 2024년 8월에는 브라우저가 쓰는 Hail Table을 공개했다. 이 표에서는 exome, genome, joint 빈도를 한 줄에서 찾을 수 있다 ([gnomAD 2024, Release gnomAD browser tables](https://gnomad.broadinstitute.org/news/2024-08-release-gnomad-browser-tables/)). 2025년 1월에 나온 gnomAD toolbox는 유전자, VEP 결과, 빈도로 변이를 거르는 Python 함수를 모은 패키지다. 연구자의 컴퓨터에 gnomAD 복사본을 두지 않고 질의하도록 만들었지만 안내 문서는 큰 질의를 개인 컴퓨터에서 실행하지 말라고 권한다 ([gnomAD 2025, gnomAD toolbox](https://gnomad.broadinstitute.org/news/2025-01-gnomad-toolbox/); [Broad Institute 2026, gnomad-toolbox README](https://github.com/broadinstitute/gnomad-toolbox)). 설치 안내는 Google Cloud Storage에 있는 Hail Table을 읽도록 되어 있다. 이 패키지가 내부에서 부르는 `gnomad` 패키지는 환경 변수 `GNOMAD_DEFAULT_PUBLIC_RESOURCE_SOURCE`를 `Registry of Open Data on AWS`로 정하면 S3 경로를 쓴다 ([Broad Institute 2026, gnomad_methods 설정 코드](https://github.com/broadinstitute/gnomad_methods/blob/main/gnomad/resources/config.py)). AWS가 gnomAD v3.1을 Parquet으로 바꾸어 Athena에서 바로 질의하게 했던 공개 데이터는 제공이 끝났다 ([Registry of Open Data on AWS 2026, gnomAD - Data Lakehouse Ready](https://registry.opendata.aws/gnomad-data-lakehouse-ready/)). SQL로 자기 코호트의 변이와 gnomAD 빈도를 결합하려면 필요한 열만 뽑아 자기 버킷에 Parquet으로 저장하고 Athena 테이블로 등록한다. 테이블을 만드는 과정은 15장에서 다룬다.
