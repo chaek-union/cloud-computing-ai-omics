@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>샘플 24개를 연구실 서버 4대와 AWS 인스턴스 24대로 처리하는 과정</title>
+</head>
+<body>
+<noscript><img src="ch01-elastic-servers.png" alt="샘플 24개를 연구실 서버 4대는 9일, AWS 인스턴스 24대는 1.5일에 처리한 결과" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 1장. 고정된 서버와 필요할 때 켜는 서버.
+ *
+ * 샘플 24개의 FASTQ가 같은 날 두 곳에 도착한다. 서버 한 대가 샘플 하나를 1.5일에 처리한다(가상의 예).
+ * 연구실 서버 4대는 여섯 번에 나누어 9일, AWS는 인스턴스 24대를 켜서 1.5일에 끝낸다.
+ * 샘플을 처리한 시간의 합은 두 곳 모두 24 x 36시간 = 864시간이다. 하루를 2.3초로 그린다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const BLUE = [92, 126, 178]
+  const MARK = [255, 205, 72]
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+
+  const N = 24
+  const DAY = 2.3 // 하루를 그리는 시간(초)
+  const JOB = 1.5 * DAY
+  const ARRIVE = 3
+  const START = 8.4 // 0일
+  const END = START + 9 * DAY + 4
+  const MOVE = 0.45
+
+  // 샘플마다 어느 서버에서 몇 번째로 처리하는지
+  const SITES = {
+    lab: { servers: 4, color: BLUE },
+    aws: { servers: 24, color: TEAL },
+  }
+  const begin = (site, i) => START + Math.floor(i / site.servers) * JOB
+  const finish = (site) => begin(site, N - 1) + JOB
+
+  let P
+  function setup(view) {
+    const { narrow } = view
+    const W = narrow ? 350 : 722
+    const H = narrow ? 540 : 438
+    const s = narrow ? { w: 48, h: 19, gx: 54, gy: 23 } : { w: 58, h: 23, gx: 63, gy: 28 }
+    const f = narrow ? { w: 11, h: 13, gx: 14, gy: 17 } : { w: 14, h: 17, gx: 18, gy: 22 }
+    const lab = narrow
+      ? { x: 8, y: 8, w: 334, h: 146, queue: [18, 60], rack: [151, 57], done: [250, 60], cols: 1 }
+      : { x: 12, y: 10, w: 698, h: 158, queue: [24, 64], rack: [332, 50], done: [595, 64], cols: 1 }
+    const aws = narrow
+      ? { x: 8, y: 162, w: 334, h: 240, queue: [18, 214], rack: [16, 302], done: [250, 214], cols: 6 }
+      : { x: 12, y: 176, w: 698, h: 158, queue: [24, 230], rack: [174, 216], done: [595, 230], cols: 6 }
+    const axis = narrow ? { x: 84, w: 246, y: 424 } : { x: 112, w: 440, y: 352 }
+    P = { W, H, s, f, lab, aws, axis, narrow }
+  }
+
+  const slot = (box, [x, y], i, cols, gx, gy) => [x + (i % cols) * gx, y + Math.floor(i / cols) * gy]
+  const queueAt = (b, i) => slot(b, b.queue, i, 6, P.f.gx, P.f.gy)
+  const doneAt = (b, i) => slot(b, b.done, i, 6, P.f.gx, P.f.gy)
+  const serverAt = (b, k) => slot(b, b.rack, k, b.cols, P.s.gx, P.s.gy)
+
+  function text(pen, view, str, x, y, size = 12, { align = 'left', weight = 400, color = rgba(INK, 0.95) } = {}) {
+    pen.font = `${weight} ${size}px ${view.font}`
+    pen.textAlign = align
+    pen.fillStyle = color
+    pen.fillText(str, x, y)
+  }
+
+  function file(pen, x, y, done, color, alpha = 1) {
+    const { w, h } = P.f
+    const c = w * 0.32
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.beginPath()
+    pen.moveTo(x, y); pen.lineTo(x + w - c, y); pen.lineTo(x + w, y + c); pen.lineTo(x + w, y + h); pen.lineTo(x, y + h)
+    pen.closePath()
+    pen.fillStyle = done ? rgba(color, 1) : '#fff'
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.75)
+    pen.lineWidth = 0.9
+    pen.stroke()
+    pen.strokeStyle = done ? 'rgba(255,255,255,0.95)' : rgba(INK, 0.5)
+    pen.lineWidth = 1
+    if (done) {
+      pen.lineWidth = 1.5
+      pen.beginPath()
+      pen.moveTo(x + w * 0.24, y + h * 0.58); pen.lineTo(x + w * 0.43, y + h * 0.76); pen.lineTo(x + w * 0.76, y + h * 0.4)
+      pen.stroke()
+    } else for (const k of [0.42, 0.6, 0.78]) {
+      pen.beginPath(); pen.moveTo(x + w * 0.22, y + h * k); pen.lineTo(x + w * 0.78, y + h * k); pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** 서버 한 대. work는 지금 처리 중인 샘플의 진행 정도(없으면 null) */
+  function server(pen, x, y, work, alpha = 1) {
+    const { w, h } = P.s
+    pen.save()
+    pen.globalAlpha = alpha
+    pen.beginPath(); pen.roundRect(x, y, w, h, 3)
+    pen.fillStyle = work === null ? '#fff' : '#fff7df'
+    pen.fill()
+    if (work !== null) {
+      pen.save(); pen.clip()
+      pen.fillStyle = rgba(MARK, 1)
+      pen.fillRect(x, y, w * work, h)
+      pen.restore()
+    }
+    pen.strokeStyle = rgba(INK, 0.85); pen.lineWidth = 1.1; pen.stroke()
+    pen.beginPath(); pen.arc(x + w - 8, y + h / 2, 2.4, 0, 7)
+    pen.fillStyle = work === null ? '#c9d1d2' : rgba(TEAL, 1)
+    pen.fill()
+    pen.lineWidth = 1; pen.strokeStyle = rgba(INK, 0.55)
+    for (let k = 0; k < 3; k++) {
+      pen.beginPath(); pen.moveTo(x + w - 16 - k * 4, y + h * 0.3); pen.lineTo(x + w - 16 - k * 4, y + h * 0.7); pen.stroke()
+    }
+    pen.restore()
+  }
+
+  function site(pen, time, view, key) {
+    const b = P[key]
+    const { servers, color } = SITES[key]
+    const me = SITES[key]
+    const fin = finish(me)
+    pen.fillStyle = '#f8fafa'
+    pen.beginPath(); pen.roundRect(b.x, b.y, b.w, b.h, 6); pen.fill()
+
+    const arrived = (i) => ARRIVE + i * 0.055
+    const waiting = Array.from({ length: N }, (_, i) => i).filter((i) => time >= arrived(i) + 0.5 && time < begin(me, i)).length
+    const done = Array.from({ length: N }, (_, i) => i).filter((i) => time >= begin(me, i) + JOB).length
+    const working = Array.from({ length: N }, (_, i) => i).filter((i) => time >= begin(me, i) && time < begin(me, i) + JOB).length
+    const up = key === 'aws' ? phase(time, START - 1.9, START - 1.1) * (1 - phase(time, fin, fin + 0.3)) : 1
+    const off = key === 'aws' ? phase(time, fin, fin + 0.3) : 0 // 종료한 인스턴스는 점선으로만 그린다
+    const on = key === 'aws' ? (up > 0.5 ? servers : 0) : servers
+
+    const title = key === 'lab' ? '연구실 서버 4대' : 'AWS'
+    const state = key === 'lab' ? `가동 ${working}대, 비어 있음 ${servers - working}대` : off > 0.5 ? '켠 인스턴스 0대, 종료한 인스턴스 24대' : `켠 인스턴스 ${on}대`
+    text(pen, view, title, b.queue[0], b.y + 20, 14, { weight: 600 })
+    const sx = P.narrow ? b.x + b.w - 10 : b.x + b.w / 2
+    text(pen, view, state, sx, b.y + 20, 12.5, { align: P.narrow ? 'right' : 'center' })
+    text(pen, view, `기다리는 샘플 ${waiting}`, b.queue[0], b.queue[1] - 9, 11.5)
+    text(pen, view, `끝난 샘플 ${done}`, b.done[0], b.done[1] - 9, 11.5)
+
+    if (off > 0) {
+      pen.save()
+      pen.globalAlpha = off
+      pen.setLineDash([3, 3]); pen.strokeStyle = rgba(INK, 0.38); pen.lineWidth = 1
+      for (let k = 0; k < servers; k++) { const [x, y] = serverAt(b, k); pen.beginPath(); pen.roundRect(x, y, P.s.w, P.s.h, 3); pen.stroke() }
+      pen.restore()
+    }
+    for (let k = 0; k < servers; k++) {
+      if (up <= 0) break
+      const [x, y] = serverAt(b, k)
+      const i = servers === 4 ? Math.floor((time - START) / JOB) * 4 + k : k
+      let work = null
+      if (time >= START && i >= 0 && i < N && time < begin(me, i) + JOB) work = clamp((time - begin(me, i) - MOVE * 0.7) / (JOB - MOVE * 1.7))
+      server(pen, x, y, work, up)
+    }
+    for (let i = 0; i < N; i++) {
+      const t0 = arrived(i)
+      if (time < t0) continue
+      const q = queueAt(b, i)
+      const [vx, vy] = serverAt(b, i % servers)
+      const in_ = [vx + 5, vy + (P.s.h - P.f.h) / 2]
+      const d = doneAt(b, i)
+      const t1 = begin(me, i)
+      const t2 = t1 + JOB - MOVE // 1.5일이 끝날 때 결과가 자리에 닿는다
+      let at = [mix(-20, q[0], phase(time, t0, t0 + 0.5)), q[1]]
+      if (time >= t1) { const p = phase(time, t1, t1 + MOVE); at = [mix(q[0], in_[0], p), mix(q[1], in_[1], p)] }
+      if (time >= t2) { const p = phase(time, t2, t2 + MOVE); at = [mix(in_[0], d[0], p), mix(in_[1], d[1], p)] }
+      file(pen, at[0], at[1], time >= t2 + MOVE, color)
+    }
+  }
+
+  function timeline(pen, time, view) {
+    const { x, w, y } = P.axis
+    const day = clamp((time - START) / (9 * DAY)) * 9
+    const px = (d) => x + (w * d) / 9
+    const rows = [['lab', '연구실', 9], ['aws', 'AWS', 1.5]]
+    rows.forEach(([key, label, full], r) => {
+      const yy = y + r * (P.narrow ? 44 : 27)
+      const d = Math.min(day, full)
+      text(pen, view, label, x - 12, yy + 13, 12.5, { align: 'right', weight: 600 })
+      pen.fillStyle = 'rgba(38,56,58,0.08)'
+      pen.fillRect(x, yy, w, 18)
+      pen.fillStyle = rgba(SITES[key].color, 1)
+      pen.fillRect(x, yy, px(d) - x, 18)
+      const hours = Math.round(d * 24 * SITES[key].servers)
+      if (day > 0) {
+        const sum = `서버 사용 ${hours}시간`
+        if (P.narrow) text(pen, view, sum, x, yy + 32, 11.5)
+        else text(pen, view, sum, x + w + 14, yy + 13, 12.5)
+      }
+      if (day >= full) {
+        const inside = key === 'lab'
+        text(pen, view, `${full}일 걸림`, inside ? px(full) - 8 : px(full) + 8, yy + 13, 12, { align: inside ? 'right' : 'left', weight: 600, color: inside ? '#fff' : rgba(INK, 0.95) })
+      }
+    })
+    const base = y + (P.narrow ? 88 : 54)
+    pen.strokeStyle = rgba(INK, 0.6); pen.lineWidth = 1
+    pen.beginPath(); pen.moveTo(x, base); pen.lineTo(x + w, base); pen.stroke()
+    for (let d = 0; d <= 9; d++) {
+      pen.beginPath(); pen.moveTo(px(d), base); pen.lineTo(px(d), base + (d % 3 ? 3 : 5)); pen.stroke()
+      if (d % 3 === 0) text(pen, view, `${d}일`, px(d), base + 18, 11.5, { align: 'center' })
+    }
+    if (time >= START && day < 9) {
+      pen.strokeStyle = rgba(INK, 0.9); pen.lineWidth = 1.4
+      rows.forEach(([, , full], r) => { // 글자를 가리지 않게 진행 중인 막대에만 긋는다
+        if (day >= full) return
+        const yy = y + r * (P.narrow ? 44 : 27)
+        pen.beginPath(); pen.moveTo(px(day), yy - 3); pen.lineTo(px(day), yy + 21); pen.stroke()
+      })
+    }
+  }
+
+  function paint(pen, time, view) {
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, P.W, P.H)
+    pen.textBaseline = 'alphabetic'
+    site(pen, time, view, 'lab')
+    site(pen, time, view, 'aws')
+    timeline(pen, time, view)
+  }
+
+  function caption(time) {
+    if (time < ARRIVE) return '연구실에는 빈 서버 4대가 있고 AWS에는 켠 인스턴스가 없다.'
+    if (time < START - 2) return '샘플 24개의 FASTQ가 한꺼번에 도착한다. 파일 그림 하나가 샘플 하나다.'
+    if (time < START) return 'AWS에서 인스턴스 24대를 켠다.'
+    if (time < START + JOB) return '연구실은 4개를 처리하고 20개는 기다린다. AWS는 24개를 동시에 처리한다.'
+    if (time < START + JOB + 3.2) return 'AWS는 1.5일에 분석을 끝내고 인스턴스를 모두 종료한다.'
+    if (time < START + 5 * JOB) return '연구실 서버는 1.5일마다 샘플 4개를 끝내고 다음 4개를 시작한다.'
+    if (time < START + 9 * DAY) return '연구실 서버가 마지막 샘플 4개를 처리한다.'
+    return '연구실은 9일, AWS는 1.5일이 걸렸다. 서버를 사용한 시간을 모두 더하면 두 곳 다 864시간이다.'
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: (view) => { setup(view); return [P.W, P.H] },
+    setup,
+    paint,
+    caption,
+    alt: () => '샘플 24개가 한꺼번에 도착했을 때 연구실 서버 4대는 여섯 번에 나누어 9일 동안 처리하고, AWS는 인스턴스 24대를 켜서 1.5일에 처리한 뒤 종료한다. 서버를 사용한 시간의 합은 두 곳 모두 864시간이다.',
+  })
+})()
+</script>
+</body>
+</html>
