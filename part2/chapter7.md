@@ -1,109 +1,194 @@
 # 7장. Spot, Batch, Fleet로 하는 대규모 병렬 작업 운영
 
-오믹스 연구에는 짧고 서로 독립적인 계산을 수천 개에서 수만 개 규모로 쏟아내야 하는 작업이 반복적으로 등장하는데, 이런 작업들은 공통된 특징을 가진다. 각 단위 계산이 수 분에서 수십 분 사이로 끝나고, 결과가 서로 의존하지 않으며, 중간에 일부가 실패해도 그 부분만 다시 돌리면 된다. 이런 특징을 가진 작업은 중간 회수(interruption)가 있을 수 있는 Spot 인스턴스와 자연스럽게 맞고, 상위에서 Batch나 Fleet 같은 오케스트레이션 계층이 있을 때 안정적으로 운영된다. 장의 나머지는 permutation testing을 자주 다루는 예로 쓰지만, 같은 원리가 다른 작업에도 그대로 적용된다.
+유전자 집합 하나가 질환과 연관되는지 permutation test로 검정한다고 하자. 표현형 라벨을 섞고 통계량을 다시 계산하는 데 2초가 걸리면 100,000회를 반복하는 데 vCPU 하나로 약 56시간이 든다. 이 계산은 500회씩 200개로 나누어 여러 서버에서 실행하고 결과를 합칠 수 있다. 조각 하나는 약 17분이면 끝나고, 실패한 조각만 다시 계산하면 된다. 그래서 도중에 중단될 수 있는 대신 값이 싼 Spot Instance를 쓰기에 알맞다. 조각이 수백 개로 늘면 한꺼번에 실행하지 못할 수 있다. 계정이 동시에 쓸 수 있는 vCPU 수에는 한도가 있어서, 한도를 넘은 조각은 앞의 조각이 끝날 때까지 기다린다. 서버가 중단되면 그 서버가 어느 조각을 계산하고 있었는지도 찾아야 한다. 6장에서 본 AWS Batch는 조각을 대기열에 넣고 필요한 만큼 서버를 늘리며, 재시도를 설정하면 실패한 조각을 다시 실행한다. 이 permutation test의 횟수와 계산 시간은 가상의 예다. 이 검정은 한 번에 5분이 걸리는 6장의 permutation test와는 다르다.
 
 ---
 
-## 대규모 병렬이 자주 필요한 오믹스 작업들
+## 독립 작업으로 나뉘는 오믹스 계산
 
-대표적인 예시는 다섯 부류로 묶어 볼 수 있다. 첫째, permutation testing과 label shuffling이다. 연관 분석이나 유전자 집합 검정에서 표현형 라벨을 수천에서 수만 번 섞고 다시 통계를 계산해 경험적 p-value 분포를 얻는 방식이다. 둘째, bootstrap resampling이다. 신뢰구간을 추정하거나 sampling 안정성을 평가하기 위해 데이터를 반복적으로 재표집하며 같은 추정을 다시 수행한다. 셋째, simulation이다. coalescent simulation, forward-time 유전 시뮬레이션, 모델 기반 가짜 데이터 생성처럼 한 번의 실행이 독립적인 random seed에만 의존하는 계산이 여기에 해당한다.
+서로 의존하지 않는 계산은 순서를 바꾸거나 다른 서버로 옮겨 실행할 수 있다. 오믹스 분석에서는 표 7-1의 다섯 종류가 대표적이다. Permutation testing은 표현형 라벨을 수천에서 수만 번 섞고 통계량을 다시 계산해 경험적 p-value를 얻는다. 라벨을 m번 섞었을 때 얻을 수 있는 가장 작은 p-value는 1/(m+1)이므로 ([Phipson and Smyth 2010, Permutation P-values Should Never Be Zero](https://doi.org/10.2202/1544-6115.1585)) 유의수준이 엄격할수록 반복 횟수가 늘어난다. Bootstrap은 표본을 다시 뽑아 같은 추정을 되풀이하고 신뢰구간과 추정값의 안정성을 구한다. Simulation은 random seed마다 따로 실행하는 계산이다. 표본에서 조상으로 거슬러 가는 coalescent simulation, 세대를 앞으로 진행시키는 forward-time 유전 시뮬레이션, 통계 모델에서 모의 데이터를 만드는 일이 여기에 든다. Parametric sweep은 머신러닝 모델의 하이퍼파라미터, QC 임계값, variant calling 필터의 조합을 하나씩 실행해 비교한다. Cohort shard 분석은 수만 명의 코호트를 샘플 묶음이나 유전체 구간으로 나누어 분석하고 결과를 합친다. 대규모 VCF의 구간별 annotation과 single-cell 데이터의 배치별 전처리도 같은 방식으로 나눈다.
 
-넷째, parametric sweep이다. 모델 하이퍼파라미터, 품질 관리 임계값, 필터링 조건의 조합을 대규모로 탐색하면서 각 조합을 독립 작업으로 돌리는 경우다. 머신러닝 모델 튜닝뿐 아니라 QC 파라미터의 민감도 분석, variant calling filter 조합 비교에도 이 패턴이 그대로 쓰인다. 다섯째, cohort shard 분석이다. 수만 명 규모의 코호트를 샘플 묶음이나 유전체 구간으로 쪼개어 각 shard를 독립적으로 분석하고, 끝난 결과를 나중에 한자리로 모으는 방식이다. single-cell 데이터에서 세포 배치별 전처리, 대규모 VCF에서 구간별 annotation도 같은 구조 안에 들어온다.
+**표 7-1. 독립 작업으로 나뉘는 오믹스 계산.**
 
-다섯 부류는 서로 다른 연구 목적을 가지지만 운영 관점에서는 같은 문제를 푼다. 어떻게 하면 수천 개의 짧은 독립 작업을, 저렴한 자원을 써서, 중간 실패에도 흔들리지 않게 돌려낼 것인가. 이 질문의 답에는 Spot 인스턴스의 성격, vCPU quota, 오케스트레이션 계층의 선택, shard 설계, 상태 보존이 모두 얽혀 있다. 뒤의 절들은 이 요소를 하나씩 살펴본다.
+| 작업 유형 | 작업 하나의 계산 | 나누는 단위 | 결과를 합치는 방법 |
+|---|---|---|---|
+| Permutation, label shuffling | 라벨을 섞고 통계량 계산 | 반복 범위와 seed | 관측값 이상인 통계량의 수 b를 세어 (b+1)/(m+1) 계산 |
+| Bootstrap | 표본을 다시 뽑아 추정 | 반복 범위와 seed | 추정값을 모아 신뢰구간 계산 |
+| Simulation | seed 하나로 모의 데이터 생성과 분석 | seed | seed별 결과를 모아 분포 계산 |
+| Parametric sweep | 파라미터 조합 하나로 분석 실행 | 파라미터 조합 | 조합별 결과를 한 표에서 비교 |
+| Cohort shard 분석 | 샘플 묶음이나 유전체 구간 하나를 분석 | 샘플 목록이나 구간 | 구간이나 샘플 순서대로 합침 |
 
-**표 7-1. 짧은 독립 작업의 대표 예시와 공통 성질.**
+다섯 종류는 연구 목적이 달라도 실행을 준비하는 방법이 같다. 먼저 작업마다 달라지는 값인 seed, 반복 범위, 파라미터 조합, 샘플 묶음, 유전체 구간을 표로 적는다. 이 표를 manifest라고 하고, manifest의 한 행이 맡은 계산 묶음을 샤드(shard)라고 한다. 작업 하나가 샤드 하나를 계산하고, 샤드 번호를 넣은 이름으로 결과 파일을 저장한다. 샤드 하나가 실패해도 다른 샤드의 결과는 그대로 쓴다. Seed와 입력, 소프트웨어 버전을 고정하면 실패한 샤드를 다시 계산해 같은 결과를 얻을 수 있다. 계산 도중 서버끼리 중간값을 계속 주고받는 작업은 이 방법으로 나눌 수 없다. AWS도 서버 사이의 의존성이 강한(tightly coupled) 작업에는 Spot Instance를 권하지 않는다 ([AWS 2026, Best practices for Amazon EC2 Spot](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html)). 모든 샤드의 통계량을 모아 p-value를 구하는 마지막 계산은 샤드가 다 끝난 뒤 별도의 작업으로 실행한다.
 
-| 작업 유형 | 단위 계산 | 공통 특징 |
+---
+
+## Spot 중단과 2분 알림
+
+Spot Instance는 AWS에서 쓰이지 않는 EC2 용량을 On-Demand보다 최대 90% 싼 값에 빌려 쓰는 방식이다. 실행 중의 성능과 기능은 On-Demand와 같지만, EC2가 그 용량을 회수해야 하면 인스턴스를 중단(interruption)시킨다 ([AWS 2026, Best practices for Amazon EC2 Spot](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html)). 중단된 인스턴스는 따로 정하지 않으면 terminate된다 ([AWS 2026, Behavior of Spot Instance interruptions](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/interruption-behavior.html)). EC2는 stop하거나 terminate하기 2분 전에 중단 알림(interruption notice)을 보낸다. 알림은 AWS 서비스의 이벤트를 받아 다른 작업을 시작시키는 Amazon EventBridge로 오고, 인스턴스 안에서는 자기 정보를 조회하는 instance metadata의 `http://169.254.169.254/latest/meta-data/spot/instance-action`에서 확인한다. AWS는 이 항목을 5초마다 확인하도록 권한다. 알림의 전달은 보장되지 않으므로(best effort) 받지 못할 수도 있다. 중단 때 메모리 내용을 디스크에 저장하고 멈추는 hibernate를 하도록 설정하면 알림과 동시에 hibernate가 시작되어 2분의 여유가 없다 ([AWS 2026, Spot Instance interruption notices](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-instance-termination-notices.html)). 중단될 위험이 커졌을 때 오는 rebalance recommendation은 2분 알림보다 먼저 올 수 있지만 두 신호가 함께 올 때도 있다 ([AWS 2026, EC2 instance rebalance recommendations](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/rebalance-recommendations.html)).
+
+큰 BAM 파일을 정렬하던 작업을 2분 안에 끝내고 결과를 모두 올리기는 어렵다. 알림을 받지 못하는 경우까지 생각하면, 서버가 갑자기 없어져도 잃는 계산이 적도록 작업을 나누어야 한다. AWS Batch 문서는 Spot에서 한 시간 이상 걸리는 잡을 피하고, 잡을 30분 이하로 나누거나 중간 상태를 저장한 checkpoint를 쓰도록 권한다 ([AWS 2026, Use Amazon EC2 Spot best practices for AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice6.html)). 17분짜리 permutation 샤드가 중단되면 최대 17분의 계산만 다시 하면 되므로 checkpoint가 필요 없다. 입력, manifest, 결과는 인스턴스의 디스크와 별도로 S3에 저장한다. 인스턴스가 terminate될 때 EBS와 instance store의 데이터가 어떻게 되는지는 5장에서 설명한다. Batch는 중단 알림을 받은 인스턴스에 새 잡을 배치하지 않고 실행 중인 잡만 계속하게 한다. 이 Spot Instance draining 기능은 2026년 10월 9일 이후 만들거나 갱신한 컴퓨팅 환경 가운데 컨테이너 실행 서비스인 Amazon ECS를 쓰는 환경에서 기본으로 켜진다 ([AWS 2026, Use Amazon EC2 Spot best practices for AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice6.html)). 한 시간 넘게 걸리고 도중에 멈추면 처음부터 다시 해야 하는 계산에는 On-Demand가 맞다 ([AWS 2026, Amazon EC2 On-Demand or Amazon EC2 Spot](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice5.html)).
+
+---
+
+## Spot vCPU quota와 용량 부족
+
+EC2 Fleet은 요청 한 번으로 수십, 수백, 수천 대의 인스턴스를 시작할 수 있다 ([AWS 2026, EC2 Fleet and Spot Fleet](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/Fleets.html)). Fleet에 요청하는 용량을 target capacity라고 하며 인스턴스나 vCPU 같은 단위의 수로 적는다. 기본 한도는 fleet 하나에 10,000, 한 리전의 모든 fleet을 합해 100,000이다 ([AWS 2026, Quotas for EC2 Fleet and Spot Fleet](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/fleet-quotas.html)). 새 계정에서는 이 한도에 이르기 전에 Spot vCPU quota에 걸린다. Spot vCPU quota는 계정과 리전마다 동시에 실행할 수 있는 Spot 인스턴스의 vCPU 합계이고, C, M, R 계열이 들어가는 Standard 그룹의 기본값은 5다. G, P 같은 가속 인스턴스 그룹의 기본값은 0이다 ([AWS 2026, Spot Instance quotas](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-spot-limits.html)). `c7i.large` 1,000대는 vCPU 2,000개를 쓰므로 기본값에서는 대부분을 시작하지 못한다. 그림 7-1은 vCPU 하나를 쓰는 샤드 200개를 `c7i.large`에서 실행할 때의 차이를 보인다. Quota가 5이면 vCPU 2개짜리 서버를 두 대만 띄울 수 있어 샤드가 4개씩 실행되고, 전체 계산에 약 13시간 53분이 걸린다. Quota가 64이면 1시간 7분, 256이면 200개가 모두 동시에 실행되어 17분이 걸린다. EC2가 사용량에 따라 quota를 자동으로 조정하지만, 큰 분석을 앞두고 있으면 Service Quotas 콘솔에서 `All Standard (A, C, D, H, I, M, R, T, Z) Spot Instance Requests` 항목의 증가를 미리 요청한다. 같은 계정과 리전에서 다른 연구원이 쓰는 Spot 인스턴스도 이 합계에 들어간다. 현재 quota는 아래의 명령으로 확인한다. `L-34B43A08`은 Standard 그룹의 Spot vCPU quota를 가리키는 코드다. `--region`에는 분석을 실행할 리전을 적는다.
+
+```bash
+aws service-quotas get-service-quota \
+  --service-code ec2 \
+  --quota-code L-34B43A08 \
+  --region us-east-1 \
+  --query 'Quota.Value'
+```
+
+![그림 7-1. Spot vCPU quota에 따른 동시 실행 수와 전체 계산 시간](../assets/figures/ch07_fig01_vcpu-quota.png)
+
+**그림 7-1. Spot vCPU quota에 따른 동시 실행 수와 전체 계산 시간.** Quota는 한 계정이 한 리전에서 동시에 쓸 수 있는 Spot vCPU의 합계다. (a) `c7i.large`(vCPU 2개)에서 vCPU 하나를 쓰는 샤드를 실행할 때 동시에 도는 샤드의 수. 칸 하나가 vCPU 하나이고, 초록색 칸이 샤드를 계산한다. 점선 상자 하나는 더 띄울 수 있는 서버 한 대다. (b) 샤드 200개를 모두 끝내는 데 걸리는 시간. 색 띠 하나가 동시에 실행된 샤드 묶음 하나이며 묶음마다 1,000초가 걸린다. Quota 64의 마지막 묶음은 샤드 8개다. 샤드의 수와 계산 시간은 가상의 예이고, quota 안에서 띄울 수 있는 서버를 필요한 만큼 모두 띄운다고 보았다. 인스턴스를 시작하는 시간, Spot 중단, Batch의 `maxvCpus` 설정은 계산에 넣지 않았다. Standard 그룹의 기본 quota 5는 AWS 문서의 값이다.
+
+Quota가 충분해도 AWS에 빈 용량이 없으면 인스턴스를 받지 못한다. AWS는 Spot에서 요청한 용량 전체를 바로 주거나 계속 유지한다고 보장하지 않는다. 인스턴스 타입 하나와 가용 영역 하나를 묶은 단위를 Spot capacity pool이라고 하며, 빈 용량은 pool마다 다르고 수시로 바뀐다. 그래서 AWS는 작업마다 적어도 10개의 인스턴스 타입을 허용하고 VPC의 모든 가용 영역을 쓰도록 권한다 ([AWS 2026, Best practices for Amazon EC2 Spot](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html)). Permutation 샤드처럼 특별한 하드웨어가 필요 없는 작업은 `c7i`, `c6i`, `m7i`, `m6i`의 여러 크기를 함께 허용할 수 있다. Batch 잡이 `RUNNABLE` 상태에서 오래 기다리면 `aws batch describe-jobs --jobs <잡 ID> --query 'jobs[0].statusReason'`으로 이유를 확인한다. Array job에서는 부모 잡이 `PENDING`으로 표시되므로 `aws batch list-jobs --array-job-id <부모 잡 ID> --job-status RUNNABLE`로 기다리는 자식 잡을 찾아 그 ID를 넣는다. 이유는 대기열의 맨 앞에서 기다리는 잡에 적힌다 ([AWS 2026, Jobs stuck in a RUNNABLE status](https://docs.aws.amazon.com/batch/latest/userguide/job_stuck_in_runnable.html)). `CAPACITY:INSUFFICIENT_INSTANCE_CAPACITY`가 있으면 용량이 부족하다는 뜻이므로 인스턴스 타입을 더 허용한다 ([AWS 2026, Jobs stuck in RUNNABLE due to capacity](https://docs.aws.amazon.com/batch/latest/userguide/job_stuck_in_runnable_capacity.html)). Batch가 늘릴 수 있는 vCPU의 최댓값은 컴퓨팅 환경의 `maxvCpus`로 정한다. Batch는 필요하면 이 값을 인스턴스 한 대만큼 넘길 수 있다 ([AWS 2026, Instance type allocation strategies for AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/allocation-strategies.html)). 그래서 quota보다 충분히 작은 인스턴스 타입만 허용하고, `maxvCpus`를 quota에서 가장 큰 타입의 vCPU 수를 뺀 값으로 정하면 이 컴퓨팅 환경만으로는 quota를 넘지 않는다. 같은 계정과 리전에서 다른 Spot 인스턴스도 쓰고 있으면 그 vCPU 수도 뺀다. 표 7-2는 큰 분석을 제출하기 전에 확인할 항목이다.
+
+**표 7-2. 대규모 Spot 작업을 제출하기 전에 확인할 값.**
+
+| 항목 | 정해지는 것 | 확인할 내용 |
 |---|---|---|
-| permutation / label shuffling | 라벨 섞고 통계 재계산 | 수천~수만 반복, 각 반복 독립 |
-| bootstrap resampling | 재표집 후 추정 반복 | 신뢰구간/안정성 평가, 각 샘플 독립 |
-| simulation | seed별 합성 데이터 생성·분석 | 순수 random seed 의존, 복원 가능 |
-| parametric sweep | 파라미터 조합별 반복 실행 | 조합 공간 탐색, 각 조합 독립 |
-| cohort shard 분석 | 샘플 묶음/유전체 구간별 분석 | 최종적으로 결과 통합 |
+| Spot vCPU quota | 계정과 리전에서 동시에 실행하는 Spot vCPU의 합계 | 띄울 인스턴스의 수에 인스턴스당 vCPU를 곱한 값을 quota와 비교 |
+| Batch 컴퓨팅 환경의 `maxvCpus` | Batch가 늘릴 수 있는 vCPU의 최댓값 | Spot vCPU quota에서 다른 Spot 인스턴스가 쓰는 vCPU 수와 가장 큰 인스턴스 타입의 vCPU 수를 뺀 값으로 설정 |
+| Fleet target capacity | EC2 Fleet을 직접 쓸 때 요청할 수 있는 용량 | Fleet당 10,000, 리전 합계 100,000의 기본값과 비교 |
+| 빈 용량 | 지금 받을 수 있는 인스턴스의 수 | 인스턴스 타입 10개 이상과 모든 가용 영역을 허용 |
+| 샤드 하나의 계산 시간 | 중단될 때 다시 해야 하는 계산의 양 | 샤드 하나를 직접 실행해 30분 이하인지 측정 |
 
 ---
 
-## 옛 방식의 미덕 - Ansible + Spot 인스턴스
+## 샤드와 array job
 
-실제 연구 현장에서 가장 먼저 시도되는 방식은 `Ansible로 Spot 인스턴스를 수천 개 직접 만들어 짧은 계산을 돌리는 구조`였다. 이 방식은 오늘도 기술적으로 가능하다. 짧고 독립적인 계산을 대량으로 분산시키는 데 Spot은 잘 맞고, Ansible은 같은 환경을 빠르게 복제하는 데 매우 유용하다. 따라서 이 방식은 클라우드 초창기 연구 현장에서 실용적이었던 접근이다. 이 절은 오늘날 그 경험이 어떤 상위 계층으로 흡수되었는지 설명한다.
+샤드의 크기는 시작에 드는 시간과 중단될 때 잃는 계산을 견주어 정한다. 2초짜리 permutation을 하나씩 제출하면 잡을 배치하고 컨테이너를 시작하는 시간이 계산보다 길어질 수 있다. AWS는 몇 초짜리 계산을 여러 개 묶어 잡 하나가 3~5분 걸리게 하도록 권한다 ([AWS 2026, When to use AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice1.html)). Spot에서는 30분 이하로 나누도록 권하므로 샤드 하나를 3분에서 30분 사이로 정한다. Permutation 500회는 1,000초, 약 17분이므로 이 범위에 든다. 샤드를 제출하기 전에 하나를 직접 실행해 시간과 메모리를 재고, 그 값으로 묶을 횟수를 정한다. 샤드마다 계산 시간이 크게 다르면 가장 오래 걸리는 샤드를 기준으로 나눈다. 예를 들어 유전체를 같은 길이로 나누어도 변이 수가 많은 구간은 더 오래 걸린다. Bootstrap 1,000회, 시뮬레이션 seed 10,000개, 파라미터 조합 5,000개도 같은 방법으로 묶는다.
 
-이 구조는 직관적이다. 인스턴스를 띄우고, playbook으로 필요한 패키지를 설치하고, 각 서버에 반복 범위를 나눠 주고, 결과를 모으면 된다. 팀이 이미 SSH와 Linux 운영에 익숙하고 한 번에 끝낼 대량 실행을 빨리 해치울 때는 여전히 쓸 만한 선택이다. 특히 계산 단위가 매우 단순하고, 중앙 큐나 컨테이너 계층을 새로 배우는 비용이 더 클 때는 직접 제어가 오히려 편할 수 있다.
+AWS Batch의 array job은 같은 잡 정의를 쓰는 잡 여러 개를 요청 한 번으로 제출한다. Array 크기는 2에서 10,000까지 정할 수 있고, 크기를 200으로 정하면 자식 잡(child job) 200개가 생긴다. 각 자식 잡은 환경 변수 `AWS_BATCH_JOB_ARRAY_INDEX`로 0부터 199까지 서로 다른 번호를 받는다 ([AWS 2026, Array jobs](https://docs.aws.amazon.com/batch/latest/userguide/array_jobs.html)). 번호를 seed로 바로 쓸 수도 있지만, manifest에서 번호에 맞는 행을 읽으면 샘플 목록이나 유전체 구간도 같은 스크립트로 처리할 수 있다. 그림 7-2에서 37번 자식 잡은 manifest의 38번째 행을 읽고 seed 1037로 라벨을 500번 섞는다. 번호는 0부터, 파일의 행은 1부터 세므로 하나 차이가 난다. 샤드가 10,000개를 넘으면 manifest와 array job을 함께 여러 개로 나누거나 한 샤드의 반복 횟수를 늘린다. 한 자식 잡이 실패해도 다른 자식 잡은 계속 실행되고, 모두 끝난 뒤 부모 잡이 `FAILED`로 표시된다. 결과를 합치는 잡은 `--depends-on jobId=<array job의 ID>`를 넣어 제출하면 모든 자식 잡이 성공한 뒤 시작한다. 자식 잡이 하나라도 끝내 실패하면 합치는 잡도 실행되지 않고 `FAILED`가 된다 ([AWS 2026, Job dependencies](https://docs.aws.amazon.com/batch/latest/userguide/job_dependencies.html)).
 
-하지만 규모가 수천 개 수준으로 커지면, 이 구조는 곧바로 `실패를 어떻게 다룰 것인가`의 문제가 된다. 어떤 인스턴스가 중간에 회수되었는지, 어떤 범위가 아직 끝나지 않았는지, 어디서부터 재실행해야 하는지, quota 때문에 실제로 몇 대가 떠 있는지, 서로 다른 인스턴스 타입이 섞여도 결과 수집 규칙이 유지되는지 같은 질문이 새로 생긴다. 즉 `Ansible + Spot` 구조도 가능하지만, 그만큼 오케스트레이션 부담을 사람이 더 많이 떠안는다.
+![그림 7-2. Permutation 100,000회를 샤드 200개로 나눈 array job](../assets/figures/ch07_fig02_array-job.png)
+
+**그림 7-2. Permutation 100,000회를 샤드 200개로 나눈 array job.** (a) Manifest의 한 행이 샤드 하나이고, 자식 잡은 자기 번호에 1을 더한 행을 읽는다. (b) 37번 자식 잡은 환자군과 대조군 라벨을 섞어 통계량을 구하는 일을 500번 되풀이한다. (c) 샤드마다 결과 파일 하나를 S3에 저장하고, 마지막 잡이 200개 파일을 모아 귀무분포를 만든 뒤 관측값과 비교한다. 막대의 높이는 통계량의 개수다. 행 번호와 열 이름은 설명을 위해 적었으며 파일에는 넣지 않는다. 샘플의 점수와 라벨은 가상의 예이고, 분포는 그 값으로 라벨을 100,000번 섞어 계산했다.
+
+아래의 첫 명령은 샤드 200개의 manifest를 만들어 S3에 올리고, 이어지는 `run_shard.sh`는 컨테이너 안에서 자식 잡마다 실행된다. 버킷 이름은 가상의 값이다. `permute.R`은 연구자가 만든 분석 코드이고, 표현형과 유전자 집합 점수 같은 입력 파일도 이 코드가 S3에서 읽는다고 가정한다. `BUCKET`과 `MANIFEST`는 잡을 제출할 때 정한다. 스크립트는 계산이 끝난 뒤 결과 파일을 한 번에 올린다. S3는 객체의 일부만 저장하지 않으므로 ([AWS 2026, PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html)) 파일이 있으면 업로드가 끝난 것이다. 업로드 도중 서버가 중단되면 파일이 보이지 않고, 다시 실행된 샤드가 처음부터 계산한다. Seed를 manifest에 적어 두었으므로 어느 서버에서 다시 실행해도 같은 라벨 순서로 계산한다. 스크립트가 `set -euo pipefail`로 시작하므로 분석 코드가 오류를 내면 업로드하지 않고 0이 아닌 종료 코드로 끝난다. Batch는 이 종료 코드를 보고 잡의 성공과 실패를 나눈다. 이미 끝난 샤드의 결과가 달라지도록 분석 코드나 입력을 바꾸었으면 스크립트의 `KEY`에 적은 결과 경로도 새로 정하고, 다음 절에서 빠진 샤드를 찾는 명령의 경로도 같은 값으로 바꾼다. 같은 경로를 쓰면 예전 결과가 있는 샤드를 건너뛰어 두 버전의 결과가 섞인다.
+
+```bash
+for i in $(seq 0 199); do
+  printf 'shard-%03d\t%d\t500\n' "$i" "$((1000 + i))"
+done > manifest.tsv
+aws s3 cp manifest.tsv s3://my-lab-bucket/perm/
+```
+
+```bash
+#!/bin/bash
+# run_shard.sh: manifest의 한 행을 읽어 샤드 하나를 계산한다
+set -euo pipefail
+
+aws s3 cp "s3://${BUCKET}/perm/${MANIFEST}" manifest.tsv
+
+# 번호는 0부터, 행은 1부터 센다. 번호가 없으면 첫 행을 읽는다
+# 열은 shard_id, seed, n_perm이다
+LINE=$((${AWS_BATCH_JOB_ARRAY_INDEX:-0} + 1))
+read -r SHARD SEED N_PERM <<< "$(sed -n "${LINE}p" manifest.tsv)"
+if [ -z "$SHARD" ]; then
+  echo "${MANIFEST}에 ${LINE}번째 행이 없다" >&2
+  exit 1
+fi
+KEY="perm/results/${SHARD}.tsv.gz"
+
+# 결과가 이미 있으면 다시 계산하지 않는다
+if aws s3api head-object --bucket "$BUCKET" --key "$KEY" > /dev/null 2>&1; then
+  echo "${SHARD}: 결과가 있어 건너뛴다"
+  exit 0
+fi
+
+Rscript permute.R --seed "$SEED" --n "$N_PERM" --out "${SHARD}.tsv.gz"
+aws s3 cp "${SHARD}.tsv.gz" "s3://${BUCKET}/${KEY}"
+```
 
 ---
 
-## 기술적으로 가능한가 - Spot vCPU quota와 Fleet quota
+## 재시도, timeout, 빠진 샤드의 재실행
 
-수천 개 Spot 인스턴스 launch가 가능한지 묻는다면, 공식 문서는 "가능하다"고 답한다. EC2 Fleet과 Spot Fleet 문서는 tens, hundreds, or thousands of EC2 instances를 한 번의 요청으로 시작할 수 있다고 설명하며, fleet당 target capacity 기본 quota는 10,000, 리전 전체 target capacity quota는 100,000으로 제시한다 ([AWS 2026, Quotas for EC2 Fleet and Spot Fleet](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/fleet-quotas.html)). 다만 기본 설정 계정에서는 수천 개 인스턴스를 곧바로 띄우지 못할 수 있다.
+샤드가 실패하는 원인은 여러 가지이고, 원인마다 할 일이 다르다. Spot 중단은 같은 샤드를 다른 서버에서 실행하면 해결되지만, 코드 오류나 잘못된 입력은 몇 번을 다시 실행해도 똑같이 실패한다. Batch의 재시도는 0이 아닌 종료 코드, EC2 인스턴스의 장애나 종료, AWS 내부 오류로 실패한 잡에 적용된다. 기본값은 한 번만 시도하는 것이고, 시도 횟수는 1에서 10까지 정할 수 있다. `evaluateOnExit`에 조건을 적으면 실패 원인에 따라 다시 실행할지 끝낼지를 정한다 ([AWS 2026, Automated job retries](https://docs.aws.amazon.com/batch/latest/userguide/job_retries.html)). 다음 설정은 서버가 중단되어 `statusReason`이 `Host EC2`로 시작하는 실패와 컨테이너를 시작하지 못한 실패만 다시 실행하고, 다른 실패는 바로 끝낸다. `attempts`는 첫 시도를 포함한 횟수다. 마지막의 `EXIT` 조건을 빼면 어느 조건에도 맞지 않는 실패까지 다시 실행된다. 재시도하는 잡은 대기열의 맨 앞에 놓인다 ([AWS 2026, Use Amazon EC2 Spot best practices for AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice6.html)). 애니메이션 7-1은 서버 한 대가 중단되었을 때 그 서버에서 계산하던 샤드만 다시 실행되는 과정을 보인다. 다른 서버의 샤드는 계속 계산되고, 이미 저장된 결과는 다시 계산되지 않는다.
 
-실제 병목은 대개 Spot vCPU quota와 capacity availability다. Spot quota는 vCPU 단위로 관리되며, 계정과 리전별로 적용된다 ([AWS 2026, Spot Instance quotas](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-spot-limits.html)). 예를 들어 기본 계정에서 Standard Spot 요청 quota가 매우 낮게 시작할 수 있으므로, 1,000개의 `c` 계열 인스턴스를 바로 띄우려 하면 quota에 먼저 막힐 수 있다 ([AWS 2026, Amazon EC2 instance type quotas](https://docs.aws.amazon.com/ec2/latest/instancetypes/ec2-instance-quotas.html)). 따라서 "기술적으로 가능하다"와 "내 계정에서 지금 바로 가능하다"는 서로 다른 문장이다. 대규모 병렬 실행을 준비할 때는 현재 Spot quota와 필요한 target capacity를 먼저 계산한다.
+```json
+{
+  "attempts": 5,
+  "evaluateOnExit": [
+    {"onStatusReason": "Host EC2*", "action": "RETRY"},
+    {"onStatusReason": "Task failed to start*", "action": "RETRY"},
+    {"onReason": "*", "action": "EXIT"}
+  ]
+}
+```
 
-또한 capacity는 즉시 확보되지 않을 때가 있다. Spot best practices 문서는 필요한 aggregate capacity가 언제나 즉시 주어지거나 계속 유지된다고 보장하지 않는다고 명시한다 ([AWS 2026, Best practices for Amazon EC2 Spot](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html)). 따라서 짧은 독립 작업이 Spot과 잘 맞는다고 해서, 원하는 시점에 원하는 수만큼 인스턴스를 한 번에 확보할 수 있다고 가정하면 안 된다. 그래서 다중 인스턴스 타입, 다중 가용 영역, 유연한 shard 설계가 필요하다.
+<iframe src="../assets/animations/ch07-spot-rerun.html" title="Spot 서버 한 대가 중단된 뒤 끝나지 않은 샤드만 다시 실행되는 과정" loading="lazy" style="display:block;width:100%;height:466px;margin:1.5em 0 1em;border:0">
 
-**표 7-2. 대규모 Spot 병렬에서 먼저 확인할 항목.**
+![Spot 서버 한 대가 중단된 뒤 끝나지 않은 샤드만 다시 실행되는 과정](../assets/animations/ch07-spot-rerun.png)
 
-| 항목 | 왜 중요한가 | 대표 확인 포인트 |
+</iframe>
+
+**애니메이션 7-1. Spot 중단 뒤 끝나지 않은 샤드의 재실행.** 서버 네 대가 샤드를 두 개씩 계산한다. 서버 한 대가 중단 알림을 받고 2분 뒤 종료되면, 계산하던 샤드 두 개는 대기열의 맨 앞으로 돌아가 새 서버에서 처음부터 다시 계산된다. 중단 전후의 몇 분은 다른 구간보다 느리게 재생하며, 계산이 끝난 뒤 서버가 줄어드는 과정은 그리지 않았다. 서버와 샤드의 수, 계산 시간은 가상의 예다.
+
+무한 반복에 빠진 프로세스는 실패로 끝나지 않으므로 재시도로 처리할 수 없다. Batch에는 기본 timeout이 없어서 따로 정하지 않으면 컨테이너가 끝날 때까지 서버 비용이 계속 나간다. `attemptDurationSeconds`에 60초 이상의 값을 적으면 한 번의 시도가 그 시간을 넘을 때 Batch가 잡을 종료한다. 먼저 종료를 요청하는 `SIGTERM` 신호를 보내고, 30초 뒤에도 컨테이너가 실행 중이면 `SIGKILL`로 강제 종료한다. Timeout으로 종료된 잡은 재시도하지 않는다. 다른 이유로 실패해 재시도할 때는 시간을 처음부터 다시 잰다 ([AWS 2026, Job timeouts](https://docs.aws.amazon.com/batch/latest/userguide/job_timeouts.html)). 17분짜리 샤드라면 두 배가 넘는 40분, 2,400초가 알맞다. 너무 짧게 정하면 느린 인스턴스 타입에서 정상으로 계산하던 샤드까지 강제로 종료된다. 그림 7-3은 이 설정에서 네 샤드가 끝나는 과정이고, 표 7-3은 원인마다 할 일을 정리한 것이다. 위의 JSON을 `retry.json`으로 저장하고 다음과 같이 제출한다. 잡 대기열, 잡 정의, 컴퓨팅 환경의 역할과 거기에 적을 값은 6장에서 설명한다.
+
+```bash
+aws batch submit-job \
+  --job-name perm-100k \
+  --job-queue spot-queue \
+  --job-definition perm-shard:1 \
+  --array-properties size=200 \
+  --retry-strategy file://retry.json \
+  --timeout attemptDurationSeconds=2400 \
+  --container-overrides 'environment=[{name=BUCKET,value=my-lab-bucket},{name=MANIFEST,value=manifest.tsv}]'
+```
+
+![그림 7-3. 실패 원인에 따른 재시도와 종료](../assets/figures/ch07_fig03_retry-timeout.png)
+
+**그림 7-3. 실패 원인에 따른 재시도와 종료.** 가로 방향은 첫 시도를 시작한 뒤의 시간이고, 빨간 막대는 시도가 중단되거나 실패한 때다. 샤드 012는 한 번에 끝난다. 샤드 037은 7분에 중단 알림을 받고 9분에 멈춘 뒤, 3분을 기다려 다른 서버에서 처음부터 다시 계산한다. 샤드 081은 분석 코드가 종료 코드 1을 내어 재시도하지 않는다. 샤드 144는 반복에 빠져 40분 timeout에서 끝나고 재시도하지 않는다. 앞의 두 샤드만 S3에 결과 파일이 있다. 샤드 번호와 시각은 가상의 예다.
+
+**표 7-3. 샤드가 실패하는 원인과 처리 방법.**
+
+| 원인 | Batch의 처리 | 연구자가 할 일 |
 |---|---|---|
-| Spot vCPU quota | 계정이 허용하는 총 Spot 규모를 결정함 | 필요한 인스턴스 총 vCPU 수가 현재 quota 안에 들어오는가 |
-| Fleet target capacity quota | 한 fleet과 리전 전체에서 요청 가능한 규모를 제한함 | fleet당 10,000, 리전 전체 100,000 기본 quota 확인 |
-| 가용 용량 | 실제로 어느 타입·AZ에서 Spot이 확보되는지 좌우함 | 여러 인스턴스 타입과 여러 AZ를 열어 두었는가 |
-| 작업 단위 길이 | interruption에 대한 내성을 결정함 | 실패 시 다시 돌릴 shard가 충분히 짧은가 |
+| Spot 중단 | `Host EC2*` 조건에 맞아 자동으로 재시도 | 재시도 횟수를 모두 쓴 샤드만 다시 제출 |
+| 컨테이너를 시작하지 못한 오류 | `Task failed to start*` 조건에 맞아 자동으로 재시도 | 되풀이되면 이미지 주소와 IAM Role을 확인 |
+| 코드 오류, 잘못된 입력 | `EXIT` 조건에 맞아 바로 `FAILED` | CloudWatch Logs에서 오류를 읽고 고친 뒤 다시 제출. 이미 끝난 샤드의 결과도 달라지면 결과 경로를 새로 정하고 전체를 다시 계산 |
+| 끝나지 않는 계산 | Timeout에서 종료하고 재시도하지 않음 | 입력과 코드를 확인하고 필요하면 샤드를 더 작게 나눔 |
+| 결과 파일 누락 | 처리하지 않음 | Manifest와 S3의 결과 목록을 비교 |
+
+Batch의 상태와 별도로 결과 파일의 목록도 확인한다. Batch는 `SUCCEEDED`와 `FAILED` 잡의 상태를 적어도 7일 동안 보관한다 ([AWS 2026, Job states](https://docs.aws.amazon.com/batch/latest/userguide/job_states.html)). S3의 manifest와 결과 파일은 지우기 전까지 그대로 있으므로 몇 달 뒤에도 어느 샤드가 끝났는지 알 수 있다. 아래의 명령은 결과 파일의 목록을 manifest와 비교해 결과가 없는 샤드의 행만 골라 새 manifest를 만든다. 행이 12개이면 `MANIFEST` 값을 새 파일로 바꾸고 array 크기를 12로 정해 다시 제출한다. Array 크기는 2 이상이어야 하므로 샤드가 하나만 빠졌으면 `--array-properties`를 빼고 일반 잡으로 제출한다. 이때는 번호가 없으므로 `run_shard.sh`가 manifest의 첫 행을 읽는다. 빠진 샤드를 모두 계산한 뒤 결과를 합치는 잡을 다시 제출한다.
+
+```bash
+aws s3 cp s3://my-lab-bucket/perm/manifest.tsv .
+
+# S3에 결과가 있는 샤드의 이름
+aws s3 ls s3://my-lab-bucket/perm/results/ \
+  | awk '{print $4}' | sed 's/\.tsv\.gz$//' > done.txt
+
+# 결과가 없는 샤드의 행만 고른다
+awk 'FILENAME == "done.txt" {done[$1]; next} !($1 in done)' \
+  done.txt manifest.tsv > manifest-rerun.tsv
+
+wc -l < manifest-rerun.tsv
+aws s3 cp manifest-rerun.tsv s3://my-lab-bucket/perm/
+```
 
 ---
 
-## 왜 요즘은 Batch나 Fleet가 더 자연스러운가
+## Batch, EC2 Fleet, Ansible의 선택 기준
 
-운영의 무게중심이 이미 인스턴스 생성보다 상위 계층으로 옮겨 갔으므로, 오늘날에는 `Ansible + 개별 Spot request`보다 `AWS Batch 또는 EC2 Fleet`가 더 자연스러운 첫 선택지다. AWS 자체도 `RequestSpotInstances` API를 legacy API로 보고 강하게 권장하지 않는다 ([AWS 2026, RequestSpotInstances](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_RequestSpotInstances.html)). 대신 Spot best practices는 EC2 Fleet, Auto Scaling, 통합 서비스, price-capacity-optimized 전략 같은 더 현대적인 요청 계층을 권한다 ([AWS 2026, Best practices for Amazon EC2 Spot](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html)). 즉 Spot은 interruption-aware orchestration 계층과 함께 쓴다.
+Ansible로 Spot 인스턴스를 수백 대 만들고 서버마다 반복 범위를 나누어 주는 방법도 쓸 수 있다. 팀이 SSH와 Linux 운영에 익숙하고 계산을 한 번만 하면 된다면, 컨테이너와 대기열을 새로 배우는 것보다 빨리 끝낼 수 있다. 그러나 서버가 중단되면 playbook을 실행한 사람이 어느 범위가 끝나지 않았는지 찾아 다시 나누어야 한다. Quota 때문에 실제로 몇 대가 떴는지, 인스턴스 타입이 섞여도 결과가 같은 이름으로 모이는지도 직접 확인해야 한다. Ansible에서 EC2를 만드는 `ec2_instance` 모듈은 Spot 인스턴스 생성을 지원하지 않고 `ec2_spot_instance` 모듈을 쓰도록 안내한다 ([Ansible 2026, amazon.aws.ec2_instance module](https://docs.ansible.com/ansible/latest/collections/amazon/aws/ec2_instance_module.html); [Ansible 2026, amazon.aws.ec2_spot_instance module](https://docs.ansible.com/ansible/latest/collections/amazon/aws/ec2_spot_instance_module.html)). `ec2_spot_instance` 모듈은 `RequestSpotInstances` API를 호출한다 ([Ansible 2026, ec2_spot_instance.py](https://github.com/ansible-collections/amazon.aws/blob/main/plugins/modules/ec2_spot_instance.py)). AWS는 이 API를 더 투자할 계획이 없는 legacy API로 분류하고 쓰지 않도록 강하게 권한다 ([AWS 2026, RequestSpotInstances](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_RequestSpotInstances.html)). 그래서 한 번만 실행할 계산도 Spot 인스턴스는 뒤에서 설명할 EC2 Fleet의 `instant` 유형으로 시작하고, 서버 설정과 반복 범위의 배분만 Ansible로 한다. 여러 번 되풀이할 분석에서는 Ansible로 AMI, 공통 패키지, 진단 스크립트를 준비하고, 서버를 늘리는 일은 Batch나 EC2 Fleet에 맡긴다. 샤드를 서버에 나누는 일은 Batch가 맡고, EC2 Fleet을 쓰면 연구실의 스케줄러가 맡는다. Ansible의 playbook은 6장에서 설명한다.
 
-EC2 Fleet는 직접 제어를 유지하면서도 다중 인스턴스 타입과 다중 서브넷, 다중 용량 풀을 하나의 요청으로 관리하게 해 준다. 자체 스케줄러를 가지고 있거나, 컨테이너보다 인스턴스 수준 제어를 더 중요하게 여기는 팀에게는 매우 유용하다. 반면 AWS Batch는 그 위에 잡 큐, array job, retry, timeout, 로그, Spot-backed compute environment를 더해 주므로, 많은 연구실에게 더 높은 수준의 기본값이 된다. 쉽게 말해 Fleet는 `capacity orchestration`을, Batch는 `job orchestration`을 맡는다. 실제 관심사가 "몇 대의 서버"보다 "몇 개의 반복 계산"에 있을 때는 후자가 더 자연스럽다.
+EC2 Fleet은 인스턴스를 관리하고 Batch는 잡을 관리한다. Fleet은 콘솔에서 만들 수 없고 명령줄에서 요청한다. 요청에는 AMI와 보안 그룹 같은 시작 설정을 저장한 launch template, 필요한 용량, 허용할 인스턴스 타입, 서브넷을 적는다. 요청 유형이 `maintain`이면 중단된 Spot 인스턴스를 자동으로 보충하고, `request`와 `instant`는 용량을 한 번만 요청한다 ([AWS 2026, EC2 Fleet and Spot Fleet request types](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-fleet-request-type.html)). 새 인스턴스가 어느 샤드를 계산할지는 정해 주지 않으므로 연구실이 스케줄러를 따로 운영해야 한다. 콘솔에서 만들 수 있는 Spot Fleet은 `RequestSpotInstances`처럼 legacy API를 쓰므로 새로 시작할 때는 EC2 Fleet이나, 인스턴스 수를 정한 범위에서 유지하는 Auto Scaling group을 쓴다 ([AWS 2026, Which is the best fleet method to use?](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/which-fleet-method-to-use.html)). Batch는 잡 대기열, array job, 재시도, timeout, 로그를 제공하고 대기열에 쌓인 잡에 맞추어 인스턴스를 늘린다. Spot을 쓰는 컴퓨팅 환경에서는 할당 전략을 `SPOT_PRICE_CAPACITY_OPTIMIZED`로 정한다. 중단될 가능성이 낮은 pool 가운데 값이 싼 것을 고르는 전략이며, AWS는 대부분의 경우 `SPOT_CAPACITY_OPTIMIZED`보다 이 전략을 권한다. 할당 전략을 적지 않으면 `BEST_FIT`이 쓰인다 ([AWS 2026, Instance type allocation strategies for AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/allocation-strategies.html)). EC2 Fleet에서 같은 역할을 하는 전략은 `price-capacity-optimized`이며, 기본값이 `lowest-price`이므로 직접 바꾸어야 한다 ([AWS 2026, Best practices for Amazon EC2 Spot](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html)).
 
-또한 Batch는 인스턴스 다양화와 Spot 전략을 서비스 수준에서 흡수하기 쉽다. AWS Batch 문서는 Spot 기반 컴퓨트 환경에서 `SPOT_CAPACITY_OPTIMIZED` 전략과 다양한 인스턴스 타입 허용을 권장한다 ([AWS 2026, Use Amazon EC2 Spot best practices for AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice6.html)). 이 조합은 연구자가 직접 용량 풀을 손으로 고르는 부담을 줄여 준다. Batch나 Fleet를 쓰면 사람 손으로 처리해야 할 실패 복구와 capacity 분산을 더 구조적으로 다룰 수 있다.
+표 7-4는 상황에 따라 먼저 검토할 구성이다. 되풀이하는 분석에 Batch를 권하는 까닭은 대기열과 재시도 설정을 한 번 만들어 두면 다음 분석에서는 manifest, 이미지, 결과 경로만 바꾸면 되기 때문이다. 이 장의 permutation test라면 Spot을 쓰는 컴퓨팅 환경과 잡 대기열을 먼저 만든다. 컨테이너 이미지에는 AWS CLI, R, `run_shard.sh`, `permute.R`을 넣는다. 잡 정의에는 이 이미지와 S3 버킷을 읽고 쓸 IAM Role을 적는다. 어느 구성을 고르든 manifest와 결과 파일은 S3에 저장한다. 그러면 Ansible로 시작한 분석을 나중에 Batch로 옮겨도 이미 끝난 샤드를 다시 계산하지 않는다. 처음 실행할 때는 array 크기를 2로 정해 샤드 두 개만 제출하고, 결과 파일과 로그, 실제 계산 시간을 확인한 뒤 200개를 제출한다.
 
----
+**표 7-4. 상황에 따른 대규모 병렬 작업의 구성.**
 
-## Array job, shard, retry, timeout으로 짧은 작업 설계하기
-
-짧은 독립 작업을 현대적으로 설계할 때는 shard를 기본 단위로 삼는다. 예를 들어 100,000회 permutation을 돌린다면 100회나 500회씩 묶어 child job 하나가 일정 범위를 책임지도록 설계한다. 같은 원리가 bootstrap 1,000회, 시뮬레이션 seed 10,000개, 파라미터 조합 5,000개, 샘플 shard 2,000개에도 그대로 적용된다. 이렇게 묶으면 스케줄링 오버헤드를 줄이고, Spot interruption이 나더라도 실패한 범위만 다시 실행할 수 있다. AWS Batch array job은 바로 이런 구조에 적합하며, array size는 2에서 10,000까지 가능하다 ([AWS 2026, Array jobs](https://docs.aws.amazon.com/batch/latest/userguide/array_jobs.html)). 각 child job은 `AWS_BATCH_JOB_ARRAY_INDEX`를 사용해 서로 다른 random seed, iteration range, 파라미터 인덱스, shard ID를 받도록 구성할 수 있다.
-
-10-20분짜리 작업은 Batch에 잘 맞는 길이다. AWS Batch 문서는 수 초짜리 짧은 작업은 스케줄러 오버헤드가 더 클 수 있으니 필요하면 binpack해서 3-5분 이상이 되도록 권장한다 ([AWS 2026, When to use AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/bestpractice1.html)). 즉 10-20분은 scheduler overhead와 interruption recovery 사이의 균형이 좋은 편이다. 반대로 각 반복이 너무 짧다면, 여러 개를 한 child job 안에서 루프 돌게 묶는 설계가 더 현실적이다.
-
-retry와 timeout은 따로 설계한다. Batch의 timeout은 잡이 너무 오래 걸릴 때 강제로 종료하기 위한 장치이고, `attemptDurationSeconds`는 각 시도에 적용된다. 공식 문서는 timeout으로 종료된 작업은 자동 retry되지 않으며, 자체 실패한 작업만 retry 정책에 따라 다시 시도될 수 있다고 설명한다 ([AWS 2026, Job timeouts](https://docs.aws.amazon.com/batch/latest/userguide/job_timeouts.html)). 따라서 설계 단계에서는 "실패"와 "멈춤"을 따로 다룬다. stuck process를 막기 위해  timeout을 걸고, Spot interruption이나 일시적 실패는 재시도 정책으로 흡수하며, 이미 완료한 shard는 S3 manifest로 체크하는 식의 분리가 필요하다.
-
-**표 7-3. 짧은 독립 작업 shard 설계의 실전 원칙.**
-
-| 설계 항목 | 권장 방향 | 이유 |
+| 상황 | 먼저 검토할 구성 | 연구실이 직접 할 일 |
 |---|---|---|
-| child job 길이 | 대개 수 분 이상, 필요하면 10-20분 수준 | scheduler overhead를 줄이고 interruption recovery 단위를 적절히 유지 |
-| 상태 저장 | S3 manifest, 로그, 결과 파일에 남김 | 인스턴스 손실 시에도 진행 상태를 복원 가능 |
-| 실패 처리 | retry와 timeout을 분리 | stuck process와 일시적 실패는 성격이 다름 |
-| 작업 분배 | array index 기반 seed/range/param 분배 | 재실행 범위 제한 가능 |
-
----
-
-## Ansible은 어디에 여전히 쓰이는가 - provisioning과 bootstrap
-
-오늘날에도 Ansible은 VPC, IAM, launch template, AMI bootstrap, 공통 패키지 설치, 진단 스크립트 배포 같은 provisioning 작업에 쓰인다. 즉 `서버 환경을 준비하는 문제`에서는 Ansible이 매우 유용하고, `수천 개의 짧은 잡을 장애 복구와 함께 운영하는 문제`에서는 Batch나 Fleet가 더 적합한 경우가 많다.
-
-이 구분은 Ansible 공식 문서에도 어느 정도 드러난다. `amazon.aws.ec2_instance` 모듈은 EC2 인스턴스 생성과 관리를 지원하지만 Spot instance 생성 자체는 지원하지 않고, 이를 위해 별도의 `amazon.aws.ec2_spot_instance` 모듈을 사용하도록 안내한다 (Ansible Community Documentation 2026a; 2026b). 현대적인 Ansible workflow에서도 Spot은 AWS 계층에 맡긴다. 즉 Ansible은 준비와 부트스트랩에, Fleet/Batch는 실제 확장과 운영에 쓰는 역할 분리가 자연스럽다.
-
-소규모 연구실의 일회성 대량 실행이라면, 여전히 `Ansible + Spot` 조합이 가장 빠른 해법일 수 있다. 다만 이 판단은 일회성 실행에만 해당한다. 반복적으로 돌아오는 대형 실행, 장기간 유지할 재현 가능한 운영, 여러 사람이 함께 쓰는 큐 환경에서는 상위 오케스트레이션 계층의 가치가 훨씬 커진다.
-
----
-
-## 추천 아키텍처 - 2026년 기준 실전 선택표
-
-2026년 기준으로 가장 현실적인 구조는 세 층으로 정리할 수 있다. 첫째, `Ansible = provisioning과 bootstrap`. 둘째, `AWS Batch 또는 EC2 Fleet = 실제 확장과 interruption-aware orchestration`. 셋째, `S3 + manifest + logs = durable state와 observability`. 이 세 층을 분리하면 인프라 준비와 실행 제어와 상태 보존이 뒤섞이지 않는다. 대규모 병렬 작업 운영에서는 `중단되어도 이어서 갈 수 있는 계산 구조`를 만든다.
-
-가장 일반적인 권장안은 `AWS Batch array jobs + Spot-backed managed compute environment`다. 이 조합은 반복적이고 재현 가능한 대규모 운영에 잘 맞고, child job 단위 재시도와 timeout, 로그 추적을 서비스 수준에서 다루기 쉽다. 자체 스케줄러를 유지하면서 인스턴스 수준 제어를 더 세밀하게 하고 싶다면 `EC2 Fleet/Spot Fleet + 자체 오케스트레이션`이 맞을 수 있다. 반면 학습 비용을 최소화하고 빠르게 한 번 돌려야 하는 연구라면 `Ansible + Spot`도 여전히 실용적이다. 가능한 선택과 권장하는 선택은 다르다.
-
-**표 7-4. 2026년 기준 대규모 병렬 작업 운영 선택표.**
-
-| 상황 | 가장 자연스러운 선택 | 이유 |
-|---|---|---|
-| 일회성 대량 실행, 팀 규모 작음 | Ansible + Spot | 빠르게 환경을 맞추고 직접 제어하기 쉬움 |
-| 반복적이고 재현 가능한 대규모 운영 | AWS Batch array jobs + Spot-backed compute environment | queue, retry, timeout, scaling을 구조적으로 관리 가능 |
-| 자체 scheduler 유지, 세밀한 capacity 제어 필요 | EC2 Fleet/Spot Fleet | 인스턴스 수준 제어와 capacity orchestration에 유리 |
-
-영어로 한 문장 요약하면 이렇다. `Ansible can still provision and coordinate Spot-based infrastructure, but for launching and managing thousands of short-lived independent jobs — whether permutation, bootstrap, simulation, parametric sweep, or cohort shard analysis — AWS Batch or EC2 Fleet provides a more scalable and interruption-aware orchestration layer.` 여기서 배울 것은 어떤 계층이 어떤 운영 부담을 흡수하는지를 구분하는 감각이다. 그래야 같은 원리를 permutation뿐 아니라 bootstrap, simulation, parametric sweep, cohort shard 분석까지 일관되게 확장할 수 있다.
+| 되풀이하는 대규모 분석, 여러 사람이 함께 쓰는 대기열 | AWS Batch array job과 Spot 컴퓨팅 환경 | 컨테이너 이미지, IAM Role, manifest, 재시도와 timeout 설정 |
+| 자체 스케줄러를 운영하고 인스턴스를 세밀하게 제어 | EC2 Fleet | 작업 배분, 재시도, 로그 수집 |
+| 한 번만 실행하는 계산, SSH와 Ansible에 익숙한 작은 팀 | EC2 Fleet의 `instant` 유형으로 시작한 Spot 인스턴스와 Ansible | 범위 배분, 중단된 서버의 확인과 재실행, 인스턴스 종료 |
