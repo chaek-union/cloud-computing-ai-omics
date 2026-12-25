@@ -6,16 +6,16 @@
 <title>대기열의 길이에 따라 늘고 줄어드는 인스턴스</title>
 </head>
 <body>
-<noscript><img src="ch07-batch-queue-scaling.png" alt="잡 40개를 받아 인스턴스가 네 대까지 늘었다가 모두 종료되는 AWS Batch의 컴퓨팅 환경" style="width:100%"></noscript>
+<noscript><img src="ch07-batch-queue-scaling.png" alt="작업 40개를 받아 인스턴스가 네 대까지 늘었다가 모두 종료되는 AWS Batch의 컴퓨팅 환경" style="width:100%"></noscript>
 <script src="player.js"></script>
 <script>
 /*
  * 7장. AWS Batch의 대기열과 컴퓨팅 환경.
  *
- * vCPU 1개를 쓰는 잡 40개가 대기열에 들어온다. 인스턴스가 한 대씩 늘어 최대 16 vCPU(네 대)에서 멈추고,
- * 나머지 잡은 vCPU가 빌 때마다 하나씩 들어간다. 대기열이 비고 잡이 모두 끝난 인스턴스부터 종료된다.
- * 아래 그래프는 기다리는 잡의 수와 켜진 인스턴스의 vCPU 수다. 노란색은 방금 시작한 잡이다.
- * 잡마다 시작과 끝 시각을 먼저 계산해 두고, 그 표에서 시각에 맞는 그림을 그린다.
+ * vCPU 1개를 쓰는 작업 40개가 대기열에 들어온다. 인스턴스가 한 대씩 늘어 최대 16 vCPU(네 대)에서 멈추고,
+ * 나머지 작업은 vCPU가 빌 때마다 하나씩 들어간다. 대기열이 비고 작업이 모두 끝난 인스턴스부터 종료된다.
+ * 아래 그래프는 기다리는 작업의 수와 켜진 인스턴스의 vCPU 수다. 노란색은 방금 시작한 작업이다.
+ * 작업마다 시작과 끝 시각을 먼저 계산해 두고, 그 표에서 시각에 맞는 그림을 그린다.
  */
 (() => {
   const { clamp, mix, phase, seeded } = motion
@@ -35,7 +35,7 @@
   const arrive = (i) => SUBMIT + 0.035 * i
   const BOOT = [3.2, 4.6, 6, 7.4] // 인스턴스가 켜지는 시각
 
-  // 잡마다 { slot, from, to }, 인스턴스마다 종료 시각
+  // 작업마다 { slot, from, to }, 인스턴스마다 종료 시각
   const plan = (() => {
     const random = seeded(6)
     const free = Array.from({ length: MAX }, (_, s) => BOOT[Math.floor(s / CORES)] + 0.7 + 0.12 * (s % CORES))
@@ -113,7 +113,7 @@
     const [qx, qy, qw, qh] = P.queue
     const [ex, ey, ew, eh] = P.env
     box(pen, qx, qy, qw, qh, 8, '#f8fafa', rgba(INK, 0.28))
-    text(pen, qx + 10, qy + 21, '잡 대기열', 1, { size: 13, weight: 600 })
+    text(pen, qx + 10, qy + 21, '작업 대기열', 1, { size: 13, weight: 600 })
     text(pen, qx + qw - 10, qy + 21, `RUNNABLE ${waiting(time)}개`, 1, { size: 12, align: 'right' })
     for (let i = 0; i < JOBS; i++) box(pen, ...queueAt(i), P.cw, P.ch, 4, null, rgba(INK, 0.16), [3, 3])
     box(pen, ex, ey, ew, eh, 8, '#f8fafa', rgba(INK, 0.28))
@@ -124,7 +124,7 @@
       box(pen, x, y, w, h, 6, null, rgba(INK, 0.3), [4, 4])
       const over = phase(time, plan.off[k] + 0.3, plan.off[k] + 0.8)
       text(pen, x + w / 2, y + h / 2 - 5, `EC2 인스턴스 ${k + 1} 종료`, over, { size: 12, weight: 600, align: 'center' })
-      text(pen, x + w / 2, y + h / 2 + 14, `잡 ${count[k]}개 실행`, over, { size: 12, align: 'center' })
+      text(pen, x + w / 2, y + h / 2 + 14, `작업 ${count[k]}개 실행`, over, { size: 12, align: 'center' })
       if (on <= 0) return
       pen.save()
       pen.globalAlpha = on
@@ -139,7 +139,7 @@
   }
 
   function jobs(pen, time) {
-    // 옮겨 가는 잡을 맨 위에 그린다.
+    // 옮겨 가는 작업을 맨 위에 그린다.
     const flying = (j) => time >= j.from - FLY && time < j.from
     const order = plan.jobs.map((j, i) => [j, i]).sort((a, b) => flying(a[0]) - flying(b[0]))
     order.forEach(([j, i]) => {
@@ -162,7 +162,7 @@
         box(pen, x + 5, y + h - 8, w - 10, 4, 2, rgba(INK, 0.14))
         box(pen, x + 5, y + h - 8, Math.max(4, (w - 10) * done), 4, 2, rgba(JOB, 1))
       }
-      text(pen, x + w / 2, y + mix(h / 2 + 4, h / 2 + 1, fly), fly > 0.6 ? `잡 ${i}` : `${i}`, 1, { size: 11.5, align: 'center' })
+      text(pen, x + w / 2, y + mix(h / 2 + 4, h / 2 + 1, fly), fly > 0.6 ? `작업 ${i}` : `${i}`, 1, { size: 11.5, align: 'center' })
       pen.restore()
     })
   }
@@ -192,21 +192,27 @@
     }
     line(waiting, BLUE, [])
     line(vcpus, JOB, [7, 3])
-    const key = (kx, color, dash, label) => {
+    const key = (kx, ky, color, dash, label) => {
       pen.strokeStyle = rgba(color, 1)
       pen.lineWidth = 2.4
       pen.setLineDash(dash)
       pen.beginPath()
-      pen.moveTo(kx, y - 15)
-      pen.lineTo(kx + 24, y - 15)
+      pen.moveTo(kx, ky - 4)
+      pen.lineTo(kx + 22, ky - 4)
       pen.stroke()
       pen.setLineDash([])
-      text(pen, kx + 30, y - 11, label, 1, { size: 12 })
+      text(pen, kx + 28, ky, label, 1, { size: P.narrow ? 11.5 : 12 })
     }
-    key(x, BLUE, [], '기다리는 잡(개)')
-    key(x + (P.narrow ? 116 : 150), JOB, [7, 3], '켜진 vCPU(개)')
+    if (P.narrow) {
+      key(x - 16, y - 24, BLUE, [], '기다리는 작업(개)')
+      key(x + 114, y - 24, JOB, [7, 3], '켜진 vCPU(개)')
+      text(pen, x + w, y - 8, `끝난 작업 ${finished(time)} / ${JOBS}`, 1, { size: 11.5, align: 'right' })
+    } else {
+      key(x, y - 11, BLUE, [], '기다리는 작업(개)')
+      key(x + 158, y - 11, JOB, [7, 3], '켜진 vCPU(개)')
+      text(pen, x + w, y - 11, `끝난 작업 ${finished(time)} / ${JOBS}`, 1, { size: 12, align: 'right' })
+    }
     text(pen, x + w, y + h + 18, '시간', 1, { size: 12, align: 'right' })
-    text(pen, x + w, y - 11, `끝난 잡 ${finished(time)} / ${JOBS}`, 1, { size: 12, align: 'right' })
   }
 
   const drained = plan.jobs[JOBS - 1].from
@@ -222,13 +228,13 @@
       chart(pen, time)
     },
     caption(time) {
-      if (time < BOOT[0]) return 'vCPU를 1개씩 쓰는 잡 40개를 제출한다. 켜진 인스턴스가 없어 모두 대기열에서 기다린다.'
-      if (time < BOOT[3] + 0.6) return '기다리는 잡이 있으므로 Batch가 인스턴스를 늘린다. 인스턴스 한 대에서 잡 네 개가 함께 실행된다.'
-      if (time < drained) return '최댓값인 16 vCPU에 이르면 인스턴스가 더 늘지 않는다. 잡 하나가 끝날 때마다 다음 잡이 그 vCPU를 쓴다.'
-      if (time < Math.max(...plan.off)) return '대기열이 비었다. 실행 중인 잡이 모두 끝난 인스턴스부터 종료된다.'
-      return '잡 40개가 모두 끝나고 켜진 vCPU는 0개가 되었다. 동시에 켜진 vCPU는 16개를 넘지 않았다.'
+      if (time < BOOT[0]) return 'vCPU를 1개씩 쓰는 작업 40개를 제출한다. 켜진 인스턴스가 없어 모두 대기열에서 기다린다.'
+      if (time < BOOT[3] + 0.6) return '기다리는 작업이 있으므로 Batch가 인스턴스를 늘린다. 인스턴스 한 대에서 작업 네 개가 함께 실행된다.'
+      if (time < drained) return '최댓값인 16 vCPU에 이르면 인스턴스가 더 늘지 않는다. 작업 하나가 끝날 때마다 다음 작업이 그 vCPU를 쓴다.'
+      if (time < Math.max(...plan.off)) return '대기열이 비었다. 실행 중인 작업이 모두 끝난 인스턴스부터 종료된다.'
+      return '작업 40개가 모두 끝나고 켜진 vCPU는 0개가 되었다. 동시에 켜진 vCPU는 16개를 넘지 않았다.'
     },
-    alt: () => 'AWS Batch에 잡 40개를 제출하는 애니메이션. 인스턴스가 네 대까지 늘어난 뒤 나머지 잡은 대기열에서 기다리다가 vCPU가 빌 때 실행되고, 대기열이 비면 인스턴스가 차례로 종료된다. 아래 그래프에 기다리는 잡의 수와 켜진 vCPU의 수를 그렸다.',
+    alt: () => 'AWS Batch에 작업 40개를 제출하는 애니메이션. 인스턴스가 네 대까지 늘어난 뒤 나머지 작업은 대기열에서 기다리다가 vCPU가 빌 때 실행되고, 대기열이 비면 인스턴스가 차례로 종료된다. 아래 그래프에 기다리는 작업의 수와 켜진 vCPU의 수를 그렸다.',
   })
 })()
 </script>

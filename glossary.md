@@ -10,19 +10,35 @@
 |---|---|
 | Region | AWS가 데이터센터를 운영하는 지리적 영역. 데이터와 계산을 같은 리전에 두면 전송 비용과 지연이 작다. |
 | Availability Zone (AZ) | 한 리전 안에서 전력, 네트워크가 분리된 데이터센터 묶음. |
-| EC2 (Elastic Compute Cloud) | 원하는 크기의 가상 서버를 필요할 때 켜는 계산 서비스. |
-| vCPU | 인스턴스가 제공하는 가상 CPU. 인스턴스 크기와 계정 한도를 세는 단위다. |
-| Instance store | 인스턴스가 있는 서버에 달린 로컬 디스크. 인스턴스를 중지하거나 종료하면 데이터가 없어진다. |
 | S3 (Simple Storage Service) | 데이터를 객체(object)로 저장하고 키로 찾는 저장 서비스. 객체는 버킷에 담는다. |
+| Multipart upload | 큰 파일을 여러 조각(part)으로 나누어 병렬로 S3에 올리는 방식. 업로드가 끝나지 않으면 올라간 조각에 보관료가 계속 붙는다. |
+| S3 Versioning | S3 버킷에서 같은 키의 객체를 덮어쓰거나 삭제해도 이전 버전을 보존하는 기능. 기본은 꺼져 있고 이전 버전에도 저장 요금이 붙는다. |
+| S3 Block Public Access | 버킷 정책이나 설정 실수로 S3 버킷이 인터넷에 공개되는 것을 막는 계정, 버킷 단위 차단 설정. |
+| EC2 (Elastic Compute Cloud) | 원하는 크기의 가상 서버를 필요할 때 켜는 계산 서비스. |
+| Hypervisor | 물리 서버 한 대의 CPU, 메모리, 네트워크를 격리된 여러 가상 서버(인스턴스)로 나누어 실행하는 가상화 계층. AWS EC2는 Nitro 시스템을 쓴다. |
+| AMI (Amazon Machine Image) | EC2 인스턴스를 시작할 때 쓰는 운영체제와 기본 소프트웨어 이미지. |
+| vCPU | 인스턴스가 제공하는 가상 CPU. 인스턴스 크기와 계정 한도를 세는 단위다. |
+| Security Group (보안 그룹) | EC2 인스턴스로 들어오는(인바운드) 트래픽과 나가는(아웃바운드) 트래픽을 포트와 IP 기준으로 제어하는 가상 방화벽. |
 | EBS (Elastic Block Store) | EC2 인스턴스에 연결해 디스크처럼 쓰는 블록 스토리지. 운영체제와 작업 파일을 둔다. |
+| EBS Snapshot | 특정 시점의 EBS 볼륨 상태를 S3에 증분 백업으로 저장한 사본. 다른 AZ나 리전으로 볼륨을 옮길 때도 쓴다. |
+| IOPS | 저장 장치가 1초에 처리하는 읽기, 쓰기 입출력 횟수. 작은 파일을 많이 읽고 쓰는 작업의 속도를 좌우한다. |
+| 처리량 (Throughput) | 저장 장치가 1초에 전송하는 데이터 크기(MiB/s). 대용량 FASTQ나 BAM을 순차로 읽고 쓰는 속도를 좌우한다. |
+| Instance store | 인스턴스가 있는 서버에 달린 로컬 디스크. 인스턴스를 중지하거나 종료하면 데이터가 없어진다. |
+| Amazon EFS (Elastic File System) | 여러 EC2 인스턴스가 여러 AZ에 걸쳐 함께 마운트해 쓰는 관리형 NFS 공유 파일시스템. |
 | FSx for Lustre | 여러 서버가 함께 쓰는 고성능 공유 파일시스템. S3 버킷과 연결할 수 있다. |
 | IAM User | 한 사람이나 프로그램을 나타내며 장기 자격 증명을 가질 수 있는 IAM의 주체. |
+| IAM Group | 같은 권한이 필요한 IAM User를 묶어 정책을 한 번에 부여하는 묶음. |
+| IAM Policy (권한 정책) | `Effect`, `Action`, `Resource`, `Condition`으로 허용하거나 거부할 AWS API 작업 범위를 적은 JSON 문서. |
 | IAM Role | 사람, 인스턴스, 서비스가 필요할 때 맡아 임시 자격 증명을 받는 권한 묶음. 코드에 액세스 키를 적지 않아도 된다. |
 | 신뢰 정책 / 권한 정책 | 신뢰 정책은 누가 Role을 맡을 수 있는지, 권한 정책은 Role로 무엇을 할 수 있는지 정한다. |
+| IAM Identity Center | 연구실 구성원이 한 번 로그인해 세션 만료 시간이 있는 임시 자격 증명으로 여러 AWS 계정에 접근하게 하는 관리 서비스. |
+| AWS STS (Security Token Service) | `AssumeRole` 요청을 받아 제한된 시간 동안만 유효한 임시 자격 증명(`ASIA...`, 세션 토큰)을 발급하는 서비스. |
+| `iam:PassRole` | 사용자가 EC2나 Batch 같은 AWS 서비스를 생성할 때 특정 IAM Role을 그 서비스에 넘겨주도록 허용하는 IAM 권한. |
+| IMDSv2 | EC2 인스턴스 내부에서 세션 토큰을 거쳐 메타데이터와 Role 임시 자격 증명을 읽는 보안 조회 방식. |
 | ARN (Amazon Resource Name) | AWS 자원 하나를 가리키는 고유한 이름. |
 | VPC | AWS 계정 안에 만드는 가상 네트워크. 서브넷과 라우팅을 직접 정한다. |
 | VPC Endpoint | 인터넷을 거치지 않고 VPC에서 S3 같은 AWS 서비스에 접근하는 연결. |
-| Spot Instance | AWS의 남는 용량을 할인된 요금으로 쓰는 EC2 인스턴스. AWS가 용량이 필요하면 중단하며, 보통 2분 전에 알린다. |
+| Spot Instance | AWS의 여유 용량을 할인된 요금으로 쓰는 EC2 인스턴스. AWS가 용량이 필요하면 중단하며 보통 2분 전에 알린다. |
 | 온디맨드 요금 | 약정 없이 쓴 시간만큼 내는 기본 요금. |
 | Quota | 계정과 리전마다 정해진 자원 사용 한도. 늘리려면 AWS에 신청한다. |
 | Batch | 작업을 대기열에 넣으면 EC2나 Fargate에서 컨테이너로 실행하는 관리형 서비스. |
@@ -34,7 +50,7 @@
 | HealthOmics | 오믹스 데이터의 저장과 워크플로 실행을 위한 AWS 서비스. 서울 리전에서는 워크플로만 쓸 수 있다. 분석용 variant store와 annotation store는 2025년 11월 7일부터 신규 고객을 받지 않는다. |
 | Sequence store / read set | HealthOmics에서 시퀀싱 리드를 보관하는 저장소와, 한 번 등록한 리드 파일 묶음. |
 | Run / task | HealthOmics가 워크플로를 한 번 실행한 단위와, 그 안에서 실행된 단계 하나. |
-| SageMaker AI | 머신러닝 모델을 학습하고 배포하는 서비스. 2024년 12월에 SageMaker에서 이름이 바뀌었고, Amazon SageMaker는 데이터와 AI를 묶은 통합 플랫폼의 이름이 되었다. |
+| SageMaker AI | 머신러닝 모델을 학습하고 배포하는 서비스. 2024년 12월에 SageMaker에서 이름이 바뀌었고 Amazon SageMaker는 데이터와 AI를 묶은 통합 플랫폼의 이름이 되었다. |
 | Bedrock | Claude를 비롯한 foundation model을 AWS 계정에서 API로 호출하는 서비스. |
 | AgentCore | AI 에이전트를 배포하고 도구 연결, 권한, 기록을 관리하는 Bedrock의 서비스. |
 | Athena | S3에 있는 데이터를 SQL로 질의하는 서비스. 서버를 관리하지 않는다. |
@@ -70,7 +86,7 @@
 | FASTQ | 시퀀싱한 리드의 염기서열과 품질값을 담은 텍스트 형식. |
 | BAM / CRAM | 정렬한 리드를 담는 이진 형식. CRAM은 참조 서열을 이용해 더 작게 압축한다. |
 | VCF | 변이의 위치, allele, 샘플별 genotype을 적는 텍스트 형식. |
-| gVCF | 변이가 없는 구간의 정보까지 담은 VCF. joint genotyping의 입력으로 쓴다. |
+| gVCF | 변이가 없는 구간의 정보까지 담은 VCF. Joint genotyping의 입력으로 쓴다. |
 | BGZF | 작은 블록으로 나눠 압축한 gzip 형식. BAM, BCF, `.vcf.gz`에 쓰이며 필요한 블록만 풀 수 있다. CRAM은 쓰지 않는다. |
 | Virtual offset | BGZF 파일에서 블록의 위치와 블록 안의 위치를 합쳐 적은 64비트 값. |
 | BAI / CSI / TBI / CRAI | 유전체 좌표를 파일 위치로 바꾸는 인덱스. BAI는 BAM, TBI는 `.vcf.gz`, CRAI는 CRAM에 쓰고 CSI는 BAM과 변이 파일에 쓴다. |
@@ -80,7 +96,7 @@
 | VEP (Variant Effect Predictor) | 변이의 기능적 효과를 예측하는 Ensembl 도구. |
 | ClinVar | 변이의 임상적 의미를 공유하는 NIH 공개 데이터베이스. |
 | Pathogenic variant | 질병을 일으킨다고 판단할 근거가 충분한 변이. ACMG/AMP의 분류 용어다. |
-| Allele frequency (AF) / Allele number (AN) | AN은 genotype을 확인한 allele의 전체 수이고, AF는 그 가운데 해당 allele의 비율이다. |
+| Allele frequency (AF) / Allele number (AN) | AN은 genotype을 확인한 allele의 전체 수이고 AF는 그 가운데 해당 allele의 비율이다. |
 | Multiallelic site | 한 위치에서 alternate allele이 둘 이상 관찰된 경우. |
 | Burden test | 한 유전자의 rare variant를 묶어 표현형과의 연관을 검정하는 방법. |
 | gnomAD | 여러 연구의 엑솜과 유전체를 모아 allele frequency를 제공하는 공개 데이터베이스. |
@@ -99,7 +115,7 @@
 | Row group / column chunk | Parquet 파일을 나눈 행 묶음과, 그 안에서 열 하나의 값을 모은 부분. |
 | Iceberg | S3에 있는 데이터 파일들을 하나의 테이블로 관리하는 형식. 행을 고치고 이전 상태를 조회할 수 있다. |
 | Snapshot | Iceberg 테이블의 한 시점 상태. 어떤 데이터 파일이 테이블에 속하는지 기록한다. |
-| Data lake / data warehouse / lakehouse | data lake는 여러 형식의 파일을 그대로 저장하고, data warehouse는 분석용으로 정리한 테이블을 저장한다. lakehouse는 data lake의 파일을 테이블로 관리해 질의한다. |
+| Data lake / data warehouse / lakehouse | Data lake는 여러 형식의 파일을 그대로 저장하고 data warehouse는 분석용으로 정리한 테이블을 저장한다. Lakehouse는 data lake의 파일을 테이블로 관리해 질의한다. |
 | EMRFS | EMR에서 S3의 객체를 파일처럼 읽고 쓰게 하는 연결 기능. |
 | Hail | Spark 위에서 유전체 데이터를 다루는 분산 분석 라이브러리. |
 | MatrixTable | 행이 변이, 열이 샘플인 Hail의 자료구조. |
@@ -109,7 +125,7 @@
 
 ---
 
-## single-cell, spatial omics, 이미징
+## Single-cell, spatial omics, 이미징
 
 | 용어 | 정의 |
 |---|---|

@@ -1,4 +1,4 @@
-# 12장. 공용 오믹스 데이터를 AWS로 가져오기 - SRA와 Open Data
+# 12장. 공용 오믹스 데이터의 AWS 반입 - SRA와 Open Data
 
 연구실에서 환자의 전장 유전체를 분석하다 보면 같은 방법으로 시퀀싱한 공개 데이터와 비교할 일이 생긴다. NCBI의 SRA(Sequence Read Archive)는 전 세계 연구자가 제출한 원시 시퀀싱 데이터를 모은 공개 저장소다. 라이브러리 하나를 시퀀싱해 얻은 데이터 파일의 묶음을 run이라 하고 run마다 `SRR`, `ERR`, `DRR`로 시작하는 고유 번호인 accession을 붙인다. 2026년 12월 24일에 배포된 SRA 메타데이터에는 run이 46,055,050개 있다. 이 가운데 사람의 DNA 조각을 Illumina 장비로 양쪽 끝에서 읽은(paired-end) 전장 유전체 시퀀싱(WGS)이고 승인 없이 쓸 수 있으며 염기 수가 90 Gb(900억 염기, 평균 깊이 약 30배) 이상인 run은 17,362개다. 파일 크기를 모두 더하면 약 770 TB이고 1 Gbps 회선을 쉬지 않고 써도 내려받는 데 약 71일이 걸린다. NCBI는 2018년 NIH의 STRIDES 사업으로 SRA를 클라우드로 옮기기 시작했고 AWS는 Open Data 프로그램으로 이 데이터를 공개한다 ([Amazon Science 2020, AWS democratizes access to the largest genomic sequences repository](https://www.amazon.science/latest-news/aws-democratizes-access-to-the-largest-genomic-sequences-repository-nihs-sequence-read-archive)). NCBI는 공개된 SRA 리드를 Amazon S3와 Google Cloud에 올려 두었으므로 연구자는 기관 서버로 전부 내려받지 않고 클라우드에서 바로 계산할 수 있다 ([NCBI 2022, SRA in the Cloud](https://www.ncbi.nlm.nih.gov/sra/docs/sra-cloud/)). 분석을 시작하려면 먼저 조건에 맞는 run을 고르고 파일 형식에 맞는 도구로 읽는다. 공개 버킷에 없는 파일은 따로 신청한다. 연구실이 직접 만든 데이터는 DataSync로 AWS에 보낸다. 변이와 빈도로 정리된 공개 데이터인 gnomAD는 11장에서 설명했다.
 
@@ -18,7 +18,7 @@ SRA는 제출받은 리드를 세 가지 파일로 제공한다. SRA Normalized 
 | `sra-pub-sars-cov2` | SARS-CoV-2 run에서 만든 VCF | AWS 계정 없이 읽기 |
 | `sra-ca-run-odp` | dbGaP 승인이 필요한 run의 SRA Normalized Format 파일 | dbGaP 승인을 받은 사용자 |
 
-AWS CLI는 보통 사용자의 자격 증명으로 요청에 서명한다. `--no-sign-request`를 주면 자격 증명을 읽지 않고 서명 없이 요청을 보내므로 AWS 계정이 없어도 공개 버킷의 목록을 보고 파일을 받을 수 있다 ([AWS 2026, Command line options in the AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-options.html)). 버킷 소유자가 누구나 읽도록 허용한 버킷에서만 통하며 `sra-ca-run-odp`에 같은 요청을 보내면 `AccessDenied` 오류가 난다. 11장의 gnomAD 버킷도 이 옵션으로 읽는다. Run 파일의 객체 키는 `sra/<accession>/<accession>`이고 파일 이름에 확장자가 없다. 아래 명령은 *Salmonella enterica*의 전장 유전체를 MiSeq으로 시퀀싱한 SRR10173704의 크기를 확인하고 약 267 MB인 파일을 SRA Toolkit이 알아보는 폴더와 이름으로 복사한다. `aws s3 ls`가 돌려주는 한 줄에는 파일을 올린 시각, byte 단위의 크기, 이름이 차례로 나온다. Run마다 폴더가 따로 있으므로 accession을 적어 필요한 run만 받을 수 있다.
+AWS CLI는 기본 설정에서 계정의 자격 증명으로 API 요청에 서명한다. `--no-sign-request`를 주면 자격 증명을 읽지 않고 서명 없이 요청을 보내므로 AWS 계정이 없어도 공개 버킷의 목록을 보고 파일을 받을 수 있다 ([AWS 2026, Command line options in the AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-options.html)). 버킷 소유자가 누구나 읽도록 허용한 버킷에서만 통하며 `sra-ca-run-odp`에 같은 요청을 보내면 `AccessDenied` 오류가 난다. 11장의 gnomAD 버킷도 이 옵션으로 읽는다. Run 파일의 객체 키는 `sra/<accession>/<accession>`이고 파일 이름에 확장자가 없다. 아래 명령은 *Salmonella enterica*의 전장 유전체를 MiSeq으로 시퀀싱한 SRR10173704의 크기를 확인하고 약 267 MB인 파일을 SRA Toolkit이 알아보는 폴더와 이름으로 복사한다. `aws s3 ls`가 돌려주는 한 줄에는 파일을 올린 시각, byte 단위의 크기, 이름이 차례로 나온다. Run마다 폴더가 따로 있으므로 accession을 적어 필요한 run만 받을 수 있다.
 
 ```bash
 aws s3 ls s3://sra-pub-run-odp/sra/SRR10173704/ --no-sign-request

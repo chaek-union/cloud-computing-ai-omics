@@ -12,7 +12,7 @@
 /*
  * 17장 `답을 아는 작은 시험 자료`.
  *
- * 사람이 시험용 VCF 다섯 줄에서 희귀 변이를 세어 적는다. 초안이 같은 줄을 위에서 아래로 읽으며 수를
+ * 사람이 시험용 VCF 다섯 줄에서 rare variant를 세어 적는다. 초안이 같은 줄을 위에서 아래로 읽으며 수를
  * 더한다. 두 값이 다른 샘플에서 잘못 센 genotype을 찾고, 코드를 고친 뒤 다시 센다.
  * 모든 수는 ROWS에서 계산한다. 노란색은 지금 읽는 칸과 그때 실행되는 코드 줄만 가리킨다.
  */
@@ -342,7 +342,7 @@
       pen.fillRect(0, 0, P.W, P.H)
       const label = { size: 12.5, weight: 600 }
       text(pen, P.vcf.x + 1, P.vcf.y - 10, 'test.vcf', 0.95, { ...label, mono: true })
-      text(pen, P.sum.x + 1, P.sum.y - 10, '샘플마다 센 희귀 변이의 수', 0.95, label)
+      text(pen, P.sum.x + 1, P.sum.y - 10, '샘플마다 센 rare variant의 수', 0.95, label)
       drawVcf(pen, time)
       drawSum(pen, time)
       const codeName = phase(time, DRAFT.rows[0].at - 0.8, DRAFT.rows[0].at - 0.2)
@@ -363,7 +363,7 @@
       return '세 샘플의 수가 사람이 센 값과 모두 같다. 붉은 칸은 초안이 잘못 센 genotype이다.'
     },
     alt: () =>
-      '시험용 VCF 다섯 줄에서 사람이 센 희귀 변이는 S1 2개, S2 0개, S3 1개다. 초안은 2개, 2개, 3개로 세었다. 읽지 못한 genotype, 둘째 ALT, 0|0을 잘못 센 것을 찾아 코드를 고치자 2개, 0개, 1개로 같아진다.',
+      '시험용 VCF 다섯 줄에서 사람이 센 rare variant는 S1 2개, S2 0개, S3 1개다. 초안은 2개, 2개, 3개로 세었다. 읽지 못한 genotype, 둘째 ALT, 0|0을 잘못 센 것을 찾아 코드를 고치자 2개, 0개, 1개로 같아진다.',
   })
 })()
 </script>

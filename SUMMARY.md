@@ -22,21 +22,21 @@
 ## Part 3. 데이터 접근과 분석 도구
 
 * [11장. S3에서 직접 읽는 공개 데이터 - gnomAD](part3/chapter11.md)
-* [12장. 공용 오믹스 데이터를 AWS로 가져오기 - SRA와 Open Data](part3/chapter12.md)
+* [12장. 공용 오믹스 데이터의 AWS 반입 - SRA와 Open Data](part3/chapter12.md)
 * [13장. htslib의 S3 접근과 파일 스트리밍](part3/chapter13.md)
 * [14장. goofys, s3fs, s3fuse와 S3 마운트 도구](part3/chapter14.md)
-* [15장. SageMaker로 배우는 오믹스 머신러닝](part3/chapter15.md)
+* [15장. Amazon SageMaker AI와 오믹스 머신러닝](part3/chapter15.md)
 * [16장. 클라우드 네이티브 single-cell과 spatial omics - Zarr, AnnData, OME-Zarr, SOMA](part3/chapter16.md)
 * [17장. AWS에서 Claude와 Kiro로 하는 바이브 코딩](part3/chapter17.md)
 
 ## Part 4. 실제 연구 워크플로
 
 * [18장. 시퀀싱 데이터에서 변이 해석까지 - 통합 예제](part4/chapter18.md)
-* [19장. 비용, 보안, 재현성을 함께 설계하기](part4/chapter19.md)
-* [20장. 한국 연구실을 위한 운영 체크리스트](part4/chapter20.md)
+* [19장. 비용, 보안, 재현성의 통합 설계](part4/chapter19.md)
+* [20장. 한국 연구실을 위한 AWS 운영 기준](part4/chapter20.md)
 * [21장. Bedrock으로 하는 유전체 질의와 변이 해석](part4/chapter21.md)
 * [22장. 산업계 사례와 데이터 브로커로 배우는 AWS 오믹스 운영](part4/chapter22.md)
-* [23장. 비용이 새는 지점과 해결 전략 - 1PB WGS 운영에서 배우기](part4/chapter23.md)
+* [23장. 비용이 새는 지점과 해결 전략 - 1PB WGS 운영 사례](part4/chapter23.md)
 
 ## 부록
 
