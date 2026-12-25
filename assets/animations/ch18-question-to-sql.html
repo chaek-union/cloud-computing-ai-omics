@@ -13,8 +13,8 @@
  * 18장. 자연어 질문의 SQL 변환과 검산.
  *
  * 참여자 6명의 변이 테이블이 전사체 두 개짜리 주석 테이블과 결합해 12행이 된다. 처음 SQL은 조건에 맞는
- * 행을 세고, 고친 SQL은 판정값과 유전형을 확인한 뒤 사람을 센다. 행의 수와 답은 모두 아래 자료에서 계산한다.
- * 변이의 위치와 CLNSIG는 ClinVar GRCh38 VCF 2026-12-21판의 값이고, 참여자와 유전형은 가상의 예다.
+ * 행을 세고, 고친 SQL은 판정값과 genotype을 확인한 뒤 사람을 센다. 행의 수와 답은 모두 아래 자료에서 계산한다.
+ * 변이의 위치와 CLNSIG는 ClinVar GRCh38 VCF 2026-12-21판의 값이고, 참여자와 genotype은 가상의 예다.
  */
 (() => {
   const { clamp, mix, phase } = motion
@@ -65,8 +65,8 @@
     const W = narrow ? 350 : 722
     const H = narrow ? 640 : 420
     P = narrow
-      ? { W, H, narrow, ask: [10, 10, 330, 34], sql: [10, 52, 196, 194], crowd: [214, 52, 126, 194], table: [10, 256, 330], rh: 26.5, cols: [6, -1, 33, 69, 104], short: true }
-      : { W, H, narrow, ask: [14, 14, 200, 52], sql: [14, 76, 200, 194], crowd: [14, 280, 200, 126], table: [226, 14, 482], rh: 28.5, cols: [8, 46, 134, 172, 230], short: false }
+      ? { W, H, narrow, ask: [10, 10, 330, 34], sql: [10, 52, 196, 194], crowd: [214, 52, 126, 194], table: [10, 256, 330], rh: 26.5, cols: [6, -1, 29, 77, 107], short: true }
+      : { W, H, narrow, ask: [14, 14, 200, 52], sql: [14, 76, 200, 194], crowd: [14, 280, 200, 126], table: [226, 14, 482], rh: 28.5, cols: [8, 46, 128, 184, 230], short: false }
     if (narrow) P.H = P.table[1] + P.rh * 13 + 26
   }
 
@@ -161,15 +161,16 @@
     const [x, y, w] = P.table
     const { rh, cols } = P
     const split = phase(time, ...JOIN)
-    const size = 11
+    const size = P.narrow ? 10.2 : 11
+    const hsize = P.narrow ? 9.8 : 11
     const n = mix(COHORT.length, joined.length, split)
     card(pen, [x, y, w, rh * (n + 1) + 6])
     pen.fillStyle = rgba(TEAL, 1)
     pen.beginPath()
     pen.roundRect(x, y, w, rh - 4, [4, 4, 0, 0])
     pen.fill()
-    const heads = [P.narrow ? 'ID' : '참여자', '변이(chr17)', '유전형', '전사체', 'clnsig']
-    heads.forEach((s, c) => cols[c] >= 0 && put(pen, s, x + cols[c], y + rh / 2 + 2, { size, weight: 600, color: [255, 255, 255], a: c > 2 ? split : 1 }))
+    const heads = [P.narrow ? 'ID' : '참여자', '변이(chr17)', 'genotype', '전사체', 'clnsig']
+    heads.forEach((s, c) => cols[c] >= 0 && put(pen, s, x + cols[c], y + rh / 2 + 2, { size: hsize, weight: 600, color: [255, 255, 255], a: c > 2 ? split : 1 }))
 
     // 뒤 행부터 그려야 갈라지는 두 행이 겹칠 때 앞 행이 위에 온다
     for (const r of [...joined].reverse()) {
@@ -183,7 +184,7 @@
       const back = phase(time, EDIT, EDIT + 0.6)
       const lit1 = r.like ? phase(time, t1, t1 + 0.25) * (1 - back) : 0
       const out1 = r.like ? 0 : phase(time, t1, t1 + 0.4) * (1 - back)
-      // 고친 SQL의 IN과 유전형
+      // 고친 SQL의 IN과 genotype
       const t2 = TEST + 0.22 * r.j
       const bad = r.inn ? 0 : phase(time, t2, t2 + 0.3)
       const zero = r.inn && !r.keep ? phase(time, GENO + 0.3, GENO + 0.7) : 0
@@ -247,10 +248,10 @@
       if (time < EDIT) return `조건에 맞는 행은 ${FIRST}개다. 참여자가 6명이므로 ${FIRST}명은 틀린 답이다.`
       if (time < TEST) return 'SQL의 조건을 고친다. 병원성으로 볼 판정값을 하나씩 적고 사람을 센다.'
       if (time < GENO) return '판정값이 목록에 없는 행을 뺀다. 판정이 엇갈린 P03의 행도 빠진다.'
-      if (time < MERGE[0]) return 'P05는 유전형이 0/0이어서 변이가 없다. 이 사람의 행도 뺀다.'
-      return `조건에 맞는 4행을 사람마다 한 번씩 세면 답은 ${people.length}명이다. 참여자와 유전형은 가상의 예다.`
+      if (time < MERGE[0]) return 'P05는 genotype이 0/0이어서 변이가 없다. 이 사람의 행도 뺀다.'
+      return `조건에 맞는 4행을 사람마다 한 번씩 세면 답은 ${people.length}명이다. 참여자와 genotype은 가상의 예다.`
     },
-    alt: () => `BRCA1에 병원성 변이가 있는 사람의 수를 묻는 질문에 처음 SQL은 결합된 행을 세어 ${FIRST}명이라고 답하고, 고친 SQL은 판정값과 유전형을 확인한 뒤 사람을 세어 ${people.length}명이라고 답한다.`,
+    alt: () => `BRCA1에 병원성 변이가 있는 사람의 수를 묻는 질문에 처음 SQL은 결합된 행을 세어 ${FIRST}명이라고 답하고, 고친 SQL은 판정값과 genotype을 확인한 뒤 사람을 세어 ${people.length}명이라고 답한다.`,
   })
 })()
 </script>
