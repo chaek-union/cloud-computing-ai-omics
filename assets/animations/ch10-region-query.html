@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S3에 있는 BAM에서 한 구간을 조회할 때 받는 바이트와 푸는 블록</title>
+</head>
+<body>
+<noscript><img src="ch10-region-query.png" alt="S3에 있는 BAM에서 한 구간을 조회할 때 받는 바이트와 푸는 블록" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 10장. samtools view -c가 S3의 BAM에서 한 구간을 읽는 과정.
+ *
+ * 위쪽 띠는 BAM 전체이고 가로 길이가 바이트에 비례한다. 요청 7번이 차례로 띠의 일부를 가져와
+ * 아래 EC2로 떨어뜨린다. 가운데 무대에는 받은 바이트를 푼 내용(헤더, 빈 블록, linear index, 블록과
+ * read)이 차례로 나온다. 노란색은 받은 바이트와 지금 푸는 블록이다.
+ *
+ * 값은 모두 part3/chapter10/measured.json(samtools 1.25, 모의 BAM)에서 옮겼다. read는 5개에 하나만 그린다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const HIT = [60, 84, 136] // 구간에 걸친 read. 그림 10-2와 같은 색
+  const MARK = [255, 205, 72]
+  const EDGE = [176, 128, 12]
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+  const MONO = "ui-monospace, Menlo, Consolas, 'PyeojinGothic', 'Apple SD Gothic Neo', monospace"
+
+  const TOTAL = 92359712
+  const MIB = 1048576
+  const REGION = [5000001, 5010000]
+  const FIRST = [4996969,4998033,4999220,5000330,5001558,5002643,5003792,5004904,5005977,5007201,5008264,5009366,5010543] // 블록 4409~4421의 첫 read 좌표. 마지막 값은 블록 12의 끝
+  const COUNT = [0,0,105,227,227,227,227,227,227,227,227,129] // 블록마다 구간에 걸친 read의 수
+  const READS = [4996993,14,18,11,10,18,12,31,25,19,41,21,35,20,21,30,22,20,46,17,22,25,30,20,19,13,10,5,24,27,11,16,31,43,23,39,34,10,23,34,17,21,19,35,37,25,27,23,12,36,26,13,22,25,30,19,19,16,22,35,23,22,24,23,10,30,20,7,17,35,37,14,9,33,13,25,18,57,47,50,18,64,19,47,46,21,7,38,29,31,24,38,24,31,18,13,30,14,18,11,50,25,24,42,17,44,12,24,24,42,21,23,39,17,14,22,23,16,33,19,7,25,35,18,11,16,29,22,33,32,42,22,19,35,16,15,24,52,32,11,24,34,21,6,18,17,23,21,19,18,12,62,23,15,25,20,27,30,16,33,30,25,46,15,20,46,47,14,31,29,42,26,24,24,25,36,25,21,40,28,38,29,27,7,20,25,10,20,10,41,26,42,33,16,14,16,18,28,20,26,16,26,52,57,9,26,15,37,24,25,34,30,51,9,45,10,13,12,16,23,17,24,17,19,28,24,12,23,44,23,15,22,37,19,11,15,25,33,15,23,18,15,17,15,34,27,33,6,32,6,19,22,48,21,52,44,18,56,30,36,36,17,35,18,13,52,22,14,33,13,27,15,13,33,15,33,19,20,38,39,9,46,25,30,33,31,19,25,15,23,11,43,34,16,29,27,14,18,31,17,22,29,28,32,22,23,16,26,29,28,16,17,19,20,14,13,21,35,13,12,28,42,31,22,23,40,23,49,27,25,37,20,10,15,6,21,15,30,11,21,21,7,8,17,34,28,16,21,12,31,18,13,25,39,10,19,30,34,30,43,13,41,26,36,15,28,30,40,42,31,26,17,31,21,32,17,20,19,17,17,31,36,52,47,44,31,34,22,24,26,53,21,25,20,25,21,13,20,13,23,23,23,25,15,39,30,36,15,38,17,10,37,26,25,19,43,30,14,19,18,18,14,65,26,26,49,10,23,18,15,13,18,14,41,17,22,14,15,22,29,10,25,22,32,26,17,23,28,23,13,18,34,17,18,17,29,15,32,26,35,22,41,37,31,18,16,23,22,29,5,28,11,12,13,29,28,20,15,34,29,18,14,16,15,40,23,40,31,12,58,18,39,25,26,21,14,38,17,15,34,16,30,37,9,31,31,38,30,27,14,26,10,38,22,18,30,22,16,15,23,20,23,28,20,36,43].reduce((a, d) => [...a, (a.at(-1) ?? 0) + d], [])
+  const EOF = '1f8b08040000000000ff0600424302001b0003000000000000000000'.match(/../g)
+
+  /* 요청. at은 요청을 보내는 시각, from과 size는 파일 안의 위치와 받은 바이트 */
+  const ASK = [
+    { at: 1.6, from: 0, size: MIB, name: '앞부분', note: '1 MiB' },
+    { at: 4.6, from: TOTAL - 28, size: 28, name: '끝부분', note: '28바이트' },
+    { at: 7.2, from: 0, size: MIB, name: '앞부분', note: '1 MiB' },
+    { at: 9.4, miss: true, name: '.bam.csi', note: '없음' },
+    { at: 10.3, miss: true, name: '.csi', note: '없음' },
+    { at: 11.2, bai: true, size: 30064, name: '.bam.bai', note: '30 KB' },
+    { at: 15.4, from: 46189210, size: MIB, name: '구간', note: '1 MiB' },
+  ]
+  const FALL = 0.9 // 받은 바이트가 내려오는 시간
+  const OPEN = 17.6 // 첫 블록을 푸는 시각
+  const STEP = 0.6
+  const END = 28
+  const openAt = (i) => OPEN + STEP * i
+
+  let P
+
+  function setup({ narrow }) {
+    const W = narrow ? 350 : 722
+    const m = narrow ? 12 : 24
+    const strip = { x: m, y: narrow ? 52 : 50, w: W - 2 * m, h: narrow ? 26 : 30 }
+    const cols = narrow ? 4 : 7
+    const cw = narrow ? (W - 2 * m) / cols : 84 // 넓은 배치에서는 위치를 가리키는 화살표가 넷째와 다섯째 조각 사이를 지난다
+    const top = narrow ? 122 : 126 // EC2가 시작하는 높이
+    const slots = ASK.map((_, i) => ({ x: m + cw * (i % cols) + cw / 2, y: top + 30 + 58 * Math.floor(i / cols) }))
+    const stage = top + (narrow ? 146 : 92)
+    const lo = 4996700
+    const hi = FIRST[12] + 150
+    const px = (p) => m + ((p - lo) / (hi - lo)) * (W - 2 * m)
+    const rows = []
+    const reads = READS.map((s) => {
+      let r = rows.findIndex((e) => e + (narrow ? 230 : 190) < s)
+      if (r < 0) r = rows.push(0) - 1
+      rows[r] = s
+      const b = FIRST.findLastIndex((f) => f <= s)
+      return { s, r, b: Math.min(11, b), hit: s + 149 >= REGION[0] && s <= REGION[1] }
+    })
+    const rh = narrow ? 6.4 : 7
+    const blockY = stage + 26
+    const pile = blockY + 62
+    const H = pile + rows.length * rh + 34
+    P = { W, H, m, narrow, strip, top, slots, stage, px, reads, rh, blockY, pile, rows: rows.length, cw }
+  }
+
+  const label = (pen, text, x, y, a = 1, { align = 'left', size = 12, bold = false, mono = false, color = INK } = {}) => {
+    if (a <= 0) return
+    pen.globalAlpha = a
+    pen.font = `${bold ? 600 : 400} ${size}px ${mono ? MONO : P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, 1)
+    pen.fillText(text, x, y)
+    pen.globalAlpha = 1
+  }
+
+  /** 블록이 이어진 조각. 1 MiB에는 블록이 약 100개 있다. 선은 결만 보이며 블록의 수를 뜻하지 않는다. */
+  function slab(pen, x, y, w, h, n, fill, a = 1) {
+    pen.globalAlpha = a
+    pen.fillStyle = fill
+    pen.fillRect(x, y, w, h)
+    pen.strokeStyle = rgba(EDGE, 0.55)
+    pen.lineWidth = 0.45
+    pen.beginPath()
+    for (let i = 1; i < n; i++) {
+      pen.moveTo(x + (w * i) / n, y)
+      pen.lineTo(x + (w * i) / n, y + h)
+    }
+    pen.stroke()
+    pen.globalAlpha = 1
+  }
+
+  const fileX = (b) => P.strip.x + (b / TOTAL) * P.strip.w
+  /** 28바이트는 실제 비율로 보이지 않으므로 가는 선 하나로 그린다. */
+  const seat = (r) => {
+    const w = Math.max(r.size === 28 ? 2 : 3.5, (r.size / TOTAL) * P.strip.w)
+    return { x: Math.min(fileX(r.from), P.strip.x + P.strip.w - w), w }
+  }
+  const pieceW = (r) => (r.bai ? 8 : r.size === 28 ? 3 : 46)
+
+  function drawFile(pen, t) {
+    const { strip, narrow } = P
+    pen.fillStyle = '#fff'
+    pen.fillRect(0, 0, P.W, P.top - (narrow ? 12 : 14))
+    label(pen, 'S3', strip.x, 22, 1, { bold: true, size: 13 })
+    label(pen, 'sample.bam', strip.x + 26, 22, 1, { mono: true, size: 12 })
+    label(pen, '92.4 MB', strip.x + strip.w, 22, 1, { align: 'right' })
+    pen.fillStyle = '#cfd8d8'
+    pen.fillRect(strip.x, strip.y, strip.w, strip.h)
+    const random = seeded(8)
+    pen.strokeStyle = rgba(INK, 0.16)
+    pen.lineWidth = 0.6
+    pen.beginPath()
+    for (let x = strip.x + 2; x < strip.x + strip.w; x += 2 + 1.4 * random()) {
+      pen.moveTo(x, strip.y)
+      pen.lineTo(x, strip.y + strip.h)
+    }
+    pen.stroke()
+    for (const r of ASK) {
+      if (r.from === undefined || t < r.at) continue
+      const s = seat(r)
+      const glow = phase(t, r.at, r.at + 0.25) * (1 - phase(t, r.at + 0.5, r.at + 1.4))
+      pen.fillStyle = rgba(MARK, 1)
+      pen.fillRect(s.x, strip.y - 5 * glow, s.w, strip.h + 10 * glow)
+      pen.strokeStyle = rgba(EDGE, 1)
+      pen.lineWidth = 0.8
+      pen.strokeRect(s.x, strip.y - 5 * glow, s.w, strip.h + 10 * glow)
+    }
+    const y = strip.y + strip.h + 16
+    label(pen, '0', strip.x, y, 1, { size: 11 })
+    label(pen, '92,359,712', strip.x + strip.w, y, 1, { align: 'right', size: 11 })
+    label(pen, '46,189,210', fileX(46189210), y, phase(t, 14.2, 14.7), { align: 'center', size: 11 })
+  }
+
+  function drawPieces(pen, t) {
+    const { strip, slots } = P
+    label(pen, 'EC2', P.m, P.top + 14, 1, { bold: true, size: 13 })
+    ASK.forEach((r, i) => {
+      const s = slots[i]
+      const come = phase(t, r.at + 0.15, r.at + FALL)
+      const shown = phase(t, r.at + 0.1, r.at + 0.5)
+      if (r.miss) {
+        pen.globalAlpha = shown
+        pen.setLineDash([3, 3])
+        pen.strokeStyle = rgba(INK, 0.6)
+        pen.lineWidth = 1
+        pen.strokeRect(s.x - 4, s.y - 6, 8, 16)
+        pen.setLineDash([])
+        pen.globalAlpha = 1
+      } else if (t > r.at) {
+        const w1 = pieceW(r)
+        const a = r.bai ? { x: s.x - w1 / 2, w: w1 } : seat(r)
+        const y0 = r.bai ? P.top - 26 : strip.y
+        const w = mix(a.w, w1, come)
+        slab(pen, mix(a.x, s.x - w1 / 2, come), mix(y0, s.y - 6, come), w, mix(r.bai ? 16 : strip.h, 16, come), r.size === MIB ? 30 : 1, rgba(MARK, 1), shown)
+        pen.globalAlpha = shown
+        pen.strokeStyle = rgba(EDGE, 1)
+        pen.lineWidth = 0.8
+        pen.strokeRect(mix(a.x, s.x - w1 / 2, come), mix(y0, s.y - 6, come), w, mix(r.bai ? 16 : strip.h, 16, come))
+        pen.globalAlpha = 1
+      }
+      const on = phase(t, r.at + (r.miss ? 0.1 : 0.6), r.at + (r.miss ? 0.5 : 1))
+      label(pen, r.name, s.x, s.y + 24, on, { align: 'center', size: 11 })
+      label(pen, r.note, s.x, s.y + 38, on, { align: 'center', size: 11 })
+    })
+  }
+
+  const during = (t, from, to) => phase(t, from, from + 0.4) * (1 - phase(t, to - 0.35, to))
+
+  /** 앞부분을 푼 BAM 헤더 */
+  function drawHeader(pen, t) {
+    const a = during(t, 8.1, 12.4)
+    if (!a) return
+    const y = P.stage + 34
+    label(pen, 'BAM 헤더의 앞부분', P.m, y, a, { bold: true })
+    const lines = ['@HD  VN:1.6  SO:coordinate', '@SQ  SN:chr1  LN:10000000']
+    const from = 8.2
+    lines.forEach((s, i) => label(pen, s.slice(0, Math.round(s.length * clamp((t - from - 0.3 * i) / 0.6))), P.m, y + 26 + 20 * i, a, { mono: true, size: P.narrow ? 12 : 14 }))
+  }
+
+  /** 형식을 알려 주는 값. 파일의 첫 4바이트는 gzip 표시이고, 첫 블록을 풀면 BAM 표시가 나온다. */
+  function drawMagic(pen, t) {
+    const a = during(t, 2.5, 4.7)
+    if (!a) return
+    const { m, stage, narrow } = P
+    const y = stage + 34
+    const w = 34
+    const gap = narrow ? 170 : 220
+    const parts = [['파일의 첫 4바이트', ['1f', '8b', '08', '04'], 2.6], ['압축을 푼 첫 4바이트', ['B', 'A', 'M', '01'], 3.3]]
+    parts.forEach(([name, cells, at], k) => {
+      const on = a * phase(t, at, at + 0.4)
+      const x = m + gap * k
+      label(pen, name, x, y, on, { bold: true })
+      cells.forEach((c, i) => {
+        pen.globalAlpha = on
+        pen.fillStyle = k ? '#fff' : rgba(MARK, 1)
+        pen.fillRect(x + w * i + 0.5, y + 14, w - 1, 28)
+        pen.globalAlpha = 1
+        label(pen, c, x + w * (i + 0.5), y + 33, on, { align: 'center', mono: true, size: 14 })
+      })
+    })
+  }
+
+  /** 끝의 빈 블록 28바이트. 실제 값을 그대로 적는다. */
+  function drawEof(pen, t) {
+    const a = during(t, 5.6, 7.3)
+    if (!a) return
+    const { m, stage, narrow, W } = P
+    const y = stage + 34
+    label(pen, '빈 BGZF 블록', m, y, a, { bold: true })
+    const per = narrow ? 14 : 28
+    const w = (W - 2 * m) / per
+    EOF.forEach((b, i) => {
+      const on = a * phase(t, 5.7 + 0.03 * i, 5.8 + 0.03 * i)
+      const x = m + w * (i % per)
+      const yy = y + 14 + 26 * Math.floor(i / per)
+      pen.globalAlpha = on
+      pen.fillStyle = rgba(MARK, 1)
+      pen.fillRect(x + 0.5, yy, w - 1, 22)
+      pen.globalAlpha = 1
+      label(pen, b, x + w / 2, yy + 15, on, { align: 'center', mono: true, size: 11 })
+    })
+  }
+
+  /** linear index. 16,384 bp 창 611개 가운데 306번째가 구간의 시작을 품는다. */
+  function drawIndex(pen, t) {
+    const a = during(t, 12.3, 16.6)
+    if (!a) return
+    const { m, stage, W, strip, narrow } = P
+    const y = stage + 74
+    const n = 611
+    const w = (W - 2 * m) / n
+    label(pen, 'linear index', m, y - 14, a, { bold: true })
+    label(pen, 'chr1', m, y + 42, a, { size: 11 })
+    label(pen, '10 Mbp', W - m, y + 42, a, { align: 'right', size: 11 })
+    const grow = phase(t, 12.4, 13.2)
+    pen.globalAlpha = a
+    pen.fillStyle = '#fff'
+    pen.fillRect(m, y, (W - 2 * m) * grow, 26)
+    pen.strokeStyle = rgba(INK, 0.28)
+    pen.lineWidth = 0.4
+    pen.beginPath()
+    for (let i = 0; i <= n * grow; i += narrow ? 4 : 2) {
+      pen.moveTo(m + w * i, y)
+      pen.lineTo(m + w * i, y + 26)
+    }
+    pen.stroke()
+    const x = m + w * 305
+    const on = phase(t, 13.3, 13.7)
+    pen.globalAlpha = a * on
+    pen.fillStyle = rgba(MARK, 1)
+    pen.fillRect(x - 1.5, y - 5, 4, 36)
+    pen.strokeStyle = rgba(EDGE, 1)
+    pen.lineWidth = 0.8
+    pen.strokeRect(x - 1.5, y - 5, 4, 36)
+    pen.globalAlpha = 1
+    label(pen, '5,000,001', x, y + 46, a * on, { align: 'center', size: 11 })
+    const up = phase(t, 13.7, 14.4)
+    if (up > 0) {
+      const tip = strip.y + strip.h + 21
+      pen.globalAlpha = a
+      pen.strokeStyle = rgba(EDGE, 1)
+      pen.lineWidth = 1.6
+      pen.beginPath()
+      pen.moveTo(x + 0.5, y - 6)
+      pen.lineTo(x + 0.5, mix(y - 6, tip + 6, up))
+      pen.stroke()
+      pen.fillStyle = rgba(EDGE, 1)
+      const h = mix(y - 6, tip, up)
+      pen.beginPath()
+      pen.moveTo(x + 0.5, h)
+      pen.lineTo(x - 4, h + 8)
+      pen.lineTo(x + 5, h + 8)
+      pen.fill()
+      pen.globalAlpha = 1
+    }
+  }
+
+  /** 받은 1 MiB의 앞 블록 12개와 거기서 나온 read */
+  function drawBlocks(pen, t) {
+    const a = phase(t, 16.6, 17.1)
+    if (!a) return
+    const { px, blockY, pile, rh, rows, narrow, m, W } = P
+    const h = 24
+    const x0 = px(REGION[0])
+    const x1 = px(REGION[1])
+    const foot = pile + rows * rh
+    pen.globalAlpha = a
+    pen.fillStyle = '#fff'
+    pen.fillRect(x0, pile - 8, x1 - x0, foot - pile + 12)
+    pen.globalAlpha = 1
+    label(pen, 'BGZF 블록', m, blockY - 9, a, { bold: true })
+    for (let i = 0; i < 12; i++) {
+      const at = openAt(i)
+      const now = phase(t, at - 0.15, at) * (1 - phase(t, at + STEP, at + STEP + 0.3))
+      const done = phase(t, at, at + 0.3)
+      const bx = px(FIRST[i])
+      const bw = px(FIRST[i + 1]) - bx
+      pen.globalAlpha = a
+      pen.fillStyle = done ? `rgb(${[255, 205, 72].map((v, k) => Math.round(mix([255, 238, 190][k], v, now))).join(',')})` : '#cfd8d8'
+      pen.fillRect(bx, blockY - 2 * now, bw - 1.5, h + 4 * now)
+      pen.globalAlpha = 1
+      label(pen, String(i + 1), bx + bw / 2, blockY + 16.5, a, { align: 'center', size: 11, bold: now > 0.5 })
+    }
+    for (const r of P.reads) {
+      const f = (r.s - FIRST[r.b]) / (FIRST[r.b + 1] - FIRST[r.b])
+      const at = openAt(r.b) + 0.05 + 0.4 * f
+      const go = phase(t, at, at + 0.35)
+      if (!go) continue
+      pen.globalAlpha = go
+      pen.fillStyle = r.hit ? rgba(HIT, 1) : '#aebbbb'
+      pen.fillRect(px(r.s), mix(blockY + h, pile + rh * r.r, go), Math.max(2.4, px(r.s + 150) - px(r.s)), rh - 2.6)
+    }
+    pen.globalAlpha = a
+    pen.strokeStyle = rgba(INK, 0.8)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(m, foot + 5)
+    pen.lineTo(W - m, foot + 5)
+    for (const x of [x0, x1]) {
+      pen.moveTo(x, foot + 5)
+      pen.lineTo(x, foot + 10)
+    }
+    pen.stroke()
+    pen.globalAlpha = 1
+    label(pen, '5,000,001', x0, foot + 23, a, { align: 'center', size: 11 })
+    label(pen, '5,010,000', narrow ? Math.min(x1, W - m - 24) : x1, foot + 23, a, { align: 'center', size: 11 })
+    let n = 0
+    for (let i = 0; i < 12; i++) n += COUNT[i] * clamp((t - openAt(i)) / STEP)
+    label(pen, `구간에 걸친 read ${Math.round(n).toLocaleString('en-US')}개`, x1, pile - 17, a, { align: 'right', bold: true, color: HIT })
+  }
+
+  function drawSum(pen, t) {
+    let bytes = 0
+    let n = 0
+    for (const r of ASK) {
+      n += t >= r.at
+      if (r.size) bytes += r.size * phase(t, r.at + 0.2, r.at + FALL)
+    }
+    label(pen, `요청 ${n}번, 받은 데이터 ${(bytes / 1e6).toFixed(1)} MB`, P.W - P.m, P.top + 14, 1, { align: 'right' })
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size(view) {
+      setup(view)
+      return [P.W, P.H]
+    },
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint(pen, t) {
+      pen.globalAlpha = 1
+      pen.fillStyle = '#e9eeee'
+      pen.fillRect(0, 0, P.W, P.H)
+      drawFile(pen, t)
+      drawSum(pen, t)
+      drawIndex(pen, t)
+      drawPieces(pen, t)
+      drawMagic(pen, t)
+      drawHeader(pen, t)
+      drawEof(pen, t)
+      drawBlocks(pen, t)
+    },
+    caption(t) {
+      if (t < 1.6) return 'S3에 있는 92.4 MB의 모의 BAM에서 chr1:5,000,001-5,010,000에 걸친 read를 센다.'
+      if (t < 4.6) return '파일의 처음 1 MiB를 받아 BGZF로 압축한 BAM임을 알아낸다.'
+      if (t < 7.2) return '마지막 28바이트를 받는다. 빈 블록이 없으면 전송 중에 잘린 파일로 의심한다.'
+      if (t < 9.4) return '처음 1 MiB를 다시 받아 헤더에서 염색체 이름과 길이를 읽는다.'
+      if (t < 11.2) return '인덱스를 찾는다. CSI 파일을 두 가지 이름으로 요청하지만 둘 다 없다.'
+      if (t < 12.4) return 'BAI 파일은 있으므로 30 KB를 통째로 받는다.'
+      if (t < 15.4) return 'linear index에서 5,000,001이 든 칸을 찾으면 읽기 시작할 파일 위치가 나온다.'
+      if (t < OPEN) return '그 위치부터 1 MiB를 받는다.'
+      if (t < openAt(12)) return '받은 블록 약 100개 가운데 앞에서부터 하나씩 풀어 read의 좌표를 구간과 비교한다. read는 5개에 하나만 그렸다.'
+      return '구간을 지난 read가 나오면 멈춘다. 파일 크기의 3.4%인 3.2 MB를 받아 블록 12개를 풀고 read 2,050개를 셌다.'
+    },
+    alt: () =>
+      'S3에 있는 BAM 파일의 앞부분, 끝부분, 인덱스, 구간이 든 1 MiB를 EC2가 차례로 받는다. 인덱스가 가리킨 위치의 블록 12개를 풀면 조회한 구간에 걸친 read 2,050개가 나온다.',
+  })
+})()
+</script>
+</body>
+</html>
