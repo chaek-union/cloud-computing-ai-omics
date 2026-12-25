@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EBS 볼륨의 같은 가용 영역 재연결과 증분 스냅샷 복원</title>
+</head>
+<body>
+<noscript><img src="ch04-ebs-detach-snapshot.png" alt="EBS 데이터 볼륨을 같은 가용 영역의 다른 인스턴스에 재연결하고 증분 S3 스냅샷으로 다른 가용 영역에 복원하는 과정" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 4장. Amazon EBS 볼륨 분리, 재연결, 증분 S3 스냅샷 복원.
+ *
+ * /data EBS 볼륨(블록 A, B, C)을 ap-northeast-2a의 m6id.4xlarge에서 분리해 같은 가용 영역의
+ * r6id.4xlarge에 다시 연결한다. 다른 가용 영역(ap-northeast-2c)에 직접 연결하려는 시도는
+ * 가용 영역 경계에서 차단된다. 이어서 S3 기반 스냅샷 1이 A, B, C 블록(120 GiB)을 저장하고,
+ * 분석 중 새 블록 D(+10 GiB)가 기록되면 스냅샷 2는 바뀐 블록 D만 증분으로 복사한다.
+ * 마지막으로 스냅샷 2를 이용해 ap-northeast-2c에 130 GiB 새 EBS 볼륨을 복원해 연결한다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const CORAL = [214, 106, 84]
+  const GREEN = [58, 142, 128]
+  const REGION_TEAL = '#00A4A6'
+  const MONO = "ui-monospace, Menlo, Consolas, 'PyeojinGothic', 'Apple SD Gothic Neo', monospace"
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  // 데이터 블록 색상: A(참조 유전체 인덱스), B(S01.bam), C(conda 환경), D(새로 기록한 S02.bam)
+  const BLOCKS = [
+    { id: 'A', sub: '인덱스', col: [92, 126, 178] },
+    { id: 'B', sub: 'S01', col: [58, 142, 128] },
+    { id: 'C', sub: 'conda', col: [122, 134, 148] },
+    { id: 'D', sub: 'S02', col: [224, 146, 36] },
+  ]
+
+  // AWS 공식 아이콘(48 x 48) 경로. 모양과 비율, 색상을 그대로 유지한다.
+  const INSTANCE = new Path2D('M9,39 L39,39 L39,9 L9,9 L9,39 Z M46,13 L46,11 L41,11 L41,8 C41,7.448 40.552,7 40,7 L37,7 L37,2 L35,2 L35,7 L31,7 L31,2 L29,2 L29,7 L25,7 L25,2 L23,2 L23,7 L19,7 L19,2 L17,2 L17,7 L13,7 L13,2 L11,2 L11,7 L8,7 C7.447,7 7,7.448 7,8 L7,11 L2,11 L2,13 L7,13 L7,17 L2,17 L2,19 L7,19 L7,23 L2,23 L2,25 L7,25 L7,29 L2,29 L2,31 L7,31 L7,35 L2,35 L2,37 L7,37 L7,40 C7,40.553 7.447,41 8,41 L11,41 L11,46 L13,46 L13,41 L17,41 L17,46 L19,46 L19,41 L23,41 L23,46 L25,46 L25,41 L29,41 L29,46 L31,46 L31,41 L35,41 L35,46 L37,46 L37,41 L40,41 C40.552,41 41,40.553 41,40 L41,37 L46,37 L46,35 L41,35 L41,31 L46,31 L46,29 L41,29 L41,25 L46,25 L46,23 L41,23 L41,19 L46,19 L46,17 L41,17 L41,13 L46,13 Z')
+  const VOLUME = new Path2D('M13.4185,4 L33.8805,4 L38.2965,9.873 L9.0035,9.873 L13.4185,4 Z M7.0005,11.873 L40.2995,11.873 C40.6785,11.873 41.0245,11.659 41.1935,11.319 C41.3635,10.98 41.3265,10.575 41.0985,10.272 L35.1785,2.399 C34.9895,2.147 34.6935,2 34.3795,2 L12.9195,2 C12.6055,2 12.3095,2.147 12.1205,2.399 L6.2015,10.272 C5.9735,10.575 5.9365,10.98 6.1065,11.319 C6.2745,11.659 6.6215,11.873 7.0005,11.873 L7.0005,11.873 Z M8.0605,43.985 L39.2995,43.985 L39.2995,15.371 L8.0605,15.371 L8.0605,43.985 Z M40.2995,13.371 L7.0605,13.371 C6.5075,13.371 6.0605,13.818 6.0605,14.371 L6.0605,44.985 C6.0605,45.538 6.5075,45.985 7.0605,45.985 L40.2995,45.985 C40.8525,45.985 41.2995,45.538 41.2995,44.985 L41.2995,14.371 C41.2995,13.818 40.8525,13.371 40.2995,13.371 L40.2995,13.371 Z')
+  const BUCKET = new Path2D('M40.5038,26.1601 L40.7278,24.4941 C42.5118,25.5811 43.0628,26.2091 43.2228,26.4741 C42.7498,26.6171 41.7948,26.4911 40.5038,26.1601 L40.5038,26.1601 Z M22.8018,20.1111 C22.8018,20.0581 22.8448,20.0151 22.8978,20.0151 C22.9128,20.0151 22.9238,20.0251 22.9368,20.0321 L22.8638,20.1791 C22.8308,20.1691 22.8018,20.1491 22.8018,20.1111 L22.8018,20.1111 Z M36.5138,40.7981 C36.5078,40.8431 36.5048,40.8871 36.5048,40.9311 C36.5048,41.0861 36.1258,41.6751 34.4408,42.3401 C33.6898,42.6371 32.8028,42.9031 31.8028,43.1331 C29.2278,43.7291 26.0638,44.0571 22.8958,44.0571 C14.4298,44.0571 9.2888,41.8871 9.2888,40.9311 C9.2888,40.8871 9.2858,40.8431 9.2798,40.7981 L5.4408,12.2851 C5.6878,12.4291 5.9528,12.5661 6.2308,12.7001 C6.3098,12.7381 6.3958,12.7741 6.4778,12.8121 C6.7178,12.9231 6.9668,13.0301 7.2268,13.1341 C7.3388,13.1781 7.4518,13.2221 7.5668,13.2651 C7.8428,13.3691 8.1278,13.4691 8.4228,13.5651 C8.5098,13.5941 8.5928,13.6241 8.6808,13.6511 C9.0598,13.7701 9.4528,13.8841 9.8578,13.9911 C9.9708,14.0211 10.0878,14.0501 10.2028,14.0781 C10.5148,14.1581 10.8328,14.2341 11.1578,14.3061 C11.2988,14.3381 11.4388,14.3691 11.5808,14.3981 C11.9458,14.4751 12.3188,14.5491 12.6978,14.6181 C12.7798,14.6331 12.8588,14.6491 12.9418,14.6641 C13.3998,14.7441 13.8688,14.8181 14.3448,14.8881 C14.4788,14.9071 14.6148,14.9241 14.7508,14.9421 C15.1108,14.9921 15.4758,15.0381 15.8438,15.0811 C15.9938,15.0981 16.1448,15.1161 16.2968,15.1331 C16.7408,15.1801 17.1888,15.2231 17.6398,15.2621 C17.6928,15.2661 17.7468,15.2721 17.8018,15.2761 C18.3058,15.3171 18.8128,15.3501 19.3208,15.3801 C19.4658,15.3881 19.6108,15.3941 19.7568,15.4011 C20.1408,15.4201 20.5248,15.4351 20.9088,15.4481 C21.0598,15.4531 21.2088,15.4581 21.3588,15.4621 C21.8718,15.4731 22.3848,15.4821 22.8958,15.4821 C23.4058,15.4821 23.9188,15.4731 24.4318,15.4621 C24.5818,15.4581 24.7328,15.4531 24.8828,15.4481 C25.2678,15.4351 25.6508,15.4201 26.0338,15.4011 C26.1808,15.3941 26.3258,15.3881 26.4718,15.3801 C26.9808,15.3501 27.4868,15.3171 27.9898,15.2761 C28.0458,15.2711 28.1008,15.2651 28.1558,15.2621 C28.6068,15.2231 29.0518,15.1801 29.4938,15.1331 C29.6478,15.1161 29.7988,15.0981 29.9508,15.0811 C30.3168,15.0381 30.6808,14.9921 31.0398,14.9431 C31.1768,14.9251 31.3148,14.9071 31.4498,14.8871 C31.9248,14.8181 32.3928,14.7441 32.8518,14.6641 C32.9348,14.6491 33.0158,14.6331 33.0988,14.6171 C33.4768,14.5491 33.8478,14.4751 34.2128,14.3981 C34.3558,14.3691 34.4948,14.3381 34.6358,14.3061 C34.9608,14.2331 35.2788,14.1571 35.5918,14.0781 C35.7058,14.0491 35.8228,14.0211 35.9358,13.9921 C36.3418,13.8841 36.7348,13.7701 37.1138,13.6511 C37.2008,13.6241 37.2828,13.5951 37.3678,13.5661 C37.6648,13.4701 37.9518,13.3691 38.2298,13.2641 C38.3428,13.2221 38.4548,13.1791 38.5658,13.1351 C38.8278,13.0301 39.0788,12.9221 39.3218,12.8101 C39.4008,12.7731 39.4848,12.7381 39.5628,12.7011 C39.8408,12.5671 40.1068,12.4291 40.3538,12.2851 L38.5618,25.5911 C34.9248,24.4241 29.8168,22.3071 24.9818,20.0081 C24.9268,18.9011 24.0178,18.0151 22.8978,18.0151 C21.7418,18.0151 20.8018,18.9561 20.8018,20.1111 C20.8018,21.2661 21.7418,22.2061 22.8978,22.2061 C23.3518,22.2061 23.7698,22.0571 24.1128,21.8101 C28.4448,23.8891 33.9758,26.3421 38.2928,27.5881 L36.5138,40.7981 Z M22.8958,4.0001 C33.3148,4.0001 40.6558,7.2281 40.7918,9.0211 L40.7658,9.2291 C40.7478,9.2911 40.7088,9.3541 40.6758,9.4181 C40.6488,9.4701 40.6288,9.5201 40.5918,9.5731 C40.5478,9.6351 40.4828,9.6981 40.4258,9.7611 C40.3748,9.8161 40.3318,9.8711 40.2708,9.9271 C40.2028,9.9881 40.1158,10.0511 40.0348,10.1131 C39.9598,10.1711 39.8938,10.2281 39.8078,10.2871 C39.7168,10.3471 39.6078,10.4091 39.5058,10.4711 C39.4068,10.5301 39.3158,10.5901 39.2048,10.6491 C39.0948,10.7091 38.9658,10.7671 38.8448,10.8271 C38.7208,10.8881 38.6048,10.9481 38.4688,11.0091 C38.3398,11.0661 38.1928,11.1231 38.0548,11.1801 C37.9048,11.2401 37.7638,11.3021 37.6038,11.3611 C37.4558,11.4171 37.2898,11.4711 37.1328,11.5251 C36.9618,11.5841 36.7978,11.6441 36.6158,11.7021 C36.4468,11.7561 36.2608,11.8061 36.0818,11.8591 C35.8918,11.9151 35.7088,11.9721 35.5088,12.0261 C35.3168,12.0781 35.1098,12.1261 34.9098,12.1761 C34.7028,12.2271 34.5028,12.2801 34.2858,12.3301 C34.0698,12.3791 33.8378,12.4241 33.6118,12.4711 C33.3938,12.5161 33.1818,12.5641 32.9538,12.6071 C32.7138,12.6531 32.4568,12.6941 32.2068,12.7371 C31.9768,12.7761 31.7538,12.8181 31.5148,12.8551 C31.2548,12.8951 30.9788,12.9311 30.7088,12.9681 C30.4648,13.0011 30.2268,13.0381 29.9748,13.0681 C29.6818,13.1041 29.3728,13.1341 29.0698,13.1651 C28.8258,13.1911 28.5898,13.2201 28.3398,13.2421 C28.0038,13.2731 27.6518,13.2961 27.3058,13.3201 C27.0728,13.3381 26.8478,13.3581 26.6098,13.3731 C26.2308,13.3951 25.8338,13.4091 25.4408,13.4261 C25.2248,13.4341 25.0148,13.4471 24.7938,13.4541 C24.1748,13.4721 23.5418,13.4821 22.8958,13.4821 C22.2498,13.4821 21.6168,13.4721 20.9968,13.4541 C20.7748,13.4471 20.5628,13.4331 20.3428,13.4251 C19.9528,13.4091 19.5598,13.3951 19.1818,13.3731 C18.9318,13.3571 18.6938,13.3361 18.4488,13.3181 C18.1158,13.2941 17.7758,13.2721 17.4528,13.2421 C17.2018,13.2201 16.9658,13.1901 16.7208,13.1651 C16.4178,13.1341 16.1088,13.1041 15.8168,13.0681 C15.5668,13.0381 15.3298,13.0021 15.0868,12.9681 C14.8168,12.9311 14.5388,12.8961 14.2778,12.8551 C14.0298,12.8171 13.7978,12.7731 13.5588,12.7321 C13.3178,12.6901 13.0708,12.6511 12.8398,12.6071 C12.6078,12.5631 12.3928,12.5151 12.1688,12.4691 C11.9468,12.4221 11.7188,12.3781 11.5058,12.3291 C11.2898,12.2801 11.0908,12.2271 10.8838,12.1761 C10.6838,12.1261 10.4758,12.0781 10.2848,12.0261 C10.0818,11.9721 9.8968,11.9141 9.7038,11.8571 C9.5278,11.8061 9.3448,11.7551 9.1778,11.7021 C8.9928,11.6431 8.8268,11.5831 8.6538,11.5221 C8.4988,11.4691 8.3358,11.4161 8.1908,11.3611 C8.0288,11.3021 7.8878,11.2391 7.7378,11.1791 C7.5998,11.1221 7.4528,11.0651 7.3248,11.0091 C7.1908,10.9481 7.0738,10.8881 6.9498,10.8271 C6.8288,10.7671 6.6988,10.7091 6.5888,10.6481 C6.4788,10.5891 6.3868,10.5291 6.2868,10.4691 C6.1858,10.4081 6.0768,10.3471 5.9868,10.2871 C5.8998,10.2271 5.8318,10.1691 5.7558,10.1101 C5.6768,10.0491 5.5908,9.9871 5.5248,9.9271 C5.4618,9.8701 5.4178,9.8131 5.3658,9.7581 C5.3098,9.6961 5.2468,9.6341 5.2028,9.5731 C5.1648,9.5191 5.1458,9.4671 5.1178,9.4131 C5.0858,9.3511 5.0468,9.2891 5.0298,9.2291 L5.0018,9.0201 C5.1408,7.2271 12.4798,4.0001 22.8958,4.0001 L22.8958,4.0001 Z M45.2548,26.2571 C45.0418,25.1071 43.7168,23.8891 41.0178,22.3471 L42.7338,9.5951 L42.7338,9.5911 L42.7338,9.5901 L42.7848,9.2001 C42.7908,9.1571 42.7938,9.1141 42.7938,9.0711 C42.7938,4.9041 32.3078,2.0001 22.8958,2.0001 C13.4848,2.0001 2.9998,4.9041 2.9998,9.0711 C2.9998,9.1151 3.0028,9.1591 3.0088,9.2031 L3.0608,9.5931 L3.0608,9.5951 L7.2898,41.0091 C7.4208,44.6851 16.9028,46.0571 22.8958,46.0571 C26.2108,46.0571 29.5338,45.7111 32.2528,45.0821 C33.3478,44.8301 34.3308,44.5331 35.1748,44.2001 C37.3408,43.3451 38.4598,42.2711 38.5038,41.0091 L40.2448,28.0801 C41.1968,28.2821 42.0618,28.4051 42.7808,28.4051 C43.7498,28.4051 44.4748,28.2001 44.8668,27.7321 C45.2168,27.3161 45.3548,26.7921 45.2548,26.2571 L45.2548,26.2571 Z')
+  const SNAPSHOT = new Path2D('M36.1992,30.791 L36.2782,30.208 C36.7902,30.537 37.1402,30.802 37.3492,30.991 C37.0482,30.971 36.6542,30.899 36.1992,30.791 L36.1992,30.791 Z M22.7372,26.535 C22.7372,26.429 22.8232,26.342 22.9292,26.342 C22.9602,26.342 22.9822,26.362 23.0082,26.375 L22.8612,26.674 C22.7952,26.653 22.7372,26.614 22.7372,26.535 L22.7372,26.535 Z M32.7042,41.835 C32.7032,41.839 32.5272,42.208 31.3422,42.676 C30.8032,42.889 30.1622,43.082 29.4352,43.249 C27.5532,43.684 25.2412,43.924 22.9282,43.924 C17.1472,43.924 13.4392,42.544 13.1622,41.882 C13.1622,41.837 13.1592,41.793 13.1532,41.749 L10.3892,21.228 C10.4372,21.252 10.4972,21.271 10.5462,21.294 C10.8732,21.451 11.2192,21.601 11.5912,21.738 C11.6202,21.749 11.6452,21.761 11.6762,21.771 C12.0802,21.917 12.5132,22.05 12.9602,22.174 C13.0822,22.208 13.2062,22.24 13.3302,22.272 C13.7052,22.37 14.0882,22.461 14.4822,22.545 C14.5772,22.565 14.6692,22.587 14.7642,22.607 C15.2432,22.704 15.7322,22.79 16.2282,22.868 C16.3492,22.887 16.4712,22.903 16.5942,22.921 C16.9992,22.98 17.4062,23.034 17.8142,23.082 C17.9382,23.096 18.0612,23.111 18.1852,23.124 C18.6872,23.179 19.1862,23.225 19.6802,23.261 C19.7662,23.268 19.8492,23.271 19.9352,23.277 C20.3552,23.306 20.7682,23.329 21.1752,23.346 C21.3032,23.351 21.4292,23.356 21.5562,23.36 C22.0272,23.376 22.4902,23.386 22.9282,23.386 C23.3672,23.386 23.8302,23.376 24.3012,23.36 C24.4282,23.356 24.5542,23.351 24.6832,23.346 C25.0912,23.329 25.5052,23.306 25.9272,23.277 C26.0112,23.271 26.0922,23.268 26.1772,23.261 C26.6702,23.225 27.1682,23.179 27.6692,23.125 C27.7972,23.111 27.9242,23.095 28.0522,23.081 C28.4572,23.034 28.8592,22.98 29.2622,22.921 C29.3862,22.903 29.5092,22.887 29.6322,22.867 C30.1272,22.79 30.6162,22.704 31.0952,22.607 C31.1912,22.587 31.2832,22.565 31.3792,22.544 C31.7722,22.461 32.1552,22.37 32.5302,22.272 C32.6542,22.24 32.7772,22.208 32.8982,22.174 C33.3452,22.049 33.7782,21.917 34.1832,21.771 C34.2152,21.76 34.2412,21.748 34.2712,21.736 C34.6422,21.6 34.9872,21.451 35.3142,21.294 C35.3632,21.271 35.4232,21.252 35.4702,21.228 L34.2622,30.228 C31.6532,29.365 28.0762,27.877 24.7122,26.283 C24.5882,25.406 23.8402,24.728 22.9292,24.728 C21.9322,24.728 21.1222,25.539 21.1222,26.535 C21.1222,27.532 21.9322,28.342 22.9292,28.342 C23.2622,28.342 23.5712,28.246 23.8392,28.088 C28.0672,30.116 31.4522,31.501 33.9912,32.249 L32.7042,41.835 Z M22.9282,14.922 C30.5962,14.922 35.7142,17.326 35.8562,18.354 L35.8442,18.451 C35.8332,18.485 35.8092,18.521 35.7892,18.557 C35.7712,18.588 35.7572,18.619 35.7312,18.651 C35.7032,18.687 35.6632,18.725 35.6262,18.762 C35.5912,18.797 35.5592,18.832 35.5162,18.868 C35.4712,18.906 35.4162,18.944 35.3632,18.983 C35.3102,19.021 35.2622,19.059 35.2002,19.099 C35.1412,19.136 35.0712,19.175 35.0052,19.213 C34.9332,19.254 34.8662,19.295 34.7862,19.337 C34.7142,19.375 34.6302,19.414 34.5502,19.452 C34.4602,19.495 34.3742,19.538 34.2752,19.581 C34.1902,19.618 34.0942,19.655 34.0032,19.692 C33.8942,19.737 33.7892,19.781 33.6712,19.825 C33.5722,19.862 33.4632,19.898 33.3572,19.935 C33.2312,19.978 33.1102,20.022 32.9752,20.065 C32.8632,20.102 32.7392,20.136 32.6222,20.171 C32.4792,20.214 32.3412,20.257 32.1892,20.298 C32.0622,20.333 31.9242,20.366 31.7902,20.4 C31.6342,20.44 31.4822,20.481 31.3172,20.519 C31.1742,20.552 31.0192,20.583 30.8702,20.616 C30.7002,20.652 30.5362,20.689 30.3582,20.724 C30.1992,20.755 30.0272,20.784 29.8612,20.813 C29.6802,20.845 29.5052,20.879 29.3172,20.909 C29.1372,20.938 28.9452,20.963 28.7582,20.989 C28.5702,21.016 28.3882,21.045 28.1942,21.069 C27.9902,21.095 27.7732,21.116 27.5612,21.14 C27.3722,21.16 27.1872,21.183 26.9922,21.202 C26.7622,21.223 26.5202,21.239 26.2822,21.257 C26.0922,21.272 25.9072,21.289 25.7112,21.301 C25.4462,21.318 25.1682,21.328 24.8942,21.339 C24.7142,21.347 24.5402,21.358 24.3562,21.364 C23.8922,21.378 23.4162,21.386 22.9282,21.386 C22.4402,21.386 21.9652,21.378 21.5012,21.364 C21.3232,21.359 21.1552,21.348 20.9792,21.34 C20.7002,21.328 20.4172,21.318 20.1452,21.301 C19.9652,21.29 19.7952,21.274 19.6192,21.261 C19.3652,21.242 19.1072,21.224 18.8632,21.201 C18.6882,21.185 18.5252,21.164 18.3552,21.146 C18.1232,21.121 17.8862,21.097 17.6612,21.069 C17.4882,21.047 17.3272,21.021 17.1592,20.998 C16.9502,20.968 16.7372,20.94 16.5362,20.908 C16.3712,20.881 16.2172,20.852 16.0562,20.823 C15.8682,20.791 15.6762,20.758 15.4962,20.723 C15.3382,20.692 15.1922,20.659 15.0412,20.626 C14.8712,20.59 14.6972,20.555 14.5362,20.518 C14.3912,20.484 14.2602,20.448 14.1222,20.414 C13.9682,20.375 13.8092,20.336 13.6632,20.296 C13.5292,20.26 13.4072,20.222 13.2802,20.184 C13.1452,20.144 13.0062,20.104 12.8792,20.064 C12.7592,20.025 12.6512,19.986 12.5382,19.947 C12.4182,19.906 12.2942,19.865 12.1812,19.823 C12.0772,19.784 11.9852,19.744 11.8872,19.705 C11.7842,19.663 11.6762,19.621 11.5802,19.579 C11.4902,19.54 11.4122,19.5 11.3302,19.461 C11.2422,19.419 11.1492,19.377 11.0692,19.335 C10.9962,19.297 10.9342,19.259 10.8692,19.221 C10.7962,19.18 10.7202,19.138 10.6562,19.097 C10.5992,19.06 10.5532,19.024 10.5042,18.988 C10.4472,18.947 10.3882,18.906 10.3422,18.867 C10.3012,18.833 10.2702,18.799 10.2372,18.766 C10.1982,18.727 10.1562,18.688 10.1282,18.65 C10.1022,18.619 10.0892,18.589 10.0712,18.559 C10.0502,18.522 10.0262,18.485 10.0152,18.45 L10.0032,18.354 C10.1452,17.326 15.2622,14.922 22.9282,14.922 L22.9282,14.922 Z M39.6692,31.017 C39.4982,30.1 38.5532,29.194 36.5692,28.043 L37.8122,18.817 L37.8122,18.816 L37.8122,18.816 L37.8502,18.529 C37.8562,18.485 37.8592,18.441 37.8592,18.397 C37.8592,15.123 30.1392,12.922 22.9282,12.922 C15.7192,12.922 8.0002,15.123 8.0002,18.397 C8.0002,18.441 8.0032,18.485 8.0092,18.529 L8.0472,18.816 L8.0472,18.816 L8.0472,18.817 L11.1642,41.962 C11.2892,44.867 18.2412,45.924 22.9282,45.924 C25.3882,45.924 27.8592,45.666 29.8862,45.198 C30.7082,45.008 31.4452,44.787 32.0772,44.537 C33.7722,43.866 34.6532,42.999 34.6952,41.961 L35.9382,32.731 C36.5532,32.846 37.0972,32.907 37.5592,32.907 C38.4092,32.907 38.9982,32.712 39.3252,32.322 C39.6352,31.954 39.7572,31.491 39.6692,31.017 L39.6692,31.017 Z M12.6212,13.481 L10.6212,13.481 L10.6212,10.861 C10.6212,10.309 11.0682,9.861 11.6212,9.861 L34.3302,9.861 C34.8832,9.861 35.3302,10.309 35.3302,10.861 L35.3302,13.481 L33.3302,13.481 L33.3302,11.861 L12.6212,11.861 L12.6212,13.481 Z M16.0952,4 L29.8552,4 L32.0442,6.367 L13.9072,6.367 L16.0952,4 Z M11.6212,8.367 L34.3302,8.367 C34.7272,8.367 35.0872,8.132 35.2462,7.768 C35.4052,7.404 35.3342,6.98 35.0642,6.688 L31.0272,2.321 C30.8382,2.116 30.5722,2 30.2932,2 L15.6582,2 C15.3792,2 15.1132,2.116 14.9242,2.321 L10.8872,6.688 C10.6172,6.98 10.5462,7.404 10.7052,7.768 C10.8642,8.132 11.2232,8.367 11.6212,8.367 L11.6212,8.367 Z')
+
+  // 시각 구간(초)
+  const T_DETACH = 1.4
+  const T_REATTACH = 2.2
+  const T_REATTACH_DONE = 4.8
+  const T_BLOCK_START = 7.0
+  const T_BLOCK_HIT = 9.0
+  const T_BLOCK_END = 12.4
+  const T_SNAP1 = 13.0
+  const T_WRITE_D = 16.6
+  const T_SNAP2 = 19.2
+  const T_RESTORE = 22.8
+  const T_ATTACH_C = 26.8
+  const END = 30.0
+
+  let P
+  function setup(view) {
+    const { narrow } = view
+    P = narrow
+      ? {
+          W: 350, H: 690, narrow, font: view.font,
+          region: [8, 6, 334, 676],
+          aza: [16, 30, 318, 214],
+          m6: [24, 52, 134, 74],
+          r6a: [24, 152, 134, 82],
+          volA: [176, 52, 150, 182],
+          s3: [16, 282, 318, 178],
+          snap1: [24, 326, 146, 124],
+          snap2: [180, 326, 146, 124],
+          azc: [16, 484, 318, 188],
+          volC: [24, 508, 154, 154],
+          r6c: [196, 530, 130, 110],
+        }
+      : {
+          W: 722, H: 438, narrow, font: view.font,
+          region: [10, 8, 702, 422],
+          aza: [20, 34, 232, 386],
+          m6: [30, 60, 212, 68],
+          volA: [30, 154, 212, 136],
+          r6a: [30, 318, 212, 90],
+          s3: [272, 128, 204, 292],
+          snap1: [284, 184, 180, 102],
+          snap2: [284, 300, 180, 108],
+          azc: [496, 34, 206, 386],
+          r6c: [506, 60, 186, 92],
+          volC: [506, 194, 186, 156],
+        }
+  }
+
+  /* ---- 그리기 보조 ---- */
+
+  function txt(pen, x, y, str, { size = 12, weight = 400, align = 'left', color = INK, mono = false, alpha = 1 } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.font = `${weight} ${size}px ${mono ? MONO : P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  function card(pen, x, y, w, h, r = 7, { fill = '#fff', alpha = 1, stroke = 'rgba(38,56,58,0.18)', dash = null, blur = 9 } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    if (fill) {
+      pen.shadowColor = 'rgba(28,52,56,0.2)'
+      pen.shadowBlur = blur
+      pen.shadowOffsetY = 2.5
+      pen.fillStyle = fill
+      pen.beginPath()
+      pen.roundRect(x, y, w, h, r)
+      pen.fill()
+      pen.shadowColor = 'transparent'
+    }
+    if (stroke) {
+      pen.strokeStyle = stroke
+      pen.lineWidth = dash ? 1.2 : 0.8
+      pen.setLineDash(dash || [])
+      pen.beginPath()
+      pen.roundRect(x, y, w, h, r)
+      pen.stroke()
+      pen.setLineDash([])
+    }
+    pen.restore()
+  }
+
+  function glow(pen, x, y, w, h, on, r = 6) {
+    if (on <= 0.01) return
+    pen.fillStyle = rgba(MARK, 0.8 * on)
+    pen.beginPath()
+    pen.roundRect(x - 4, y - 4, w + 8, h + 8, r)
+    pen.fill()
+  }
+
+  function icon(pen, path, color, x, y, size) {
+    pen.save()
+    pen.translate(x, y)
+    pen.scale(size / 48, size / 48)
+    pen.fillStyle = color
+    pen.fill(path, 'evenodd')
+    pen.restore()
+  }
+
+  function statusDot(pen, x, y, on) {
+    pen.beginPath()
+    pen.arc(x, y, 4.2, 0, Math.PI * 2)
+    pen.fillStyle = on ? rgba(GREEN, 1) : '#aab3b4'
+    pen.fill()
+  }
+
+  function blockTile(pen, x, y, w, h, idx, alpha = 1, lit = 0) {
+    if (alpha <= 0.01) return
+    const b = BLOCKS[idx]
+    pen.save()
+    pen.globalAlpha *= alpha
+    glow(pen, x, y, w, h, lit, 5)
+    pen.fillStyle = rgba(b.col, 1)
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 4.5)
+    pen.fill()
+    pen.strokeStyle = 'rgba(38,56,58,0.28)'
+    pen.lineWidth = 0.8
+    pen.stroke()
+    // 블록 안 데이터 줄 무늬 (충분히 큰 블록에만 하단 여백에 배치)
+    if (h >= 42) {
+      pen.fillStyle = 'rgba(255,255,255,0.24)'
+      pen.fillRect(x + 6, y + h - 6.5, w - 12, 2.5)
+    }
+    txt(pen, x + w / 2, y + (h >= 46 ? 19 : 15), b.id, { size: h >= 46 ? 13 : 12.5, weight: 600, align: 'center', color: [255, 255, 255] })
+    txt(pen, x + w / 2, y + (h >= 46 ? 34 : 28.5), b.sub, { size: 11, align: 'center', color: [255, 255, 255] })
+    pen.restore()
+  }
+
+  function arrowHead(pen, x0, y0, x1, y1, color, size = 7) {
+    const a = Math.atan2(y1 - y0, x1 - x0)
+    pen.fillStyle = color
+    pen.beginPath()
+    pen.moveTo(x1, y1)
+    pen.lineTo(x1 - size * Math.cos(a - 0.45), y1 - size * Math.sin(a - 0.45))
+    pen.lineTo(x1 - size * Math.cos(a + 0.45), y1 - size * Math.sin(a + 0.45))
+    pen.closePath()
+    pen.fill()
+  }
+
+  function lineArrow(pen, pts, color, { width = 2.4, dash = null, head = true } = {}) {
+    if (pts.length < 2) return
+    pen.save()
+    pen.strokeStyle = color
+    pen.lineWidth = width
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+    pen.setLineDash(dash || [])
+    pen.beginPath()
+    pen.moveTo(pts[0][0], pts[0][1])
+    for (let i = 1; i < pts.length; i++) pen.lineTo(pts[i][0], pts[i][1])
+    pen.stroke()
+    pen.setLineDash([])
+    if (head) arrowHead(pen, pts[pts.length - 2][0], pts[pts.length - 2][1], pts[pts.length - 1][0], pts[pts.length - 1][1], color)
+    pen.restore()
+  }
+
+  /* ---- 블록 슬롯 좌표 ---- */
+
+  function volASlot(i) {
+    const [x, y, w] = P.volA
+    if (P.narrow) {
+      const col = i % 2, row = Math.floor(i / 2)
+      return [x + 12 + col * 66, y + 52 + row * 50, 60, 42]
+    }
+    return [x + 10 + i * 49, y + 44, 44, 52]
+  }
+
+  function snap1Slot(i) {
+    const [x, y] = P.snap1
+    if (P.narrow) {
+      const bw = 40
+      return [x + 9 + i * (bw + 4), y + 58, bw, 48]
+    }
+    return [x + 12 + i * 54, y + 40, 48, 48]
+  }
+
+  function snap2DSlot() {
+    const [x, y] = P.snap2
+    return P.narrow ? [x + 92, y + 58, 44, 48] : [x + 120, y + 44, 48, 48]
+  }
+
+  function volCSlot(i) {
+    const [x, y] = P.volC
+    const col = i % 2, row = Math.floor(i / 2)
+    return P.narrow ? [x + 12 + col * 68, y + 40 + row * 44, 62, 36] : [x + 14 + col * 82, y + 44 + row * 44, 76, 36]
+  }
+
+  const lerpRect = (a, b, t, lift = 14) => [
+    mix(a[0], b[0], t),
+    mix(a[1], b[1], t) - lift * Math.sin(Math.PI * t),
+    mix(a[2], b[2], t),
+    mix(a[3], b[3], t),
+  ]
+
+  const litWindow = (time, a, b) => phase(time, a, a + 0.3) * (1 - phase(time, b, b + 0.45))
+
+  /* ---- 장면 그리기 ---- */
+
+  function paint(pen, time) {
+    const { W, H, narrow, region, aza, m6, volA, r6a, s3, snap1, snap2, azc, volC, r6c } = P
+    pen.globalAlpha = 1
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    // 1. 리전과 두 가용 영역 경계
+    card(pen, ...region, 8, { fill: null, stroke: REGION_TEAL, dash: [6, 4], blur: 0 })
+    txt(pen, region[0] + 10, region[1] + 17, '서울 리전 (ap-northeast-2)', { size: 12, weight: 600, color: [0, 128, 130] })
+
+    card(pen, ...aza, 7, { fill: 'rgba(255,255,255,0.42)', stroke: 'rgba(38,56,58,0.34)', dash: [5, 4], blur: 0 })
+    txt(pen, aza[0] + 10, aza[1] + 16, '가용 영역 ap-northeast-2a', { size: 11.5, weight: 600 })
+
+    card(pen, ...azc, 7, { fill: 'rgba(255,255,255,0.42)', stroke: 'rgba(38,56,58,0.34)', dash: [5, 4], blur: 0 })
+    txt(pen, azc[0] + 10, azc[1] + 16, '가용 영역 ap-northeast-2c', { size: 11.5, weight: 600 })
+
+    // 2. AZ-a: m6id.4xlarge (중지 후 분리) & r6id.4xlarge (재연결 후 실행)
+    const m6Stopped = phase(time, T_DETACH - 0.3, T_DETACH + 0.3)
+    const detachP = phase(time, T_DETACH, T_DETACH + 1.2)
+    const reattachP = phase(time, T_REATTACH, T_REATTACH_DONE)
+    const dWritten = phase(time, T_WRITE_D + 0.4, T_WRITE_D + 1.8)
+
+    // m6id 카드
+    card(pen, ...m6, 6, { fill: m6Stopped > 0.5 ? '#f2f5f5' : '#fff' })
+    icon(pen, INSTANCE, '#ED7100', m6[0] + 8, m6[1] + 8, 22)
+    txt(pen, m6[0] + 35, m6[1] + 22, 'm6id.4xlarge', { size: narrow ? 11.5 : 12.5, weight: 600, mono: true })
+    if (!narrow) {
+      const mState = m6Stopped > 0.5 ? 'stopped' : 'running'
+      txt(pen, m6[0] + m6[2] - 10, m6[1] + 22, mState, { size: 11, align: 'right', mono: true })
+      statusDot(pen, m6[0] + m6[2] - 62, m6[1] + 18, m6Stopped <= 0.5)
+      txt(pen, m6[0] + 35, m6[1] + 44, m6Stopped > 0.5 ? '64 GiB RAM, 중지 후 분리' : '64 GiB RAM, 정렬 단계 실행', { size: 11.5 })
+    } else {
+      statusDot(pen, m6[0] + 16, m6[1] + 44, m6Stopped <= 0.5)
+      txt(pen, m6[0] + 26, m6[1] + 48, m6Stopped > 0.5 ? 'stopped (분리)' : 'running', { size: 11, mono: true })
+      txt(pen, m6[0] + 10, m6[1] + 64, '64 GiB RAM', { size: 11 })
+    }
+
+    // r6id (AZ-a) 카드
+    const r6Lit = Math.max(litWindow(time, T_REATTACH + 0.5, T_REATTACH_DONE + 0.4), litWindow(time, T_WRITE_D, T_WRITE_D + 1.6))
+    glow(pen, ...r6a, r6Lit, 7)
+    card(pen, ...r6a, 6)
+    icon(pen, INSTANCE, '#ED7100', r6a[0] + 8, r6a[1] + 8, 22)
+    txt(pen, r6a[0] + 35, r6a[1] + 22, 'r6id.4xlarge', { size: narrow ? 11.5 : 12.5, weight: 600, mono: true })
+    const r6On = reattachP > 0.25
+    if (!narrow) {
+      txt(pen, r6a[0] + r6a[2] - 10, r6a[1] + 22, r6On ? 'running' : 'ready', { size: 11, align: 'right', mono: true })
+      statusDot(pen, r6a[0] + r6a[2] - 62, r6a[1] + 18, r6On)
+      txt(pen, r6a[0] + 35, r6a[1] + 44, '128 GiB RAM, 메모리 분석', { size: 11.5 })
+      const pill = dWritten > 0.5 ? 'S02.bam 블록 D 기록 완료' : reattachP > 0.85 ? '/data 재연결 완료' : reattachP > 0.05 ? '/data 볼륨 연결 중' : '같은 AZ 인스턴스 대기'
+      card(pen, r6a[0] + 10, r6a[1] + 56, r6a[2] - 20, 24, 4, { fill: reattachP > 0.85 ? '#e4f0ee' : '#f2f5f5', stroke: null, blur: 0 })
+      txt(pen, r6a[0] + r6a[2] / 2, r6a[1] + 72, pill, { size: 11.5, weight: reattachP > 0.85 ? 600 : 400, align: 'center', color: reattachP > 0.85 ? TEAL : INK })
+    } else {
+      statusDot(pen, r6a[0] + 16, r6a[1] + 44, r6On)
+      txt(pen, r6a[0] + 26, r6a[1] + 48, r6On ? 'running' : 'ready', { size: 11, mono: true })
+      txt(pen, r6a[0] + 10, r6a[1] + 68, dWritten > 0.5 ? '블록 D 기록 완료' : reattachP > 0.85 ? '/data 재연결' : '128 GiB RAM', { size: 11, color: reattachP > 0.85 ? TEAL : INK })
+    }
+
+    // /data EBS 볼륨 카드 (AZ-a)
+    const volALit = Math.max(litWindow(time, T_DETACH, T_REATTACH_DONE), litWindow(time, T_WRITE_D, T_WRITE_D + 1.8))
+    glow(pen, ...volA, volALit * 0.55, 7)
+    card(pen, ...volA, 6)
+    icon(pen, VOLUME, '#7AA116', volA[0] + 8, volA[1] + 8, 22)
+    txt(pen, volA[0] + 34, volA[1] + 22, 'EBS gp3 (/data)', { size: narrow ? 11.5 : 12.5, weight: 600 })
+    if (!narrow) txt(pen, volA[0] + volA[2] - 10, volA[1] + 22, '500 GiB', { size: 11, align: 'right', mono: true })
+    else txt(pen, volA[0] + 34, volA[1] + 38, '500 GiB 할당', { size: 11 })
+
+    // 볼륨 내부 블록 A, B, C (+ D)
+    for (let i = 0; i < 3; i++) {
+      const s = volASlot(i)
+      blockTile(pen, ...s, i, 1, litWindow(time, T_SNAP1 + i * 0.45, T_SNAP1 + i * 0.45 + 0.8))
+    }
+    const slotD = volASlot(3)
+    if (dWritten < 0.05) {
+      card(pen, ...slotD, 4.5, { fill: '#f3f5f5', stroke: 'rgba(38,56,58,0.28)', dash: [3, 3], blur: 0 })
+      txt(pen, slotD[0] + slotD[2] / 2, slotD[1] + slotD[3] / 2 + 4, '빈 공간', { size: 11, align: 'center', color: [120, 134, 136] })
+    } else {
+      blockTile(pen, ...slotD, 3, dWritten, Math.max(litWindow(time, T_WRITE_D + 0.4, T_WRITE_D + 1.9), litWindow(time, T_SNAP2, T_SNAP2 + 1.3)))
+    }
+    const usedText = dWritten > 0.5 ? '사용 블록: 130 GiB (D 추가)' : '사용 블록: 120 GiB'
+    txt(pen, volA[0] + volA[2] / 2, volA[1] + volA[3] - 12, usedText, { size: 11.5, align: 'center', weight: dWritten > 0.5 ? 600 : 400 })
+
+    // AZ-a 내부 연결선 (분리 & 재연결)
+    if (!narrow) {
+      const mx = volA[0] + volA[2] / 2
+      // m6 -> volA
+      if (detachP < 0.95) {
+        lineArrow(pen, [[mx, m6[1] + m6[3]], [mx, volA[1]]], rgba(TEAL, 1 - detachP), { width: 2.8, head: false })
+        txt(pen, mx + 10, (m6[1] + m6[3] + volA[1]) / 2 + 4, detachP > 0.15 ? '1. 분리' : '연결됨', { size: 11.5, color: detachP > 0.15 ? CORAL : TEAL, alpha: 1 - detachP * 0.7 })
+      } else {
+        lineArrow(pen, [[mx, m6[1] + m6[3] + 2], [mx, volA[1] - 2]], rgba(INK, 0.25), { width: 1.4, dash: [4, 4], head: false })
+        txt(pen, mx + 10, (m6[1] + m6[3] + volA[1]) / 2 + 4, '분리됨', { size: 11, color: [110, 124, 126] })
+      }
+      // volA -> r6a
+      if (reattachP > 0.02) {
+        const yEnd = mix(volA[1] + volA[3], r6a[1], reattachP)
+        lineArrow(pen, [[mx, volA[1] + volA[3]], [mx, yEnd]], rgba(TEAL, 1), { width: 2.8, head: reattachP > 0.2 })
+        txt(pen, mx + 10, (volA[1] + volA[3] + r6a[1]) / 2 + 4, reattachP > 0.85 ? '2. 재연결' : '연결 중', { size: 11.5, weight: 600, color: TEAL })
+      }
+    } else {
+      // 좁은 화면: 수평 연결선
+      const yTop = m6[1] + m6[3] / 2
+      const yBot = r6a[1] + r6a[3] / 2
+      if (detachP < 0.95) {
+        lineArrow(pen, [[m6[0] + m6[2], yTop], [volA[0], yTop]], rgba(TEAL, 1 - detachP), { width: 2.6, head: false })
+      } else {
+        lineArrow(pen, [[m6[0] + m6[2] + 2, yTop], [volA[0] - 2, yTop]], rgba(INK, 0.25), { width: 1.3, dash: [3, 3], head: false })
+      }
+      if (reattachP > 0.02) {
+        const xEnd = mix(volA[0], r6a[0] + r6a[2], reattachP)
+        lineArrow(pen, [[volA[0], yBot], [xEnd, yBot]], rgba(TEAL, 1), { width: 2.6, head: reattachP > 0.25 })
+      }
+    }
+
+    // 3. Phase 2: AZ-c 직접 연결 시도와 차단 표시
+    const blockGrow = phase(time, T_BLOCK_START, T_BLOCK_HIT)
+    const blockFade = 1 - phase(time, T_BLOCK_END, T_BLOCK_END + 0.8)
+    const blockOn = blockGrow * blockFade
+    if (blockOn > 0.01) {
+      if (!narrow) {
+        const yLane = 84
+        const xStart = aza[0] + aza[2]
+        const xWall = azc[0] - 14
+        const xNow = mix(xStart, xWall, blockGrow)
+        pen.save()
+        pen.globalAlpha *= blockFade
+        lineArrow(pen, [[volA[0] + volA[2], 164], [xStart + 10, 164], [xStart + 10, yLane], [xNow, yLane]], rgba(CORAL, 0.95), { width: 2.4, dash: [6, 4], head: blockGrow < 0.92 })
+        if (blockGrow > 0.82) {
+          const hit = phase(time, T_BLOCK_HIT - 0.2, T_BLOCK_HIT + 0.3)
+          // 차단 장벽 T-bar + X
+          pen.strokeStyle = rgba(CORAL, hit)
+          pen.lineWidth = 3.2
+          pen.beginPath()
+          pen.moveTo(xWall, yLane - 16)
+          pen.lineTo(xWall, yLane + 16)
+          pen.stroke()
+          card(pen, 286, 44, 176, 30, 5, { fill: '#fdecea', stroke: rgba(CORAL, 0.9), alpha: hit, blur: 4 })
+          txt(pen, 374, 63, 'AZ 경계: 직접 연결 불가', { size: 12, weight: 600, align: 'center', color: [176, 62, 44], alpha: hit })
+        }
+        pen.restore()
+      } else {
+        const hit = phase(time, T_BLOCK_HIT - 0.2, T_BLOCK_HIT + 0.3) * blockFade
+        card(pen, 24, 248, 302, 28, 5, { fill: '#fdecea', stroke: rgba(CORAL, 0.9), alpha: Math.max(hit, blockOn * 0.7), blur: 4 })
+        txt(pen, 175, 266, 'AZ 경계: ap-northeast-2c 직접 연결 불가', { size: 11.5, weight: 600, align: 'center', color: [176, 62, 44], alpha: Math.max(hit, blockOn * 0.7) })
+      }
+    }
+
+    // 4. S3 기반 스냅샷 저장소 (리전 내 모든 AZ 자동 복제)
+    const s3Active = phase(time, T_SNAP1 - 0.5, T_SNAP1 + 0.3)
+    card(pen, ...s3, 7, { fill: s3Active > 0.1 ? '#eef4fa' : '#f4f6f6', stroke: s3Active > 0.1 ? 'rgba(60,84,136,0.35)' : 'rgba(38,56,58,0.18)' })
+    icon(pen, BUCKET, '#7AA116', s3[0] + 10, s3[1] + 9, 24)
+    txt(pen, s3[0] + 40, s3[1] + 22, 'S3 스냅샷 저장소', { size: 13, weight: 600 })
+    txt(pen, s3[0] + 40, s3[1] + 38, '리전 내 모든 AZ 자동 복제', { size: 11, color: TEAL })
+
+    // 스냅샷 1 카드
+    const s1Open = phase(time, T_SNAP1, T_SNAP1 + 0.4)
+    card(pen, ...snap1, 6, { fill: '#fff', alpha: 0.35 + 0.65 * s1Open })
+    icon(pen, SNAPSHOT, '#7AA116', snap1[0] + 7, snap1[1] + 7, 20)
+    txt(pen, snap1[0] + 31, snap1[1] + 21, narrow ? '스냅샷 1' : '스냅샷 1 (초기)', { size: 12, weight: 600, alpha: 0.4 + 0.6 * s1Open })
+    txt(pen, snap1[0] + snap1[2] - 8, snap1[1] + (narrow ? 39 : 21), '120 GiB', { size: 11, align: 'right', mono: true, alpha: phase(time, T_SNAP1 + 2.2, T_SNAP1 + 2.6) })
+    for (let i = 0; i < 3; i++) {
+      const arr = phase(time, T_SNAP1 + 0.9 + i * 0.55, T_SNAP1 + 1.2 + i * 0.55)
+      const s = snap1Slot(i)
+      if (arr < 0.05) {
+        card(pen, ...s, 4, { fill: '#f3f5f5', stroke: 'rgba(38,56,58,0.2)', dash: [3, 3], blur: 0 })
+      } else {
+        blockTile(pen, ...s, i, arr, litWindow(time, T_SNAP1 + 1.0 + i * 0.55, T_SNAP1 + 1.5 + i * 0.55))
+      }
+    }
+
+    // 스냅샷 2 카드 (증분)
+    const s2Open = phase(time, T_SNAP2 - 0.2, T_SNAP2 + 0.4)
+    card(pen, ...snap2, 6, { fill: '#fff', alpha: 0.35 + 0.65 * s2Open })
+    icon(pen, SNAPSHOT, '#7AA116', snap2[0] + 7, snap2[1] + 7, 20)
+    txt(pen, snap2[0] + 31, snap2[1] + 21, narrow ? '스냅샷 2' : '스냅샷 2 (증분)', { size: 12, weight: 600, alpha: 0.4 + 0.6 * s2Open })
+    txt(pen, snap2[0] + snap2[2] - 8, snap2[1] + (narrow ? 39 : 21), '+10 GiB', { size: 11, align: 'right', mono: true, color: [182, 108, 12], alpha: phase(time, T_SNAP2 + 1.5, T_SNAP2 + 2.0) })
+
+    // A, B, C 참조 박스 + 스냅샷 1로 올라가는 참조 점선
+    const refBox = narrow ? [snap2[0] + 8, snap2[1] + 58, 78, 48] : [snap2[0] + 10, snap2[1] + 44, 102, 48]
+    const refAlpha = phase(time, T_SNAP2 + 0.2, T_SNAP2 + 0.8)
+    card(pen, ...refBox, 4.5, { fill: '#f3f6f7', stroke: rgba(TEAL, 0.55), dash: [4, 3], alpha: refAlpha, blur: 0 })
+    txt(pen, refBox[0] + refBox[2] / 2, refBox[1] + 20, 'A, B, C 참조', { size: 11, weight: 600, align: 'center', color: TEAL, alpha: refAlpha })
+    txt(pen, refBox[0] + refBox[2] / 2, refBox[1] + 37, '재복사 없음', { size: 11, align: 'center', color: [96, 112, 114], alpha: refAlpha })
+    if (refAlpha > 0.1 && !narrow) {
+      lineArrow(pen, [[refBox[0] + refBox[2] / 2, snap2[1]], [refBox[0] + refBox[2] / 2, snap1[1] + snap1[3]]], rgba(TEAL, 0.6 * refAlpha), { width: 1.5, dash: [3, 3], head: true })
+    }
+
+    const dInSnap2 = phase(time, T_SNAP2 + 1.4, T_SNAP2 + 1.8)
+    const sd = snap2DSlot()
+    if (dInSnap2 < 0.05) {
+      card(pen, ...sd, 4, { fill: '#f3f5f5', stroke: 'rgba(38,56,58,0.2)', dash: [3, 3], blur: 0 })
+    } else {
+      blockTile(pen, ...sd, 3, dInSnap2, litWindow(time, T_SNAP2 + 1.4, T_SNAP2 + 2.4))
+    }
+
+    // 5. AZ-c: 대기 인스턴스와 스냅샷에서 복원된 새 EBS 볼륨
+    const restStart = phase(time, T_RESTORE, T_RESTORE + 0.5)
+    const attachC = phase(time, T_ATTACH_C, T_ATTACH_C + 1.5)
+
+    // r6id (AZ-c) 카드
+    glow(pen, ...r6c, litWindow(time, T_ATTACH_C + 0.4, T_ATTACH_C + 2.2), 7)
+    card(pen, ...r6c, 6)
+    icon(pen, INSTANCE, '#ED7100', r6c[0] + 8, r6c[1] + 8, 22)
+    txt(pen, r6c[0] + 35, r6c[1] + 22, 'r6id.4xlarge', { size: narrow ? 11.5 : 12.5, weight: 600, mono: true })
+    if (!narrow) {
+      txt(pen, r6c[0] + 35, r6c[1] + 44, '128 GiB RAM', { size: 11.5 })
+      const cState = attachC > 0.5 ? 'running' : 'waiting'
+      txt(pen, r6c[0] + r6c[2] - 10, r6c[1] + 44, cState, { size: 11, align: 'right', mono: true })
+      statusDot(pen, r6c[0] + r6c[2] - 63, r6c[1] + 40, attachC > 0.5)
+      card(pen, r6c[0] + 10, r6c[1] + 58, r6c[2] - 20, 24, 4, { fill: attachC > 0.8 ? '#e4f0ee' : '#f2f5f5', stroke: null, blur: 0 })
+      txt(pen, r6c[0] + r6c[2] / 2, r6c[1] + 74, attachC > 0.8 ? '복원 볼륨 연결 완료' : '스냅샷 복원 대기', { size: 11.5, weight: attachC > 0.8 ? 600 : 400, align: 'center', color: attachC > 0.8 ? TEAL : INK })
+    } else {
+      statusDot(pen, r6c[0] + 16, r6c[1] + 44, attachC > 0.5)
+      txt(pen, r6c[0] + 26, r6c[1] + 48, attachC > 0.5 ? 'running' : 'waiting', { size: 11, mono: true })
+      txt(pen, r6c[0] + 10, r6c[1] + 72, '128 GiB RAM', { size: 11 })
+      txt(pen, r6c[0] + 10, r6c[1] + 92, attachC > 0.8 ? '복원 볼륨 연결' : '볼륨 대기 중', { size: 11, weight: attachC > 0.8 ? 600 : 400, color: attachC > 0.8 ? TEAL : INK })
+    }
+
+    // 복원된 EBS 볼륨 카드 (AZ-c)
+    if (restStart < 0.05) {
+      card(pen, ...volC, 6, { fill: 'rgba(255,255,255,0.45)', stroke: 'rgba(38,56,58,0.28)', dash: [5, 4], blur: 0 })
+      txt(pen, volC[0] + volC[2] / 2, volC[1] + volC[3] / 2 + 4, '새 EBS 볼륨 복원 위치', { size: 11.5, align: 'center', color: [110, 124, 126] })
+    } else {
+      glow(pen, ...volC, litWindow(time, T_RESTORE + 2.4, T_ATTACH_C + 0.8) * 0.6, 7)
+      card(pen, ...volC, 6, { fill: '#fff', alpha: restStart })
+      icon(pen, VOLUME, '#7AA116', volC[0] + 8, volC[1] + 8, 22)
+      txt(pen, volC[0] + 34, volC[1] + 22, '복원 EBS 볼륨', { size: narrow ? 11.5 : 12.5, weight: 600, alpha: restStart })
+      for (let i = 0; i < 4; i++) {
+        const arr = phase(time, T_RESTORE + 1.1 + i * 0.5, T_RESTORE + 1.45 + i * 0.5)
+        const s = volCSlot(i)
+        if (arr < 0.05) {
+          card(pen, ...s, 4, { fill: '#f3f5f5', stroke: 'rgba(38,56,58,0.2)', dash: [3, 3], blur: 0 })
+        } else {
+          blockTile(pen, ...s, i, arr, litWindow(time, T_RESTORE + 1.2 + i * 0.5, T_RESTORE + 1.8 + i * 0.5))
+        }
+      }
+      const doneC = phase(time, T_RESTORE + 3.0, T_RESTORE + 3.5)
+      txt(pen, volC[0] + volC[2] / 2, volC[1] + volC[3] - 11, doneC > 0.5 ? '130 GiB 복원 완료' : '스냅샷에서 블록 복원 중', { size: 11.5, weight: doneC > 0.5 ? 600 : 400, align: 'center', color: doneC > 0.5 ? TEAL : INK, alpha: restStart })
+    }
+
+    // AZ-c 복원 볼륨 -> r6id 연결선
+    if (attachC > 0.02) {
+      if (!narrow) {
+        const cx = volC[0] + volC[2] / 2
+        lineArrow(pen, [[cx, volC[1]], [cx, mix(volC[1], r6c[1] + r6c[3], attachC)]], rgba(TEAL, 1), { width: 2.8, head: attachC > 0.25 })
+        txt(pen, cx + 10, (volC[1] + r6c[1] + r6c[3]) / 2 + 4, '연결 완료', { size: 11.5, weight: 600, color: TEAL, alpha: attachC })
+      } else {
+        const cy = r6c[1] + r6c[3] / 2
+        lineArrow(pen, [[volC[0] + volC[2], cy], [mix(volC[0] + volC[2], r6c[0], attachC), cy]], rgba(TEAL, 1), { width: 2.6, head: attachC > 0.25 })
+      }
+    }
+
+    // 스냅샷 2 -> 복원 볼륨 경로 표시 (t >= T_RESTORE)
+    if (restStart > 0.05) {
+      if (!narrow) {
+        lineArrow(pen, [[s3[0] + s3[2], 320], [488, 320], [488, 272], [volC[0], 272]], rgba(TEAL, 0.75 * restStart), { width: 2.0, head: true })
+      } else {
+        lineArrow(pen, [[175, s3[1] + s3[3]], [175, azc[1]]], rgba(TEAL, 0.75 * restStart), { width: 2.0, head: true })
+      }
+    }
+
+    // 6. 날아다니는 데이터 블록들 (스냅샷 1, 블록 D 기록, 스냅샷 2 증분, AZ-c 복원)
+    // (a) 스냅샷 1: A, B, C 이동
+    for (let i = 0; i < 3; i++) {
+      const t0 = T_SNAP1 + 0.15 + i * 0.55
+      if (time > t0 && time < t0 + 1.05) {
+        const e = phase(time, t0, t0 + 1.0)
+        const r = lerpRect(volASlot(i), snap1Slot(i), e, 16)
+        blockTile(pen, ...r, i, 0.96, 0.85)
+      }
+    }
+    // (b) 분석 중 블록 D 기록 (r6a -> volA)
+    if (time > T_WRITE_D && time < T_WRITE_D + 1.15) {
+      const e = phase(time, T_WRITE_D, T_WRITE_D + 1.1)
+      const from = [r6a[0] + r6a[2] / 2 - 22, r6a[1] + 24, 44, 42]
+      const r = lerpRect(from, volASlot(3), e, 10)
+      blockTile(pen, ...r, 3, 0.96, 0.95)
+    }
+    // (c) 스냅샷 2: 바뀐 블록 D만 이동 (아래쪽으로 부드럽게 호를 그리며 스냅샷 1과 겹치지 않음)
+    if (time > T_SNAP2 + 0.25 && time < T_SNAP2 + 1.6) {
+      const e = phase(time, T_SNAP2 + 0.25, T_SNAP2 + 1.55)
+      const r = lerpRect(volASlot(3), snap2DSlot(), e, narrow ? 12 : -26)
+      blockTile(pen, ...r, 3, 0.98, 1.0)
+    }
+    // (d) AZ-c 복원: 스냅샷 1(A, B, C) + 스냅샷 2(D) -> 복원 볼륨
+    for (let i = 0; i < 4; i++) {
+      const t0 = T_RESTORE + 0.2 + i * 0.5
+      if (time > t0 && time < t0 + 1.15) {
+        const e = phase(time, t0, t0 + 1.1)
+        const src = i < 3 ? snap1Slot(i) : snap2DSlot()
+        const r = lerpRect(src, volCSlot(i), e, 16)
+        blockTile(pen, ...r, i, 0.96, 0.85)
+      }
+    }
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 690] : [722, 438]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < T_DETACH) return 'ap-northeast-2a의 /data EBS 볼륨에 참조 유전체 인덱스(A), S01.bam(B), conda 환경(C) 120 GiB가 들어 있다.'
+      if (time < T_BLOCK_START) return 'm6id.4xlarge를 중지하고 /data 볼륨을 분리해 같은 가용 영역의 r6id.4xlarge에 바로 재연결한다.'
+      if (time < T_SNAP1) return '단일 가용 영역 EBS 볼륨은 다른 가용 영역(ap-northeast-2c)의 인스턴스에 직접 연결할 수 없다.'
+      if (time < T_WRITE_D) return '첫 번째 EBS 스냅샷을 찍으면 기록된 블록 A, B, C 120 GiB가 S3 기반 저장소에 복사되어 리전 전체 가용 영역에 복제된다.'
+      if (time < T_SNAP2) return 'r6id.4xlarge에서 분석을 이어 가며 새 결과 파일 S02.bam의 블록 D(+10 GiB)를 /data 볼륨에 추가한다.'
+      if (time < T_RESTORE) return '두 번째 스냅샷은 증분 방식으로 동작해 바뀌지 않은 A, B, C는 스냅샷 1을 참조하고 새로 바뀐 블록 D(+10 GiB)만 복사한다.'
+      return '스냅샷 2로 ap-northeast-2c에 130 GiB 새 EBS 볼륨을 복원해 r6id.4xlarge에 연결하면 가용 영역을 건너 데이터를 이어 쓴다.'
+    },
+    alt: () =>
+      'EBS 데이터 볼륨을 같은 가용 영역의 r6id.4xlarge에 재연결하고, 다른 가용 영역 직접 연결이 차단된 뒤 증분 S3 스냅샷으로 ap-northeast-2c에 새 볼륨을 복원해 연결하는 과정',
+  })
+})()
+</script>
+</body>
+</html>

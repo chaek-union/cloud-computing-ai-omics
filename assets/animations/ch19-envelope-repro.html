@@ -1,0 +1,722 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AWS KMS 봉투 암호화와 컨테이너 digest 고정의 재현성 검증</title>
+</head>
+<body>
+<noscript><img src="ch19-envelope-repro.png" alt="AWS KMS 봉투 암호화로 S3의 임상 BAM을 보호하고, 컨테이너 digest와 manifest를 고정해 2년 뒤에도 같은 VCF 체크섬을 얻는 과정" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 19장. 비용, 보안, 재현성의 통합 설계.
+ *
+ * 1단계(상단): AWS KMS가 GenerateDataKey로 평문 데이터 키와 암호화 데이터 키를 만든다. 평문 키로
+ * S01.bam을 암호화한 뒤 메모리에서 폐기하고, 암호화 데이터 키는 S3 객체와 함께 저장한다. S3 읽기 권한만
+ * 있는 Role은 kms:Decrypt가 없어 거부되고, 두 권한을 모두 가진 분석 Role만 복호화해 읽는다.
+ * 2단계(하단): 2년 뒤 ECR에 새 이미지가 올라오면 :latest 태그는 새 버전으로 옮겨 가 VCF 체크섬이 달라진다.
+ * @sha256:9a4c digest와 manifest를 고정해 실행하면 처음과 같은 VCF 체크섬을 얻는다.
+ * 파일 이름, digest, 체크섬은 가상의 예다. 노란색은 지금 일어나는 동작만 가리킨다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const RED = [214, 106, 84]
+  const BLUE = [92, 126, 178]
+  const GREEN = [58, 142, 128]
+  const PURPLE = [150, 112, 168]
+  const MONO = 'ui-monospace, Menlo, Consolas, monospace'
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+
+  // AWS 공식 아이콘(80 x 80)의 바탕색, 이동값과 경로. 변형하지 않고 크기만 맞춘다.
+  const ICON = {
+    kms: ['#DD344C', 0, 0, new Path2D('M51.997,52.496 L58.997,52.496 L58.997,50.496 L51.997,50.496 L51.997,52.496 Z M42.997,52.496 L49.997,52.496 L49.997,50.496 L42.997,50.496 L42.997,52.496 Z M33.997,52.496 L40.997,52.496 L40.997,50.496 L33.997,50.496 L33.997,52.496 Z M44.997,44.496 C44.997,43.393 45.895,42.496 46.997,42.496 C48.1,42.496 48.997,43.393 48.997,44.496 C48.997,45.599 48.1,46.496 46.997,46.496 C45.895,46.496 44.997,45.599 44.997,44.496 Z M50.997,44.496 C50.997,42.29 49.204,40.496 46.997,40.496 C44.791,40.496 42.997,42.29 42.997,44.496 C42.997,46.702 44.791,48.496 46.997,48.496 C49.204,48.496 50.997,46.702 50.997,44.496 Z M36.997,42.496 C38.1,42.496 38.997,43.393 38.997,44.496 C38.997,45.599 38.1,46.496 36.997,46.496 C35.895,46.496 34.997,45.599 34.997,44.496 C34.997,43.393 35.895,42.496 36.997,42.496 Z M36.997,48.496 C39.204,48.496 40.997,46.702 40.997,44.496 C40.997,42.29 39.204,40.496 36.997,40.496 C34.791,40.496 32.997,42.29 32.997,44.496 C32.997,46.702 34.791,48.496 36.997,48.496 Z M65.997,33.496 L65.997,56.496 C65.997,57.048 65.55,57.496 64.997,57.496 L33.997,57.496 L33.997,55.496 L63.997,55.496 L63.997,34.496 L41.997,34.496 L41.997,32.496 L64.997,32.496 C65.55,32.496 65.997,32.944 65.997,33.496 Z M30.696,38.543 C30.28,38.674 29.997,39.06 29.997,39.496 L29.997,60.536 L27.598,62.593 L24.997,59.62 L24.997,56.996 C24.997,56.731 24.892,56.476 24.704,56.289 L22.412,53.996 L24.704,51.703 C24.892,51.516 24.997,51.261 24.997,50.996 L24.997,48.996 C24.997,48.731 24.892,48.476 24.704,48.289 L22.412,45.996 L24.704,43.703 C24.892,43.516 24.997,43.261 24.997,42.996 L24.997,39.506 C24.997,39.07 24.715,38.684 24.299,38.553 C19.157,36.923 16.117,31.634 17.23,26.249 C18.032,22.369 21.016,19.258 24.831,18.323 C28.08,17.526 31.412,18.223 33.972,20.23 C36.53,22.237 37.997,25.25 37.997,28.496 C37.997,33.049 34.995,37.181 30.696,38.543 Z M39.997,28.496 C39.997,24.632 38.251,21.045 35.206,18.656 C32.161,16.267 28.209,15.436 24.355,16.381 C19.794,17.498 16.229,21.213 15.271,25.844 L15.271,25.845 C14.001,31.99 17.3,38.034 22.997,40.215 L22.997,42.582 L20.29,45.289 C19.9,45.68 19.9,46.312 20.29,46.703 L22.997,49.41 L22.997,50.582 L20.29,53.289 C19.9,53.68 19.9,54.312 20.29,54.703 L22.997,57.41 L22.997,59.996 C22.997,60.238 23.085,60.472 23.245,60.655 L26.745,64.655 C26.943,64.88 27.219,64.996 27.497,64.996 C27.728,64.996 27.959,64.917 28.148,64.755 L31.648,61.755 C31.87,61.565 31.997,61.288 31.997,60.996 L31.997,40.204 C36.743,38.372 39.997,33.662 39.997,28.496 Z M27.497,30.866 C26.119,30.866 24.997,29.745 24.997,28.366 C24.997,26.988 26.119,25.866 27.497,25.866 C28.876,25.866 29.997,26.988 29.997,28.366 C29.997,29.745 28.876,30.866 27.497,30.866 Z M27.497,23.866 C25.016,23.866 22.997,25.885 22.997,28.366 C22.997,30.848 25.016,32.866 27.497,32.866 C29.979,32.866 31.997,30.848 31.997,28.366 C31.997,25.885 29.979,23.866 27.497,23.866 Z')],
+    s3: ['#7AA116', 12.9999, 11.9996, new Path2D('M47.836,30.893 L48.22,28.189 C51.761,30.31 51.807,31.186 51.806,31.21 C51.8,31.215 51.196,31.719 47.836,30.893 Z M45.893,30.353 C39.773,28.501 31.25,24.591 27.801,22.961 C27.801,22.947 27.805,22.934 27.805,22.92 C27.805,21.595 26.727,20.517 25.401,20.517 C24.077,20.517 22.999,21.595 22.999,22.92 C22.999,24.245 24.077,25.323 25.401,25.323 C25.983,25.323 26.511,25.106 26.928,24.761 C30.986,26.682 39.443,30.535 45.608,32.355 L43.17,49.561 C43.163,49.608 43.16,49.655 43.16,49.702 C43.16,51.217 36.453,54 25.494,54 C14.419,54 7.641,51.217 7.641,49.702 C7.641,49.656 7.638,49.611 7.632,49.566 L2.538,12.359 C6.947,15.394 16.43,17 25.5,17 C34.556,17 44.023,15.4 48.441,12.374 L45.893,30.353 Z M2,8.478 C2.072,7.162 9.634,2 25.5,2 C41.364,2 48.927,7.161 49,8.478 L49,8.927 C48.13,11.878 38.33,15 25.5,15 C12.648,15 2.843,11.868 2,8.913 L2,8.478 Z M51,8.5 C51,5.035 41.066,0 25.5,0 C9.934,0 0,5.035 0,8.5 L0.094,9.254 L5.642,49.778 C5.775,54.31 17.861,56 25.494,56 C34.966,56 45.029,53.822 45.159,49.781 L47.555,32.884 C48.888,33.203 49.985,33.366 50.866,33.366 C52.049,33.366 52.849,33.077 53.334,32.499 C53.732,32.025 53.884,31.451 53.77,30.84 C53.511,29.456 51.868,27.964 48.522,26.055 L50.898,9.293 L51,8.5 Z')],
+    iam: ['#DD344C', 0, 0, new Path2D('M14,59 L66,59 L66,21 L14,21 L14,59 Z M68,20 L68,60 C68,60.552 67.553,61 67,61 L13,61 C12.447,61 12,60.552 12,60 L12,20 C12,19.448 12.447,19 13,19 L67,19 C67.553,19 68,19.448 68,20 Z M44,48 L59,48 L59,46 L44,46 L44,48 Z M57,42 L62,42 L62,40 L57,40 L57,42 Z M44,42 L52,42 L52,40 L44,40 L44,42 Z M29,46 C29,45.449 28.552,45 28,45 C27.448,45 27,45.449 27,46 C27,46.551 27.448,47 28,47 C28.552,47 29,46.551 29,46 Z M31,46 C31,47.302 30.161,48.401 29,48.816 L29,51 L27,51 L27,48.815 C25.839,48.401 25,47.302 25,46 C25,44.346 26.346,43 28,43 C29.654,43 31,44.346 31,46 Z M19,53.993 L36.994,54 L36.996,50 L33,50 L33,48 L36.996,48 L36.998,45 L33,45 L33,43 L36.999,43 L37,40.007 L19.006,40 L19,53.993 Z M22,38.001 L34,38.006 L34,31 C34.001,28.697 31.197,26.677 28,26.675 L27.996,26.675 C24.804,26.675 22.004,28.696 22.002,31 L22,38.001 Z M17,54.992 L17.006,39 C17.006,38.734 17.111,38.48 17.299,38.292 C17.486,38.105 17.741,38 18.006,38 L20,38.001 L20.002,31 C20.004,27.512 23.59,24.675 27.996,24.675 L28,24.675 C32.412,24.677 36.001,27.515 36,31 L36,38.007 L38,38.008 C38.553,38.008 39,38.456 39,39.008 L38.994,55 C38.994,55.266 38.889,55.52 38.701,55.708 C38.514,55.895 38.259,56 37.994,56 L18,55.992 C17.447,55.992 17,55.544 17,54.992 Z M60,36 L62,36 L62,34 L60,34 L60,36 Z M44,36 L55,36 L55,34 L44,34 L44,36 Z')],
+    ecr: ['#ED7100', 0, 0, new Path2D('M38.788,37.578 C38.293,37.866 37.986,38.4 37.986,38.974 L37.986,66.72 L16.999,54.984 L16.999,27.708 L40.557,14.059 L61.485,24.428 L38.788,37.578 Z M63.92,24.402 C63.92,23.828 63.613,23.292 63.06,22.975 L41.346,12.215 C40.851,11.929 40.235,11.928 39.74,12.216 L15.802,26.084 C15.308,26.372 15,26.906 15,27.48 L15,55.216 C15,55.789 15.308,56.324 15.817,56.62 L37.574,68.785 C37.822,68.929 38.101,69 38.378,69 C38.655,69 38.934,68.929 39.181,68.785 C39.677,68.499 39.984,67.964 39.984,67.389 L39.984,39.201 L63.118,25.798 C63.613,25.511 63.92,24.977 63.92,24.402 Z M63.969,55.047 L44.981,66.661 L44.981,56.262 L54.882,49.873 L54.95,49.424 C54.968,49.307 54.975,49.307 54.975,48.766 L55.006,36.36 L64,31.148 L63.969,55.047 Z M65.197,29.072 C64.7,28.782 64.084,28.783 63.589,29.072 L54.014,34.618 C53.714,34.782 53.008,35.166 53.008,35.958 L52.976,48.717 L43.851,54.606 C43.306,54.931 42.982,55.445 42.982,55.989 L42.982,67.308 C42.982,67.875 43.287,68.391 43.798,68.687 C44.065,68.841 44.362,68.919 44.657,68.919 C44.948,68.919 45.239,68.845 45.502,68.692 L65.168,56.664 C65.662,56.376 65.968,55.842 65.968,55.271 L66,30.466 C66,29.893 65.692,29.358 65.197,29.072 Z')],
+  }
+
+  // 시각(초)
+  const T_GEN = 2.4      // KMS GenerateDataKey
+  const T_ENC = 3.8      // 평문 키로 BAM 암호화, 암호화 키 저장
+  const T_WIPE = 6.2     // 평문 키 메모리에서 폐기
+  const T_DENY = 7.8     // S3 권한만 가진 다른 프로젝트 Role 요청 -> 거부
+  const T_ALLOW = 11.4   // S3 + kms:Decrypt 분석 Role 요청 -> 복호화 허용
+  const T_P2 = 15.8      // 2단계 활성화 (2년 뒤 ECR 갱신)
+  const T_PUSH = 17.2    // 새 이미지 push -> :latest 이동
+  const T_DRIFT = 20.6   // :latest로 재실행 -> VCF 체크섬 불일치
+  const T_PIN = 25.4     // @sha256 + manifest 고정 재실행 -> 동일 체크섬
+  const END = 32
+
+  const VCF_ORIG = ['chr1 10146 A>G', 'chr1 13273 G>C', 'chr2 21802 T>G', 'chr7 55181 C>T']
+  const VCF_DRIFT = ['chr1 10146 A>G', 'chr1 13273 G>C', 'chr2 21802 T>C', 'chr7 55181 C>T']
+
+  let P
+  function setup({ narrow, font }) {
+    P = narrow
+      ? {
+          W: 350, H: 822, narrow, font,
+          b1Title: [12, 23],
+          kms: [12, 32, 150, 166],
+          s3: [176, 32, 162, 166],
+          deny: [12, 208, 326, 76],
+          allow: [12, 292, 326, 84],
+          b2Title: [12, 404],
+          ecr: [12, 414, 326, 152],
+          lane1: [12, 576, 326, 114],
+          lane2: [12, 698, 326, 114],
+        }
+      : {
+          W: 722, H: 504, narrow, font,
+          b1Title: [16, 24],
+          kms: [16, 34, 178, 192],
+          s3: [216, 34, 218, 192],
+          deny: [464, 34, 242, 88],
+          allow: [464, 134, 242, 92],
+          b2Title: [16, 254],
+          ecr: [16, 264, 204, 224],
+          lane1: [238, 264, 468, 106],
+          lane2: [238, 382, 468, 106],
+        }
+  }
+
+  /* ---- 그리기 도구 ---- */
+
+  const lit = (time, from, to) => phase(time, from, from + 0.25) * (1 - phase(time, to, to + 0.4))
+
+  function text(pen, x, y, str, alpha = 1, { size = 12, weight = 400, align = 'left', color = INK, mono = false } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${mono ? MONO : P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+
+  function card(pen, x, y, w, h, r = 7, blur = 10) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.19)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = 2.5
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.16)'
+    pen.lineWidth = 0.75
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.stroke()
+  }
+
+  function glow(pen, x, y, w, h, on, r = 6) {
+    if (on <= 0) return
+    pen.fillStyle = rgba(MARK, 0.85 * on)
+    pen.beginPath()
+    pen.roundRect(x - 3.5, y - 3.5, w + 7, h + 7, r)
+    pen.fill()
+  }
+
+  function icon(pen, name, x, y, size) {
+    const [ground, dx, dy, shape] = ICON[name]
+    pen.save()
+    pen.translate(x, y)
+    pen.scale(size / 80, size / 80)
+    pen.fillStyle = ground
+    pen.fillRect(0, 0, 80, 80)
+    pen.translate(dx, dy)
+    pen.fillStyle = '#fff'
+    pen.fill(shape, 'evenodd')
+    pen.restore()
+  }
+
+  function arrow(pen, x1, y1, x2, y2, color = INK, alpha = 0.75, dashed = false) {
+    if (alpha <= 0) return
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy)
+    if (len < 2) return
+    const ux = dx / len, uy = dy / len
+    pen.save()
+    pen.strokeStyle = rgba(color, alpha)
+    pen.fillStyle = rgba(color, alpha)
+    pen.lineWidth = 1.6
+    if (dashed) pen.setLineDash([4, 3])
+    pen.beginPath()
+    pen.moveTo(x1, y1)
+    pen.lineTo(x2 - ux * 5, y2 - uy * 5)
+    pen.stroke()
+    pen.setLineDash([])
+    pen.beginPath()
+    pen.moveTo(x2, y2)
+    pen.lineTo(x2 - ux * 7.5 - uy * 3.8, y2 - uy * 7.5 + ux * 3.8)
+    pen.lineTo(x2 - ux * 7.5 + uy * 3.8, y2 - uy * 7.5 - ux * 3.8)
+    pen.closePath()
+    pen.fill()
+    pen.restore()
+  }
+
+  /** 실제 열쇠 모양 아이콘 */
+  function keyGlyph(pen, cx, cy, color, locked = false) {
+    pen.save()
+    pen.strokeStyle = rgba(color, 1)
+    pen.fillStyle = rgba(color, 1)
+    pen.lineWidth = 1.7
+    pen.beginPath()
+    pen.arc(cx - 5, cy, 3.6, 0, Math.PI * 2)
+    pen.stroke()
+    pen.beginPath()
+    pen.moveTo(cx - 1.4, cy)
+    pen.lineTo(cx + 8, cy)
+    pen.moveTo(cx + 4.5, cy)
+    pen.lineTo(cx + 4.5, cy + 3.2)
+    pen.moveTo(cx + 7.5, cy)
+    pen.lineTo(cx + 7.5, cy + 2.6)
+    pen.stroke()
+    if (locked) {
+      pen.strokeStyle = rgba(color, 0.9)
+      pen.lineWidth = 1.2
+      pen.beginPath()
+      pen.roundRect(cx - 10.5, cy - 6.5, 21, 13, 3)
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** 자물쇠 모양 아이콘 */
+  function lockGlyph(pen, cx, cy, color, open = false) {
+    pen.save()
+    pen.strokeStyle = rgba(color, 1)
+    pen.fillStyle = rgba(color, 1)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    if (open) {
+      pen.arc(cx + 2, cy - 4, 3.6, Math.PI * 1.05, Math.PI * 1.95)
+    } else {
+      pen.arc(cx, cy - 3.5, 3.6, Math.PI, 0)
+    }
+    pen.stroke()
+    pen.beginPath()
+    pen.roundRect(cx - 5.2, cy - 2.2, 10.4, 8, 1.8)
+    pen.fill()
+    pen.restore()
+  }
+
+  /** 열쇠 배지(평문 키 / 암호화 키) */
+  function keyPill(pen, x, y, w, h, label, color, locked, alpha = 1, active = 0, wiped = 0) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    glow(pen, x, y, w, h, active, 5)
+    pen.fillStyle = wiped > 0.5 ? '#f2f4f4' : rgba(color, 0.13)
+    pen.strokeStyle = wiped > 0.5 ? rgba(INK, 0.28) : rgba(color, 0.85)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 4)
+    pen.fill()
+    pen.stroke()
+    keyGlyph(pen, x + 15, y + h / 2, wiped > 0.5 ? [140, 150, 151] : color, locked)
+    text(pen, x + 31, y + h / 2 + 4, label, 1, {
+      size: 11,
+      weight: 600,
+      color: wiped > 0.5 ? [130, 140, 142] : INK,
+    })
+    if (wiped > 0.05) {
+      pen.strokeStyle = rgba(RED, 0.85 * wiped)
+      pen.lineWidth = 1.6
+      pen.beginPath()
+      pen.moveTo(x + 8, y + h / 2)
+      pen.lineTo(x + 8 + (w - 16) * wiped, y + h / 2)
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** 임상 BAM 문서: 평문 정렬 리드 -> 암호문 블록 전환 */
+  function bamDoc(pen, x, y, w, h, encAmt, activeEnc = 0) {
+    glow(pen, x, y, w, h, activeEnc, 4)
+    card(pen, x, y, w, h, 4, 6)
+    // 헤더
+    pen.fillStyle = encAmt > 0.5 ? rgba(PURPLE, 0.14) : rgba(GREEN, 0.16)
+    pen.beginPath()
+    pen.roundRect(x, y, w, 20, [4, 4, 0, 0])
+    pen.fill()
+    text(pen, x + 7, y + 14, 'S01.bam', 1, { size: 11, weight: 600, mono: true })
+    if (encAmt > 0.15) lockGlyph(pen, x + w - 12, y + 10.5, PURPLE, false)
+
+    // 리드 막대 7줄 -> 암호화될수록 회색 암호문 블록으로 전환
+    const rows = 7
+    const rowH = (h - 46) / rows
+    const segs = [
+      [0.05, 0.42], [0.16, 0.58], [0.08, 0.48],
+      [0.24, 0.68], [0.12, 0.54], [0.30, 0.72], [0.18, 0.62],
+    ]
+    for (let i = 0; i < rows; i++) {
+      const ry = y + 25 + i * rowH
+      const rowEnc = clamp((encAmt * rows - i) * 1.4)
+      const [s, e] = segs[i]
+      if (rowEnc < 0.99) {
+        pen.fillStyle = rgba(GREEN, 0.82 * (1 - rowEnc))
+        pen.fillRect(x + 7 + (w - 14) * s, ry + 1.5, (w - 14) * (e - s), rowH - 3.2)
+      }
+      if (rowEnc > 0.01) {
+        pen.fillStyle = rgba(INK, 0.34 * rowEnc)
+        let cx = x + 7
+        for (let k = 0; cx < x + w - 10; k++) {
+          const bw = Math.min([11, 7, 14, 8, 10][(i * 3 + k) % 5], x + w - 7 - cx)
+          pen.fillRect(cx, ry + 1.5, bw, rowH - 3.2)
+          cx += bw + 3
+        }
+      }
+    }
+    text(pen, x + w / 2, y + h - 6, encAmt > 0.5 ? '암호화된 객체' : '평문 정렬 리드', 0.85, {
+      size: 11,
+      weight: 600,
+      align: 'center',
+      color: encAmt > 0.5 ? PURPLE : TEAL,
+    })
+  }
+
+  /** 상태 배지 */
+  function badge(pen, x, y, w, h, label, color, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = rgba(color, 0.14)
+    pen.strokeStyle = rgba(color, 0.88)
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 4)
+    pen.fill()
+    pen.stroke()
+    text(pen, x + w / 2, y + h / 2 + 4, label, 1, { size: 11, weight: 600, align: 'center', color })
+    pen.restore()
+  }
+
+  /* ---- 1단계: AWS KMS 봉투 암호화와 복호화 검사 ---- */
+
+  function drawPhase1(pen, time) {
+    const { narrow, kms, s3, deny, allow, b1Title } = P
+    text(pen, b1Title[0], b1Title[1], '1. AWS KMS 봉투 암호화와 복호화 검사', 0.95, { size: narrow ? 12.5 : 13, weight: 600 })
+
+    const gen = phase(time, T_GEN, T_GEN + 0.9)
+    const enc = phase(time, T_ENC, T_ENC + 2.0)
+    const encStore = phase(time, T_ENC + 0.4, T_ENC + 1.8)
+    const wiped = phase(time, T_WIPE, T_WIPE + 0.7)
+    const denyTry = phase(time, T_DENY, T_DENY + 1.2)
+    const denyHit = phase(time, T_DENY + 1.3, T_DENY + 1.9)
+    const allowTry = phase(time, T_ALLOW, T_ALLOW + 1.1)
+    const allowUnwrap = phase(time, T_ALLOW + 1.2, T_ALLOW + 2.2)
+    const allowOk = phase(time, T_ALLOW + 2.4, T_ALLOW + 3.0)
+
+    // (1) AWS KMS 카드
+    card(pen, ...kms)
+    icon(pen, 'kms', kms[0] + 10, kms[1] + 10, 26)
+    text(pen, kms[0] + 42, kms[1] + 21, 'AWS KMS', 1, { size: 12.5, weight: 600 })
+    text(pen, kms[0] + 42, kms[1] + 35, '고객 관리형 키', 0.85, { size: 11 })
+
+    const apiLit = Math.max(lit(time, T_GEN - 0.2, T_GEN + 0.9), lit(time, T_ALLOW + 1.1, T_ALLOW + 2.1))
+    const apiBox = [kms[0] + 10, kms[1] + 46, kms[2] - 20, 22]
+    glow(pen, ...apiBox, apiLit, 4)
+    pen.fillStyle = '#f3f5f5'
+    pen.beginPath()
+    pen.roundRect(...apiBox, 4)
+    pen.fill()
+    const apiText = time >= T_ALLOW + 1.0 && time < T_P2 ? 'kms:Decrypt' : 'GenerateDataKey'
+    text(pen, apiBox[0] + apiBox[2] / 2, apiBox[1] + 15, apiText, 0.95, { size: 11, weight: 600, align: 'center', mono: true })
+
+    // 평문 데이터 키 & 암호화 데이터 키
+    const pw = kms[2] - 20
+    keyPill(pen, kms[0] + 10, kms[1] + 78, pw, 28, narrow ? '평문 키' : '평문 데이터 키', BLUE, false, gen, lit(time, T_GEN + 0.2, T_ENC + 1.8), wiped)
+    keyPill(pen, kms[0] + 10, kms[1] + 114, pw, 28, narrow ? '암호화 키' : '암호화 데이터 키', PURPLE, true, gen, lit(time, T_GEN + 0.2, T_ENC + 1.2), 0)
+    if (wiped > 0.05) {
+      text(pen, kms[0] + kms[2] / 2, kms[1] + (narrow ? 158 : 162), '암호화 뒤 평문 키 폐기', wiped, { size: 11, weight: 600, align: 'center', color: [158, 72, 54] })
+    }
+
+    // (2) Amazon S3 카드
+    card(pen, ...s3)
+    icon(pen, 's3', s3[0] + 10, s3[1] + 10, 26)
+    text(pen, s3[0] + 42, s3[1] + 21, 'Amazon S3', 1, { size: 12.5, weight: 600 })
+    text(pen, s3[0] + 42, s3[1] + 35, 'clinical-raw/', 0.85, { size: 11, mono: true })
+
+    const bamBox = narrow
+      ? [s3[0] + 10, s3[1] + 44, 86, 112]
+      : [s3[0] + 12, s3[1] + 48, 110, 130]
+    bamDoc(pen, ...bamBox, enc, lit(time, T_ENC, T_ENC + 2.0))
+
+    // S3 안에 함께 저장되는 암호화 데이터 키 슬롯
+    const metaBox = narrow
+      ? [s3[0] + 102, s3[1] + 60, 52, 82]
+      : [s3[0] + 129, s3[1] + 64, 78, 96]
+    pen.strokeStyle = rgba(PURPLE, 0.45)
+    pen.lineWidth = 1
+    pen.setLineDash([3, 3])
+    pen.beginPath()
+    pen.roundRect(...metaBox, 5)
+    pen.stroke()
+    pen.setLineDash([])
+    text(pen, metaBox[0] + metaBox[2] / 2, metaBox[1] + 16, narrow ? '함께' : '함께 저장', 0.85, { size: 11, align: 'center' })
+    if (narrow) text(pen, metaBox[0] + metaBox[2] / 2, metaBox[1] + 29, '저장', 0.85, { size: 11, align: 'center' })
+
+    if (encStore > 0.05) {
+      const kx = metaBox[0] + metaBox[2] / 2
+      const ky = metaBox[1] + (narrow ? 50 : 48)
+      glow(pen, metaBox[0] + 5, ky - 11, metaBox[2] - 10, 22, lit(time, T_ENC + 1.4, T_ENC + 2.2) + lit(time, T_ALLOW + 0.9, T_ALLOW + 1.9), 4)
+      pen.save()
+      pen.globalAlpha *= encStore
+      pen.fillStyle = rgba(PURPLE, 0.14)
+      pen.strokeStyle = rgba(PURPLE, 0.85)
+      pen.lineWidth = 1.1
+      pen.beginPath()
+      pen.roundRect(metaBox[0] + 6, ky - 10, metaBox[2] - 12, 20, 4)
+      pen.fill()
+      pen.stroke()
+      keyGlyph(pen, kx, ky, PURPLE, true)
+      text(pen, kx, ky + 24, narrow ? '암호 키' : '암호화 키', 0.95, { size: 11, weight: 600, align: 'center', color: PURPLE })
+      pen.restore()
+    }
+
+    // KMS -> S3 이동 애니메이션 (키 이동)
+    if (time > T_ENC && time < T_ENC + 1.5) {
+      const e = phase(time, T_ENC, T_ENC + 1.3)
+      const px = mix(kms[0] + kms[2] - 24, bamBox[0] + bamBox[2] / 2, e)
+      const py = mix(kms[1] + 92, bamBox[1] + bamBox[3] / 2, e)
+      pen.save()
+      pen.fillStyle = '#fff'
+      pen.strokeStyle = rgba(BLUE, 0.95)
+      pen.lineWidth = 1.4
+      pen.beginPath()
+      pen.roundRect(px - 15, py - 11, 30, 22, 4)
+      pen.fill()
+      pen.stroke()
+      keyGlyph(pen, px, py, BLUE, false)
+      pen.restore()
+    }
+    if (time > T_ENC + 0.3 && time < T_ENC + 1.7) {
+      const e = phase(time, T_ENC + 0.3, T_ENC + 1.6)
+      const px = mix(kms[0] + kms[2] - 24, metaBox[0] + metaBox[2] / 2, e)
+      const py = mix(kms[1] + 128, metaBox[1] + 48, e)
+      pen.save()
+      pen.fillStyle = '#fff'
+      pen.strokeStyle = rgba(PURPLE, 0.95)
+      pen.lineWidth = 1.4
+      pen.beginPath()
+      pen.roundRect(px - 15, py - 11, 30, 22, 4)
+      pen.fill()
+      pen.stroke()
+      keyGlyph(pen, px, py, PURPLE, true)
+      pen.restore()
+    }
+
+    // KMS <-> S3 기본 연결 화살표
+    arrow(pen, kms[0] + kms[2] + 2, kms[1] + 96, s3[0] - 2, s3[1] + 96, INK, 0.45)
+
+    // (3) Caller 1: 다른 프로젝트 Role (S3 권한만 -> 거부)
+    card(pen, ...deny)
+    icon(pen, 'iam', deny[0] + 10, deny[1] + 10, 24)
+    text(pen, deny[0] + 40, deny[1] + 20, '다른 프로젝트 Role', 1, { size: 12, weight: 600 })
+    text(pen, deny[0] + 40, deny[1] + 35, '권한: S3 읽기만 허용', 0.85, { size: 11 })
+    const dLit = lit(time, T_DENY + 1.1, T_DENY + 2.5)
+    glow(pen, deny[0] + 10, deny[1] + (narrow ? 44 : 50), deny[2] - 20, 24, dLit, 4)
+    if (denyHit > 0.05) {
+      badge(pen, deny[0] + 10, deny[1] + (narrow ? 44 : 50), deny[2] - 20, 24, '거부: kms:Decrypt 권한 없음', [176, 66, 46], denyHit)
+    } else {
+      text(pen, deny[0] + 12, deny[1] + (narrow ? 60 : 66), 'S01.bam 읽기 대기', 0.45, { size: 11 })
+    }
+
+    // (4) Caller 2: 분석 워크플로 Role (S3 + kms:Decrypt -> 복호화 허용)
+    card(pen, ...allow)
+    icon(pen, 'iam', allow[0] + 10, allow[1] + 10, 24)
+    text(pen, allow[0] + 40, allow[1] + 20, '분석 워크플로 Role', 1, { size: 12, weight: 600 })
+    text(pen, allow[0] + 40, allow[1] + 35, '권한: S3 읽기, kms:Decrypt', 0.85, { size: 11 })
+    const aLit = lit(time, T_ALLOW + 2.2, T_ALLOW + 3.4)
+    glow(pen, allow[0] + 10, allow[1] + (narrow ? 48 : 54), allow[2] - 20, 26, aLit, 4)
+    if (allowOk > 0.05) {
+      badge(pen, allow[0] + 10, allow[1] + (narrow ? 48 : 54), allow[2] - 20, 26, '복호화 허용: S01.bam 읽기 완료', TEAL, allowOk)
+    } else if (allowUnwrap > 0.05) {
+      badge(pen, allow[0] + 10, allow[1] + (narrow ? 48 : 54), allow[2] - 20, 26, 'KMS로 데이터 키 복호화 중', BLUE, allowUnwrap)
+    } else {
+      text(pen, allow[0] + 12, allow[1] + (narrow ? 65 : 70), 'S01.bam 읽기 대기', 0.45, { size: 11 })
+    }
+
+    // S3 <-> Caller 연결선 (wide만 좌우 화살표, narrow는 위아래 진행 표시)
+    if (!narrow) {
+      if (denyTry > 0.05) {
+        const x1 = deny[0] - 2, x2 = s3[0] + s3[2] + 2, y = deny[1] + 44
+        arrow(pen, x1, y, mix(x1, x2, denyTry), y, RED, 0.85, true)
+        if (denyHit > 0.05) {
+          const cx = (x1 + x2) / 2
+          pen.strokeStyle = rgba(RED, denyHit)
+          pen.lineWidth = 2.6
+          pen.beginPath()
+          pen.moveTo(cx - 5, y - 5); pen.lineTo(cx + 5, y + 5)
+          pen.moveTo(cx + 5, y - 5); pen.lineTo(cx - 5, y + 5)
+          pen.stroke()
+        }
+      }
+      if (allowTry > 0.05) {
+        const x1 = s3[0] + s3[2] + 2, x2 = allow[0] - 2, y = allow[1] + 46
+        arrow(pen, x1, y, mix(x1, x2, allowTry), y, TEAL, 0.9)
+      }
+    }
+
+    // 복호화 시 KMS -> S3 -> 분석 Role 평문 키 이동 펄스
+    if (time > T_ALLOW + 1.2 && time < T_ALLOW + 2.5) {
+      const e = phase(time, T_ALLOW + 1.2, T_ALLOW + 2.4)
+      const px = mix(kms[0] + kms[2] / 2, bamBox[0] + bamBox[2] / 2, e)
+      const py = mix(kms[1] + 60, bamBox[1] + bamBox[3] / 2, e)
+      pen.save()
+      pen.fillStyle = '#fff'
+      pen.strokeStyle = rgba(TEAL, 0.95)
+      pen.lineWidth = 1.4
+      pen.beginPath()
+      pen.roundRect(px - 15, py - 11, 30, 22, 4)
+      pen.fill()
+      pen.stroke()
+      keyGlyph(pen, px, py, TEAL, false)
+      pen.restore()
+    }
+  }
+
+  /* ---- 2단계: 컨테이너 태그(:latest) vs digest(@sha256) 재현성 비교 ---- */
+
+  function drawVcfMini(pen, x, y, w, h, rows, driftRow, done, accent) {
+    card(pen, x, y, w, h, 4, 5)
+    pen.fillStyle = rgba(accent, 0.14)
+    pen.beginPath()
+    pen.roundRect(x, y, w, 18, [4, 4, 0, 0])
+    pen.fill()
+    text(pen, x + 7, y + 13, 'S01.vcf.gz', 1, { size: 11, weight: 600, mono: true })
+    const rh = (h - 22) / rows.length
+    rows.forEach((line, i) => {
+      const ry = y + 20 + i * rh
+      const a = clamp((done * rows.length - i) * 1.6)
+      if (a <= 0) return
+      if (i === driftRow) {
+        pen.fillStyle = rgba(RED, 0.22 * a)
+        pen.fillRect(x + 3, ry, w - 6, rh - 1)
+      }
+      text(pen, x + 7, ry + rh * 0.72, line, a, {
+        size: 11,
+        weight: i === driftRow ? 600 : 400,
+        color: i === driftRow ? [172, 58, 38] : INK,
+        mono: true,
+      })
+    })
+  }
+
+  function drawPhase2(pen, time) {
+    const { narrow, ecr, lane1, lane2, b2Title } = P
+    const p2 = 0.28 + 0.72 * phase(time, T_P2 - 0.4, T_P2 + 0.6)
+    const pushed = phase(time, T_PUSH, T_PUSH + 0.9)
+    const tagSlide = phase(time, T_PUSH + 0.9, T_PUSH + 2.3)
+    const driftRun = phase(time, T_DRIFT, T_DRIFT + 2.4)
+    const driftDone = phase(time, T_DRIFT + 2.5, T_DRIFT + 3.2)
+    const pinRun = phase(time, T_PIN, T_PIN + 2.4)
+    const pinDone = phase(time, T_PIN + 2.5, T_PIN + 3.2)
+
+    pen.save()
+    pen.globalAlpha *= p2
+    text(pen, b2Title[0], b2Title[1], narrow ? '2. 2년 뒤 재실행: 태그와 digest 비교' : '2. 2년 뒤 재실행: 태그(:latest)와 digest(@sha256) 비교', 0.95, { size: narrow ? 12.5 : 13, weight: 600 })
+
+    // (1) Amazon ECR 카드
+    card(pen, ...ecr)
+    icon(pen, 'ecr', ecr[0] + 10, ecr[1] + 10, 26)
+    text(pen, ecr[0] + 42, ecr[1] + 21, 'Amazon ECR', 1, { size: 12.5, weight: 600 })
+    text(pen, ecr[0] + 42, ecr[1] + 35, 'wgs-tools', 0.85, { size: 11, mono: true })
+
+    // 두 이미지 상자 (wide: 상하, narrow: 좌우)
+    const img1 = narrow ? [ecr[0] + 10, ecr[1] + 62, 148, 78] : [ecr[0] + 12, ecr[1] + 52, 180, 74]
+    const img2 = narrow ? [ecr[0] + 168, ecr[1] + 62, 148, 78] : [ecr[0] + 12, ecr[1] + 138, 180, 74]
+
+    // Image 1 (2024 처음 이미지)
+    glow(pen, ...img1, lit(time, T_PIN, T_PIN + 2.0), 5)
+    pen.fillStyle = rgba(BLUE, 0.1)
+    pen.strokeStyle = rgba(BLUE, 0.8)
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.roundRect(...img1, 5)
+    pen.fill()
+    pen.stroke()
+    text(pen, img1[0] + 8, img1[1] + 17, '2024 처음 이미지', 0.85, { size: 11, weight: 600, color: BLUE })
+    text(pen, img1[0] + 8, img1[1] + 38, 'sha256:9a4c...', 1, { size: 11, weight: 600, mono: true })
+    text(pen, img1[0] + 8, img1[1] + (narrow ? 54 : 60), narrow ? 'bwa 0.7.17' : 'bwa 0.7.17, samtools 1.19', 0.9, { size: 11 })
+    if (narrow) text(pen, img1[0] + 8, img1[1] + 69, 'samtools 1.19', 0.9, { size: 11 })
+
+    // Image 2 (2026 새 이미지)
+    if (pushed > 0.02) {
+      pen.save()
+      pen.globalAlpha *= pushed
+      glow(pen, ...img2, lit(time, T_PUSH, T_PUSH + 2.2) + lit(time, T_DRIFT, T_DRIFT + 1.6), 5)
+      pen.fillStyle = rgba(RED, 0.1)
+      pen.strokeStyle = rgba(RED, 0.82)
+      pen.lineWidth = 1.2
+      pen.beginPath()
+      pen.roundRect(...img2, 5)
+      pen.fill()
+      pen.stroke()
+      text(pen, img2[0] + 8, img2[1] + 17, '2026 새 이미지', 0.9, { size: 11, weight: 600, color: [176, 66, 46] })
+      text(pen, img2[0] + 8, img2[1] + 38, 'sha256:e71b...', 1, { size: 11, weight: 600, mono: true })
+      text(pen, img2[0] + 8, img2[1] + (narrow ? 54 : 60), narrow ? 'bwa 0.7.19' : 'bwa 0.7.19, samtools 1.24', 0.9, { size: 11 })
+      if (narrow) text(pen, img2[0] + 8, img2[1] + 69, 'samtools 1.24', 0.9, { size: 11 })
+      pen.restore()
+    }
+
+    // 움직이는 :latest 태그 칩 (Image 1 -> Image 2로 이동!)
+    const lTagX = narrow
+      ? mix(img1[0] + 84, img2[0] + 84, tagSlide)
+      : img1[0] + img1[2] - 60
+    const lTagY = narrow
+      ? img1[1] - 13
+      : mix(img1[1] + 4, img2[1] + 4, tagSlide)
+    glow(pen, lTagX, lTagY, 54, 18, lit(time, T_PUSH + 0.8, T_PUSH + 2.5), 4)
+    pen.fillStyle = tagSlide > 0.5 ? rgba(RED, 0.95) : rgba(INK, 0.85)
+    pen.beginPath()
+    pen.roundRect(lTagX, lTagY, 54, 18, 4)
+    pen.fill()
+    text(pen, lTagX + 27, lTagY + 13, ':latest', 1, { size: 11, weight: 600, align: 'center', color: [255, 255, 255], mono: true })
+
+    // 고정된 @sha256 핀 표시 (Image 1 중간 우측에 고정, 하단 도구 줄과 분리)
+    const pTagX = narrow ? img1[0] + 8 : img1[0] + img1[2] - 60
+    const pTagY = narrow ? img1[1] - 13 : img1[1] + 25
+    pen.fillStyle = rgba(TEAL, 0.95)
+    pen.beginPath()
+    pen.roundRect(pTagX, pTagY, 54, 18, 4)
+    pen.fill()
+    text(pen, pTagX + 27, pTagY + 13, '@sha256', 1, { size: 11, weight: 600, align: 'center', color: [255, 255, 255], mono: true })
+
+    // (2) 상단 레인: :latest로 재실행 -> 체크섬 불일치
+    card(pen, ...lane1)
+    if (narrow) {
+      pen.fillStyle = rgba(RED, 0.1)
+      pen.beginPath()
+      pen.roundRect(lane1[0] + 8, lane1[1] + 8, 144, 98, 5)
+      pen.fill()
+      text(pen, lane1[0] + 15, lane1[1] + 24, '태그로 재실행', 1, { size: 11.5, weight: 600, color: [176, 66, 46] })
+      text(pen, lane1[0] + 15, lane1[1] + 42, 'wgs-tools:latest', 0.95, { size: 11, mono: true })
+      text(pen, lane1[0] + 15, lane1[1] + 60, '실제: samtools 1.24', 0.9 * driftRun, { size: 11 })
+      text(pen, lane1[0] + 15, lane1[1] + 78, 'chr2 21802 T>C', 0.9 * driftRun, { size: 11, weight: 600, color: [176, 66, 46], mono: true })
+      text(pen, lane1[0] + 15, lane1[1] + 95, '(원본: T>G)', 0.75 * driftRun, { size: 11, mono: true })
+      arrow(pen, lane1[0] + 154, lane1[1] + 57, lane1[0] + 170, lane1[1] + 57, RED, 0.4 + 0.6 * driftRun)
+      text(pen, lane1[0] + 175, lane1[1] + 24, 'S01.vcf.gz 체크섬', 1, { size: 11.5, weight: 600 })
+      text(pen, lane1[0] + 175, lane1[1] + 44, '원본', 0.85, { size: 11 })
+      text(pen, lane1[0] + 216, lane1[1] + 44, 'a4b2f8', 0.95, { size: 11, mono: true })
+      text(pen, lane1[0] + 175, lane1[1] + 62, '재실행', 0.85 * driftRun, { size: 11 })
+      text(pen, lane1[0] + 216, lane1[1] + 62, 'c91f3d', driftRun, { size: 11, weight: 600, color: [176, 66, 46], mono: true })
+      glow(pen, lane1[0] + 175, lane1[1] + 74, 141, 26, lit(time, T_DRIFT + 2.4, T_DRIFT + 3.6), 4)
+      badge(pen, lane1[0] + 175, lane1[1] + 74, 141, 26, '체크섬 불일치', [176, 66, 46], driftDone)
+    } else {
+      const b1 = [lane1[0] + 10, lane1[1] + 12, 136, 82]
+      glow(pen, ...b1, lit(time, T_DRIFT, T_DRIFT + 1.5), 5)
+      pen.fillStyle = rgba(RED, 0.08)
+      pen.strokeStyle = rgba(RED, 0.45)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.roundRect(...b1, 5)
+      pen.fill()
+      pen.stroke()
+      text(pen, b1[0] + 8, b1[1] + 18, '태그로 재실행', 1, { size: 11.5, weight: 600, color: [176, 66, 46] })
+      text(pen, b1[0] + 8, b1[1] + 37, 'wgs-tools:latest', 0.95, { size: 11, mono: true })
+      text(pen, b1[0] + 8, b1[1] + 55, '실제 버전: 1.24', 0.9 * driftRun, { size: 11 })
+      text(pen, b1[0] + 8, b1[1] + 73, '입력: S01.bam', 0.85 * driftRun, { size: 11 })
+
+      arrow(pen, b1[0] + b1[2] + 3, lane1[1] + 53, b1[0] + b1[2] + 21, lane1[1] + 53, RED, 0.35 + 0.65 * driftRun)
+      drawVcfMini(pen, lane1[0] + 170, lane1[1] + 10, 132, 86, VCF_DRIFT, 2, driftRun, RED)
+      arrow(pen, lane1[0] + 305, lane1[1] + 53, lane1[0] + 322, lane1[1] + 53, RED, 0.35 + 0.65 * driftDone)
+
+      const c1 = [lane1[0] + 325, lane1[1] + 12, 133, 82]
+      text(pen, c1[0] + 4, c1[1] + 15, 'VCF 체크섬 비교', 0.95, { size: 11.5, weight: 600 })
+      text(pen, c1[0] + 4, c1[1] + 34, '원본', 0.85, { size: 11 })
+      text(pen, c1[0] + 46, c1[1] + 34, 'a4b2f8', 0.92, { size: 11, mono: true })
+      text(pen, c1[0] + 4, c1[1] + 50, '재실행', 0.85 * driftRun, { size: 11 })
+      text(pen, c1[0] + 46, c1[1] + 50, 'c91f3d', driftRun, { size: 11, weight: 600, color: [176, 66, 46], mono: true })
+      glow(pen, c1[0] + 2, c1[1] + 58, 128, 24, lit(time, T_DRIFT + 2.4, T_DRIFT + 3.6), 4)
+      badge(pen, c1[0] + 2, c1[1] + 58, 128, 24, '체크섬 불일치', [176, 66, 46], driftDone)
+    }
+
+    // (3) 하단 레인: @sha256 + manifest 고정 재실행 -> 동일 체크섬
+    card(pen, ...lane2)
+    if (narrow) {
+      pen.fillStyle = rgba(TEAL, 0.1)
+      pen.beginPath()
+      pen.roundRect(lane2[0] + 8, lane2[1] + 8, 144, 98, 5)
+      pen.fill()
+      text(pen, lane2[0] + 15, lane2[1] + 24, 'digest, manifest 고정', 1, { size: 11.5, weight: 600, color: TEAL })
+      text(pen, lane2[0] + 15, lane2[1] + 42, '@sha256:9a4c...', 0.95, { size: 11, mono: true })
+      text(pen, lane2[0] + 15, lane2[1] + 60, '실제: samtools 1.19', 0.9 * pinRun, { size: 11 })
+      text(pen, lane2[0] + 15, lane2[1] + 78, 'manifest.tsv 고정', 0.9 * pinRun, { size: 11 })
+      text(pen, lane2[0] + 15, lane2[1] + 95, 'GRCh38, ClinVar', 0.8 * pinRun, { size: 11 })
+      arrow(pen, lane2[0] + 154, lane2[1] + 57, lane2[0] + 170, lane2[1] + 57, TEAL, 0.4 + 0.6 * pinRun)
+      text(pen, lane2[0] + 175, lane2[1] + 24, 'S01.vcf.gz 체크섬', 1, { size: 11.5, weight: 600 })
+      text(pen, lane2[0] + 175, lane2[1] + 44, '원본', 0.85, { size: 11 })
+      text(pen, lane2[0] + 216, lane2[1] + 44, 'a4b2f8', 0.95, { size: 11, mono: true })
+      text(pen, lane2[0] + 175, lane2[1] + 62, '재실행', 0.85 * pinRun, { size: 11 })
+      text(pen, lane2[0] + 216, lane2[1] + 62, 'a4b2f8', pinRun, { size: 11, weight: 600, color: TEAL, mono: true })
+      glow(pen, lane2[0] + 175, lane2[1] + 74, 141, 26, lit(time, T_PIN + 2.4, T_PIN + 3.6), 4)
+      badge(pen, lane2[0] + 175, lane2[1] + 74, 141, 26, '동일 체크섬', TEAL, pinDone)
+    } else {
+      const b2 = [lane2[0] + 10, lane2[1] + 12, 136, 82]
+      glow(pen, ...b2, lit(time, T_PIN, T_PIN + 1.5), 5)
+      pen.fillStyle = rgba(TEAL, 0.09)
+      pen.strokeStyle = rgba(TEAL, 0.55)
+      pen.lineWidth = 1
+      pen.beginPath()
+      pen.roundRect(...b2, 5)
+      pen.fill()
+      pen.stroke()
+      text(pen, b2[0] + 8, b2[1] + 18, 'digest, manifest 고정', 1, { size: 11.5, weight: 600, color: TEAL })
+      text(pen, b2[0] + 8, b2[1] + 37, '@sha256:9a4c...', 0.95, { size: 11, mono: true })
+      text(pen, b2[0] + 8, b2[1] + 55, '실제 버전: 1.19', 0.9 * pinRun, { size: 11 })
+      text(pen, b2[0] + 8, b2[1] + 73, 'manifest: GRCh38', 0.85 * pinRun, { size: 11 })
+
+      arrow(pen, b2[0] + b2[2] + 3, lane2[1] + 53, b2[0] + b2[2] + 21, lane2[1] + 53, TEAL, 0.35 + 0.65 * pinRun)
+      drawVcfMini(pen, lane2[0] + 170, lane2[1] + 10, 132, 86, VCF_ORIG, -1, pinRun, TEAL)
+      arrow(pen, lane2[0] + 305, lane2[1] + 53, lane2[0] + 322, lane2[1] + 53, TEAL, 0.35 + 0.65 * pinDone)
+
+      const c2 = [lane2[0] + 325, lane2[1] + 12, 133, 82]
+      text(pen, c2[0] + 4, c2[1] + 15, 'VCF 체크섬 비교', 0.95, { size: 11.5, weight: 600 })
+      text(pen, c2[0] + 4, c2[1] + 34, '원본', 0.85, { size: 11 })
+      text(pen, c2[0] + 46, c2[1] + 34, 'a4b2f8', 0.92, { size: 11, mono: true })
+      text(pen, c2[0] + 4, c2[1] + 50, '재실행', 0.85 * pinRun, { size: 11 })
+      text(pen, c2[0] + 46, c2[1] + 50, 'a4b2f8', pinRun, { size: 11, weight: 600, color: TEAL, mono: true })
+      glow(pen, c2[0] + 2, c2[1] + 58, 128, 24, lit(time, T_PIN + 2.4, T_PIN + 3.6), 4)
+      badge(pen, c2[0] + 2, c2[1] + 58, 128, 24, '동일 체크섬', TEAL, pinDone)
+    }
+
+    // wide에서 ECR -> 두 레인 화살표
+    if (!narrow) {
+      arrow(pen, ecr[0] + ecr[2] + 2, lane1[1] + 52, lane1[0] - 2, lane1[1] + 52, RED, 0.35 + 0.65 * driftRun, true)
+      arrow(pen, ecr[0] + ecr[2] + 2, lane2[1] + 52, lane2[0] - 2, lane2[1] + 52, TEAL, 0.35 + 0.65 * pinRun)
+    }
+    pen.restore()
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 822] : [722, 504]),
+    setup,
+    paint(pen, time) {
+      pen.globalAlpha = 1
+      pen.fillStyle = '#e9eeee'
+      pen.fillRect(0, 0, P.W, P.H)
+      drawPhase1(pen, time)
+      drawPhase2(pen, time)
+    },
+    caption(time) {
+      if (time < T_GEN) return '임상 BAM 파일을 S3에 저장하기 전에 AWS KMS의 고객 관리형 키로 봉투 암호화를 준비한다.'
+      if (time < T_DENY) return 'KMS가 GenerateDataKey로 평문 데이터 키와 암호화 데이터 키를 만든다. 평문 키로 BAM을 암호화한 뒤 폐기하고 암호화 키만 S3에 함께 저장한다.'
+      if (time < T_ALLOW) return 'S3 읽기 권한만 가진 다른 프로젝트 Role은 kms:Decrypt 권한이 없어 요청이 거부된다.'
+      if (time < T_P2) return 'S3 읽기와 kms:Decrypt 권한을 모두 가진 분석 Role은 KMS로 데이터 키를 풀어 BAM을 읽는다.'
+      if (time < T_DRIFT) return '2년 뒤 새 도구가 ECR에 올라오면 :latest 태그는 새 이미지로 옮겨 가지만 @sha256:9a4c digest는 처음 이미지를 그대로 가리킨다.'
+      if (time < T_PIN) return '태그 :latest로 다시 실행하면 바뀐 도구 버전이 다른 변이 줄을 만들어 VCF 체크섬이 원본과 어긋난다.'
+      if (time < 30.5) return '컨테이너 @sha256 digest와 입력 manifest를 함께 고정해 실행하면 처음과 같은 도구로 같은 변이 줄을 얻는다.'
+      return 'KMS 키 권한으로 민감 데이터를 보호하고 컨테이너 digest와 manifest를 고정하면 2년 뒤에도 체크섬이 같은 VCF를 다시 만든다.'
+    },
+    alt: () =>
+      'AWS KMS가 GenerateDataKey로 만든 평문 데이터 키로 임상 BAM을 암호화한 뒤 평문 키를 폐기하고 암호화 데이터 키를 S3에 함께 저장한다. S3 권한만 있는 Role은 거부되고 kms:Decrypt 권한까지 가진 분석 Role만 복호화해 읽는다. 2년 뒤 :latest 태그는 새 이미지로 옮겨 가 VCF 체크섬이 어긋나지만 @sha256 digest와 manifest를 고정하면 체크섬이 같은 VCF를 다시 만든다.',
+  })
+})()
+</script>
+</body>
+</html>

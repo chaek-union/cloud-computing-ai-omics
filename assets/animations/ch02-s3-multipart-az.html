@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>100 GB FASTQ의 multipart upload, 체크섬 검증, 3개 가용 영역 복제와 장애 대응</title>
+</head>
+<body>
+<noscript><img src="ch02-s3-multipart-az.png" alt="100 GB WGS FASTQ가 6개 조각으로 나뉘어 CRC64NVME 체크섬 검증을 거쳐 S3에 합쳐지고 3개 가용 영역에 복제된 뒤 한 가용 영역 장애 중에도 EC2 읽기가 이어지는 모습" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 2장. S3 multipart upload, 체크섬 검증, 다중 가용 영역 복제와 장애 대응.
+ *
+ * 100 GB WGS FASTQ 파일이 6개 조각으로 나뉘어 병렬 업로드되고 CRC64NVME 체크섬 검증을 거쳐
+ * S3 단일 객체로 합쳐진다. S3는 완성된 객체를 서울 리전(ap-northeast-2)의 세 가용 영역(a, b, c)에
+ * 자동 복제한다. EC2 정렬 서버가 FASTQ를 읽는 도중 ap-northeast-2b에 장애가 발생해도
+ * ap-northeast-2a와 ap-northeast-2c의 복제본으로 읽기가 중단 없이 완료된다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const RED = [214, 106, 84]
+  const BLUE = [92, 126, 178]
+  const GREEN = [58, 142, 128]
+  const PURPLE = [150, 112, 168]
+  const BASE = { A: [58, 142, 128], C: [92, 126, 178], G: [214, 150, 20], T: [214, 106, 84] }
+  const MONO = 'ui-monospace, Menlo, Consolas, monospace'
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  // AWS 공식 아이콘(80 x 80)의 바탕색과 경로. 모양과 비율을 바꾸지 않고 크기만 맞춘다.
+  const ICON = {
+    ec2: ['#ED7100', 0, 0, new Path2D('M27,53 L52,53 L52,28 L27,28 L27,53 Z M54,28 L58,28 L58,30 L54,30 L54,34 L58,34 L58,36 L54,36 L54,39 L58,39 L58,41 L54,41 L54,45 L58,45 L58,47 L54,47 L54,51 L58,51 L58,53 L54,53 L54,53.136 C54,54.164 53.164,55 52.136,55 L52,55 L52,59 L50,59 L50,55 L46,55 L46,59 L44,59 L44,55 L41,55 L41,59 L39,59 L39,55 L35,55 L35,59 L33,59 L33,55 L29,55 L29,59 L27,59 L27,55 L26.864,55 C25.836,55 25,54.164 25,53.136 L25,53 L22,53 L22,51 L25,51 L25,47 L22,47 L22,45 L25,45 L25,41 L22,41 L22,39 L25,39 L25,36 L22,36 L22,34 L25,34 L25,30 L22,30 L22,28 L25,28 L25,27.864 C25,26.836 25.836,26 26.864,26 L27,26 L27,22 L29,22 L29,26 L33,26 L33,22 L35,22 L35,26 L39,26 L39,22 L41,22 L41,26 L44,26 L44,22 L46,22 L46,26 L50,26 L50,22 L52,22 L52,26 L52.136,26 C53.164,26 54,26.836 54,27.864 L54,28 Z M41,65.876 C41,65.944 40.944,66 40.876,66 L14.124,66 C14.056,66 14,65.944 14,65.876 L14,39.124 C14,39.056 14.056,39 14.124,39 L20,39 L20,37 L14.124,37 C12.953,37 12,37.953 12,39.124 L12,65.876 C12,67.047 12.953,68 14.124,68 L40.876,68 C42.047,68 43,67.047 43,65.876 L43,61 L41,61 L41,65.876 Z M68,14.124 L68,40.876 C68,42.047 67.047,43 65.876,43 L60,43 L60,41 L65.876,41 C65.944,41 66,40.944 66,40.876 L66,14.124 C66,14.056 65.944,14 65.876,14 L39.124,14 C39.056,14 39,14.056 39,14.124 L39,20 L37,20 L37,14.124 C37,12.953 37.953,12 39.124,12 L65.876,12 C67.047,12 68,12.953 68,14.124 L68,14.124 Z')],
+    s3: ['#7AA116', 12.9999, 11.9996, new Path2D('M47.836,30.893 L48.22,28.189 C51.761,30.31 51.807,31.186 51.8060132,31.21 C51.8,31.215 51.196,31.719 47.836,30.893 L47.836,30.893 Z M45.893,30.353 C39.773,28.501 31.25,24.591 27.801,22.961 C27.801,22.947 27.805,22.934 27.805,22.92 C27.805,21.595 26.727,20.517 25.401,20.517 C24.077,20.517 22.999,21.595 22.999,22.92 C22.999,24.245 24.077,25.323 25.401,25.323 C25.983,25.323 26.511,25.106 26.928,24.761 C30.986,26.682 39.443,30.535 45.608,32.355 L43.17,49.561 C43.163,49.608 43.16,49.655 43.16,49.702 C43.16,51.217 36.453,54 25.494,54 C14.419,54 7.641,51.217 7.641,49.702 C7.641,49.656 7.638,49.611 7.632,49.566 L2.538,12.359 C6.947,15.394 16.43,17 25.5,17 C34.556,17 44.023,15.4 48.441,12.374 L45.893,30.353 Z M2,8.478 C2.072,7.162 9.634,2 25.5,2 C41.364,2 48.927,7.161 49,8.478 L49,8.927 C48.13,11.878 38.33,15 25.5,15 C12.648,15 2.843,11.868 2,8.913 L2,8.478 Z M51,8.5 C51,5.035 41.066,0 25.5,0 C9.934,0 0,5.035 0,8.5 L0.094,9.254 L5.642,49.778 C5.775,54.31 17.861,56 25.494,56 C34.966,56 45.029,53.822 45.159,49.781 L47.555,32.884 C48.888,33.203 49.985,33.366 50.866,33.366 C52.049,33.366 52.849,33.077 53.334,32.499 C53.732,32.025 53.884,31.451 53.77,30.84 C53.511,29.456 51.868,27.964 48.522,26.055 L50.898,9.293 L51,8.5 Z')],
+  }
+
+  // 6개 조각의 대표 염기 서열 (염기 색 + 글자 함께 표기)
+  const SEQS = ['ACGTTGC', 'GCTAGCA', 'TGCAATC', 'CATGGCT', 'ATCCGTA', 'GTACCTA']
+  const PART_HUES = [BLUE, GREEN, PURPLE, TEAL, BLUE, GREEN]
+  const AZS = ['ap-northeast-2a', 'ap-northeast-2b', 'ap-northeast-2c']
+
+  // 시각표 (총 32.0초)
+  const PARTS = 6
+  const SEND = [2.2, 2.7, 3.2, 5.6, 6.1, 6.6]
+  const FLY = 2.6
+  const MERGE_START = 9.8
+  const MERGE_END = 11.4
+  const REP_START = 12.0
+  const REP_END = 16.5
+  const READ_START = 17.2
+  const OUTAGE = 21.8
+  const READ_END = 30.2
+  const END = 32.0
+
+  // 6개 읽기 블록이 EC2로 전달되는 시각과 출발 AZ(장애 전 a/b, 장애 후 a/c)
+  const READS = [
+    { at: 17.4, az: 0 },
+    { at: 19.2, az: 1 },
+    { at: 21.0, az: 0 },
+    { at: 24.0, az: 2 },
+    { at: 26.0, az: 0 },
+    { at: 28.0, az: 2 },
+  ]
+  const READ_FLY = 1.6
+
+  let P
+
+  function setup({ narrow }) {
+    P = narrow
+      ? {
+          W: 350, H: 734, narrow,
+          file: { x: 14, y: 12, w: 192, h: 150 },
+          gate: { x: 216, y: 30, w: 120, h: 112 },
+          s3: { x: 14, y: 176, w: 322, h: 394 },
+          tray: { x: 26, y: 234, w: 298, h: 86 },
+          azs: [
+            { x: 26, y: 336, w: 298, h: 68 },
+            { x: 26, y: 412, w: 298, h: 68 },
+            { x: 26, y: 488, w: 298, h: 68 },
+          ],
+          ec2: { x: 14, y: 584, w: 322, h: 136 },
+        }
+      : {
+          W: 722, H: 446, narrow,
+          file: { x: 16, y: 14, w: 164, h: 222 },
+          gate: { x: 192, y: 66, w: 76, h: 114 },
+          s3: { x: 280, y: 14, w: 426, h: 418 },
+          tray: { x: 294, y: 74, w: 398, h: 112 },
+          azs: [
+            { x: 294, y: 204, w: 126, h: 214 },
+            { x: 430, y: 204, w: 126, h: 214 },
+            { x: 566, y: 204, w: 126, h: 214 },
+          ],
+          ec2: { x: 16, y: 256, w: 252, h: 176 },
+        }
+  }
+
+  function say(pen, str, x, y, { size = 12, weight = 400, align = 'left', color = INK, alpha = 1, mono = false } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.font = `${weight} ${size}px ${mono ? MONO : P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, 1)
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  function card(pen, r, radius = 8, blur = 10, border = 'rgba(38,56,58,0.18)', lw = 0.8) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.20)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = 2.5
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(r.x, r.y, r.w, r.h, radius)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = border
+    pen.lineWidth = lw
+    pen.beginPath()
+    pen.roundRect(r.x, r.y, r.w, r.h, radius)
+    pen.stroke()
+  }
+
+  function icon(pen, name, x, y, size) {
+    const [ground, dx, dy, shape] = ICON[name]
+    pen.save()
+    pen.translate(x, y)
+    pen.scale(size / 80, size / 80)
+    pen.fillStyle = ground
+    pen.fillRect(0, 0, 80, 80)
+    pen.translate(dx, dy)
+    pen.fillStyle = '#fff'
+    pen.fill(shape, 'evenodd')
+    pen.restore()
+  }
+
+  function glow(pen, x, y, w, h, on, r = 6) {
+    if (on <= 0) return
+    pen.fillStyle = rgba(MARK, 0.82 * on)
+    pen.beginPath()
+    pen.roundRect(x - 3.5, y - 3.5, w + 7, h + 7, r)
+    pen.fill()
+  }
+
+  function pill(pen, cx, cy, w, h, label, fill, txtColor = [255, 255, 255], size = 11) {
+    pen.fillStyle = rgba(fill, 1)
+    pen.beginPath()
+    pen.roundRect(cx - w / 2, cy - h / 2, w, h, h / 2)
+    pen.fill()
+    say(pen, label, cx, cy + size * 0.35, { size, weight: 600, align: 'center', color: txtColor })
+  }
+
+  /** 염기 서열 한 줄(색 + 글자 함께 표기) */
+  function baseStrip(pen, seq, x, y, w, h, alpha = 1, maxBases = 20) {
+    if (alpha <= 0) return
+    const n = Math.min(seq.length, maxBases, Math.max(4, Math.floor(w / 14)))
+    const cw = w / n
+    pen.save()
+    pen.globalAlpha *= alpha
+    for (let k = 0; k < n; k++) {
+      const ch = seq[k]
+      pen.fillStyle = rgba(BASE[ch], 0.88)
+      pen.beginPath()
+      pen.roundRect(x + k * cw + 0.8, y, cw - 1.6, h, 2)
+      pen.fill()
+      pen.font = `600 11px ${MONO}`
+      pen.textAlign = 'center'
+      pen.fillStyle = '#fff'
+      pen.fillText(ch, x + k * cw + cw / 2, y + h / 2 + 3.8)
+    }
+    pen.restore()
+  }
+
+  function sourceBand(i) {
+    const f = P.file
+    const top = f.y + (P.narrow ? 46 : 54)
+    const avail = f.h - (P.narrow ? 56 : 66)
+    const step = avail / PARTS
+    return { x: f.x + 12, y: top + i * step, w: f.w - 24, h: step - 3.5 }
+  }
+
+  function traySlot(i) {
+    const t = P.tray
+    const gap = P.narrow ? 5 : 6
+    const cols = 6
+    const w = (t.w - 20 - gap * (cols - 1)) / cols
+    const h = P.narrow ? 46 : 56
+    return { x: t.x + 10 + i * (w + gap), y: t.y + (P.narrow ? 30 : 42), w, h }
+  }
+
+  function azCopyRect(idx) {
+    const a = P.azs[idx]
+    if (P.narrow) {
+      return { x: a.x + 148, y: a.y + 11, w: 138, h: 46 }
+    }
+    return { x: a.x + 8, y: a.y + 60, w: a.w - 16, h: 114 }
+  }
+
+  function drawChunkCard(pen, i, r, hot = 0, checked = false, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    glow(pen, r.x, r.y, r.w, r.h, hot, 5)
+    pen.fillStyle = '#fff'
+    pen.strokeStyle = rgba(checked ? TEAL : PART_HUES[i], 0.95)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.roundRect(r.x, r.y, r.w, r.h, 4)
+    pen.fill()
+    pen.stroke()
+    say(pen, `조각 ${i + 1}`, r.x + r.w / 2, r.y + (r.h > 36 ? 18 : r.h / 2 + 4), { size: 11, weight: 600, align: 'center' })
+    if (r.h > 36) {
+      baseStrip(pen, SEQS[i], r.x + 4, r.y + r.h - 20, r.w - 8, 15, 1, 3)
+    }
+    if (checked && r.h > 36) {
+      say(pen, 'OK', r.x + r.w - 5, r.y + 13, { size: 11, weight: 600, align: 'right', color: TEAL })
+    }
+    pen.restore()
+  }
+
+  /** 완성된 FASTQ 객체 미니 문서 (4행 × 5염기, 모든 염기에 글자 표기) */
+  function drawFastqObject(pen, r, fillFrac = 1, dead = false, hot = 0) {
+    glow(pen, r.x, r.y, r.w, r.h, hot, 5)
+    pen.fillStyle = dead ? '#f3eceb' : '#fff'
+    pen.strokeStyle = rgba(dead ? RED : TEAL, dead ? 0.85 : 0.95)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.roundRect(r.x, r.y, r.w, r.h, 4)
+    pen.fill()
+    pen.stroke()
+    if (P.narrow && r.h < 60) {
+      say(pen, 'S01_R1.fastq.gz', r.x + 8, r.y + 16, { size: 11, weight: 600, mono: true, color: dead ? RED : INK })
+      const bw = (r.w - 16) * clamp(fillFrac)
+      if (bw > 2) {
+        pen.fillStyle = rgba(dead ? RED : TEAL, dead ? 0.3 : 0.78)
+        pen.beginPath()
+        pen.roundRect(r.x + 8, r.y + 24, bw, 15, 3)
+        pen.fill()
+      }
+      if (fillFrac >= 0.99) {
+        say(pen, dead ? '접근 중단' : '100 GB 복제본', r.x + 12, r.y + 35.5, { size: 11, weight: 600, color: dead ? RED : [255, 255, 255] })
+      }
+      return
+    }
+    say(pen, 'S01_R1.fastq.gz', r.x + r.w / 2, r.y + 17, { size: 11, weight: 600, align: 'center', mono: true, color: dead ? RED : INK })
+    const rows = 4
+    const top = r.y + 25
+    const avail = r.h - 33
+    const step = avail / rows
+    const showN = Math.round(rows * clamp(fillFrac))
+    for (let i = 0; i < showN; i++) {
+      if (dead) {
+        pen.fillStyle = rgba(RED, 0.25)
+        pen.beginPath()
+        pen.roundRect(r.x + 6, top + i * step, r.w - 12, step - 4, 2)
+        pen.fill()
+      } else {
+        baseStrip(pen, SEQS[i], r.x + 6, top + i * step, r.w - 12, step - 4, 1, 5)
+      }
+    }
+  }
+
+  function drawSourceFile(pen, time) {
+    const f = P.file
+    card(pen, f)
+    say(pen, '원본 FASTQ (100 GB)', f.x + 12, f.y + 21, { size: 12.5, weight: 600 })
+    say(pen, 'S01_R1.fastq.gz', f.x + 12, f.y + 37, { size: 11, mono: true, color: TEAL })
+    for (let i = 0; i < PARTS; i++) {
+      const b = sourceBand(i)
+      const left = time >= SEND[i] ? 0.3 : 1
+      const active = phase(time, SEND[i] - 0.4, SEND[i]) * (1 - phase(time, SEND[i] + 0.3, SEND[i] + 0.7))
+      glow(pen, b.x, b.y, b.w, b.h, active, 3)
+      baseStrip(pen, SEQS[i], b.x, b.y, b.w, b.h, left)
+    }
+  }
+
+  function drawGate(pen, time) {
+    const g = P.gate
+    let verified = 0
+    let active = 0
+    for (let i = 0; i < PARTS; i++) {
+      const mid = SEND[i] + FLY * 0.48
+      if (time >= mid) verified++
+      const flash = phase(time, mid - 0.2, mid + 0.05) * (1 - phase(time, mid + 0.2, mid + 0.55))
+      active = Math.max(active, flash)
+    }
+    glow(pen, g.x, g.y, g.w, g.h, active, 7)
+    card(pen, g, 7, 8, active > 0.1 ? rgba(TEAL, 0.9) : 'rgba(38,56,58,0.18)', active > 0.1 ? 1.5 : 0.8)
+    say(pen, '체크섬 검증', g.x + g.w / 2, g.y + 20, { size: 11.5, weight: 600, align: 'center' })
+    say(pen, 'CRC64NVME', g.x + g.w / 2, g.y + 36, { size: 11, align: 'center', mono: true, color: TEAL })
+
+    const cx = g.x + g.w / 2
+    const cy = g.y + 66
+    pen.fillStyle = rgba(verified > 0 ? TEAL : INK, verified > 0 ? (0.16 + 0.25 * active) : 0.08)
+    pen.beginPath()
+    pen.arc(cx, cy, 15, 0, Math.PI * 2)
+    pen.fill()
+    pen.strokeStyle = rgba(verified > 0 ? TEAL : INK, verified > 0 ? 1 : 0.35)
+    pen.lineWidth = 2.6
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+    pen.beginPath()
+    if (verified > 0) {
+      pen.moveTo(cx - 6, cy + 0.5)
+      pen.lineTo(cx - 1.5, cy + 5)
+      pen.lineTo(cx + 6.5, cy - 5.5)
+    } else {
+      pen.moveTo(cx - 5, cy)
+      pen.lineTo(cx + 5, cy)
+    }
+    pen.stroke()
+    say(pen, `${verified} / ${PARTS} 일치`, cx, g.y + g.h - 11, { size: 11, weight: 600, align: 'center', color: verified === PARTS ? TEAL : INK })
+  }
+
+  function drawS3(pen, time) {
+    const s = P.s3
+    card(pen, s, 8, 12)
+    icon(pen, 's3', s.x + 12, s.y + 11, 32)
+    say(pen, 'Amazon S3', s.x + 52, s.y + 24, { size: 13.5, weight: 600 })
+    say(pen, '서울 리전 (ap-northeast-2)', s.x + 52, s.y + 41, { size: 11.5, color: TEAL })
+
+    const repDone = phase(time, REP_END - 0.5, REP_END)
+    if (!P.narrow) {
+      pill(pen, s.x + s.w - 84, s.y + 27, 146, 22, '내구성 99.999999999%', repDone > 0.5 ? TEAL : INK, [255, 255, 255], 11)
+    } else {
+      pill(pen, s.x + s.w - 64, s.y + 27, 108, 20, '99.999999999%', repDone > 0.5 ? TEAL : INK, [255, 255, 255], 11)
+    }
+
+    const t = P.tray
+    pen.fillStyle = '#f4f7f7'
+    pen.strokeStyle = 'rgba(38,56,58,0.16)'
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.roundRect(t.x, t.y, t.w, t.h, 6)
+    pen.fill()
+    pen.stroke()
+
+    const merge = phase(time, MERGE_START, MERGE_END)
+    say(pen, merge > 0.7 ? '단일 불변 객체 완성 (100 GB, CRC64NVME)' : 'Multipart upload 병렬 수신', t.x + 10, t.y + 18, { size: 11.5, weight: 600, color: merge > 0.7 ? TEAL : INK })
+
+    if (merge < 0.95) {
+      for (let i = 0; i < PARTS; i++) {
+        const sl = traySlot(i)
+        pen.strokeStyle = rgba(INK, 0.25 * (1 - merge))
+        pen.setLineDash([3, 3])
+        pen.lineWidth = 1
+        pen.beginPath()
+        pen.roundRect(sl.x, sl.y, sl.w, sl.h, 4)
+        pen.stroke()
+        pen.setLineDash([])
+        if (time >= SEND[i] + FLY) {
+          const targetX = t.x + t.w / 2 - sl.w / 2
+          const rx = mix(sl.x, targetX, merge)
+          const hot = 1 - phase(time, SEND[i] + FLY, SEND[i] + FLY + 0.55)
+          drawChunkCard(pen, i, { x: rx, y: sl.y, w: sl.w, h: sl.h }, hot, true, 1 - merge)
+        }
+      }
+    }
+    if (merge > 0.35) {
+      const a = phase(merge, 0.35, 1)
+      const ow = t.w - 20
+      const oh = P.narrow ? 46 : 54
+      const ox = t.x + 10
+      const oy = t.y + (P.narrow ? 30 : 42)
+      const lit = phase(time, MERGE_END - 0.3, MERGE_END) * (1 - phase(time, MERGE_END + 0.6, MERGE_END + 1.2))
+      pen.save()
+      pen.globalAlpha *= a
+      glow(pen, ox, oy, ow, oh, lit, 5)
+      pen.fillStyle = '#fff'
+      pen.strokeStyle = rgba(TEAL, 1)
+      pen.lineWidth = 1.8
+      pen.beginPath()
+      pen.roundRect(ox, oy, ow, oh, 5)
+      pen.fill()
+      pen.stroke()
+      say(pen, 'cohortA/raw/S01_R1.fastq.gz', ox + ow / 2, oy + 17, { size: 11.5, weight: 600, align: 'center', mono: true, color: TEAL })
+      baseStrip(pen, 'ACGTTGCGCTAGCATGCAAT', ox + 12, oy + oh - 22, ow - 24, 15, 1, P.narrow ? 14 : 18)
+      pen.restore()
+    }
+
+    // 3개 가용 영역 카드
+    const rep = phase(time, REP_START, REP_END)
+    const outageOn = phase(time, OUTAGE, OUTAGE + 0.6)
+    for (let k = 0; k < 3; k++) {
+      const az = P.azs[k]
+      const dead = k === 1 && outageOn > 0.1
+      const outageHot = k === 1 ? phase(time, OUTAGE - 0.1, OUTAGE + 0.3) * (1 - phase(time, OUTAGE + 1.2, OUTAGE + 2.0)) : 0
+      glow(pen, az.x, az.y, az.w, az.h, outageHot, 6)
+
+      if (!P.narrow && time >= REP_START) {
+        const ax = az.x + az.w / 2
+        pen.strokeStyle = rgba(dead ? RED : TEAL, dead ? 0.35 : 0.75 * rep)
+        pen.lineWidth = 1.6
+        pen.setLineDash([4, 3])
+        pen.beginPath()
+        pen.moveTo(ax, t.y + t.h + 2)
+        pen.lineTo(ax, mix(t.y + t.h + 2, az.y - 2, rep))
+        pen.stroke()
+        pen.setLineDash([])
+      }
+
+      pen.fillStyle = dead ? '#f7eae8' : '#f7fafa'
+      pen.strokeStyle = rgba(dead ? RED : TEAL, dead ? 0.95 : 0.45)
+      pen.lineWidth = dead ? 1.8 : 1.1
+      pen.setLineDash([4, 3])
+      pen.beginPath()
+      pen.roundRect(az.x, az.y, az.w, az.h, 6)
+      pen.fill()
+      pen.stroke()
+      pen.setLineDash([])
+
+      if (P.narrow) {
+        say(pen, AZS[k], az.x + 10, az.y + 23, { size: 11.5, weight: 600, mono: true, color: dead ? RED : INK })
+        const stLabel = dead ? '장애 발생' : rep >= 0.98 ? '정상 복제본' : rep > 0.05 ? '자동 복제 중' : '대기'
+        const stCol = dead ? RED : rep >= 0.98 ? TEAL : INK
+        pill(pen, az.x + 56, az.y + 46, 92, 20, stLabel, stCol, [255, 255, 255], 11)
+      } else {
+        say(pen, AZS[k], az.x + az.w / 2, az.y + 19, { size: 11.5, weight: 600, align: 'center', mono: true, color: dead ? RED : INK })
+        const stLabel = dead ? '장애 발생' : rep >= 0.98 ? '정상 운영' : rep > 0.05 ? '복제 중' : '대기'
+        const stCol = dead ? RED : rep >= 0.98 ? TEAL : INK
+        pill(pen, az.x + az.w / 2, az.y + 40, 82, 20, stLabel, stCol, [255, 255, 255], 11)
+      }
+
+      if (rep > 0.02) {
+        const cr = azCopyRect(k)
+        let readHot = 0
+        for (const rd of READS) {
+          if (rd.az === k && time >= rd.at && time <= rd.at + 0.8) {
+            readHot = Math.max(readHot, phase(time, rd.at, rd.at + 0.2) * (1 - phase(time, rd.at + 0.5, rd.at + 0.8)))
+          }
+        }
+        drawFastqObject(pen, cr, rep, dead, readHot)
+        if (!P.narrow) {
+          say(pen, dead ? '전력, 네트워크 중단' : `복제본 ${k + 1} (100 GB)`, az.x + az.w / 2, az.y + az.h - 14, { size: 11, weight: dead ? 600 : 400, align: 'center', color: dead ? RED : INK })
+        }
+      }
+
+      if (dead) {
+        const cr = azCopyRect(k)
+        const cx = cr.x + cr.w / 2
+        const cy = cr.y + cr.h / 2
+        const sz = (P.narrow ? 12 : 18) * outageOn
+        pen.strokeStyle = rgba(RED, 0.95)
+        pen.lineWidth = 3.2
+        pen.lineCap = 'round'
+        pen.beginPath()
+        pen.moveTo(cx - sz, cy - sz)
+        pen.lineTo(cx + sz, cy + sz)
+        pen.moveTo(cx + sz, cy - sz)
+        pen.lineTo(cx - sz, cy + sz)
+        pen.stroke()
+      }
+    }
+  }
+
+  function drawEC2(pen, time) {
+    const e = P.ec2
+    card(pen, e, 8, 10)
+    icon(pen, 'ec2', e.x + 12, e.y + 12, 32)
+    say(pen, 'EC2 정렬 서버', e.x + 52, e.y + 25, { size: 13, weight: 600 })
+    say(pen, '서울 리전 (전송 0달러)', e.x + 52, e.y + 42, { size: 11.5, color: TEAL })
+
+    let done = 0
+    for (const rd of READS) {
+      done += phase(time, rd.at + READ_FLY - 0.15, rd.at + READ_FLY + 0.1)
+    }
+    const pct = Math.round((done / READS.length) * 100)
+
+    const barX = e.x + 14
+    const barY = e.y + (P.narrow ? 74 : 84)
+    const barW = e.w - 28
+    const barH = 22
+    say(pen, pct >= 100 ? 'FASTQ 전체 읽기 완료 (유실 0 B)' : time >= READ_START ? 'S3에서 FASTQ 리드 읽는 중' : '복제 완료 대기 중', barX, barY - 9, { size: 11.5, weight: 600, color: pct >= 100 ? TEAL : INK })
+
+    pen.fillStyle = rgba(INK, 0.12)
+    pen.beginPath()
+    pen.roundRect(barX, barY, barW, barH, 5)
+    pen.fill()
+    if (done > 0.02) {
+      pen.fillStyle = rgba(TEAL, 0.92)
+      pen.beginPath()
+      pen.roundRect(barX, barY, barW * (done / READS.length), barH, 5)
+      pen.fill()
+    }
+    say(pen, `${pct}%`, barX + barW - 8, barY + 15, { size: 11.5, weight: 600, align: 'right', color: pct >= 94 ? [255, 255, 255] : INK })
+
+    const statusY = e.y + e.h - (P.narrow ? 15 : 22)
+    if (time >= OUTAGE) {
+      const msg = pct >= 100 ? 'AZ-b 장애 중에도 AZ-a, AZ-c에서 읽기 완료' : 'AZ-b 장애 감지, AZ-a와 AZ-c로 자동 전환'
+      say(pen, msg, barX, statusY, { size: 11.5, weight: 600, color: TEAL })
+    } else if (time >= READ_START) {
+      say(pen, '같은 서울 리전 S3에서 고속 읽기 진행', barX, statusY, { size: 11.5, color: INK })
+    } else {
+      say(pen, '100 GB 객체 조립 및 3 AZ 복제 대기', barX, statusY, { size: 11.5, color: INK, alpha: 0.7 })
+    }
+  }
+
+  function drawMotion(pen, time) {
+    const gc = { x: P.gate.x + P.gate.w / 2, y: P.gate.y + 66 }
+    for (let i = 0; i < PARTS; i++) {
+      const u = (time - SEND[i]) / FLY
+      if (u <= 0 || u >= 1) continue
+      const from = sourceBand(i)
+      const to = traySlot(i)
+      const half = 0.48
+      let rx, ry, rw, rh
+      if (u < half) {
+        const k = phase(u, 0, half)
+        rx = mix(from.x, gc.x - 22, k)
+        ry = mix(from.y, gc.y - 11, k)
+        rw = mix(from.w, 44, k)
+        rh = mix(from.h, 22, k)
+      } else {
+        const k = phase(u, half, 1)
+        rx = mix(gc.x - 22, to.x, k)
+        ry = mix(gc.y - 11, to.y, k)
+        rw = mix(44, to.w, k)
+        rh = mix(22, to.h, k)
+      }
+      drawChunkCard(pen, i, { x: rx, y: ry, w: rw, h: rh }, 0.9, u >= half, 1)
+    }
+
+    const target = P.narrow
+      ? { x: P.ec2.x + P.ec2.w / 2, y: P.ec2.y + 22 }
+      : { x: P.ec2.x + P.ec2.w - 16, y: P.ec2.y + 94 }
+    for (let rIdx = 0; rIdx < READS.length; rIdx++) {
+      const rd = READS[rIdx]
+      const u = (time - rd.at) / READ_FLY
+      if (u <= 0 || u >= 1) continue
+      const cr = azCopyRect(rd.az)
+      const sx = cr.x + cr.w / 2
+      const sy = cr.y + cr.h / 2
+      const k = phase(u, 0, 1)
+      const cx = mix(sx, target.x, k)
+      const cy = mix(sy, target.y, k) + Math.sin(Math.PI * k) * (P.narrow ? 0 : 28)
+      pen.strokeStyle = rgba(TEAL, 0.45)
+      pen.lineWidth = 1.6
+      pen.setLineDash([4, 3])
+      pen.beginPath()
+      pen.moveTo(sx, sy)
+      pen.lineTo(target.x, target.y)
+      pen.stroke()
+      pen.setLineDash([])
+      glow(pen, cx - 32, cy - 12, 64, 24, 0.95, 5)
+      pen.fillStyle = '#fff'
+      pen.strokeStyle = rgba(TEAL, 1)
+      pen.lineWidth = 1.5
+      pen.beginPath()
+      pen.roundRect(cx - 32, cy - 12, 64, 24, 4)
+      pen.fill()
+      pen.stroke()
+      say(pen, `AZ-${'abc'[rd.az]} 리드`, cx, cy + 4, { size: 11, weight: 600, align: 'center', color: TEAL })
+    }
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 734] : [722, 446]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint(pen, time) {
+      pen.globalAlpha = 1
+      pen.fillStyle = '#e9eeee'
+      pen.fillRect(0, 0, P.W, P.H)
+      drawSourceFile(pen, time)
+      drawGate(pen, time)
+      drawS3(pen, time)
+      drawEC2(pen, time)
+      drawMotion(pen, time)
+    },
+    caption(time) {
+      if (time < SEND[0]) return '100 GB WGS FASTQ는 단일 PUT 한도(5 GB)를 넘으므로 AWS CLI가 여러 조각으로 나누어 multipart upload를 준비한다.'
+      if (time < MERGE_START) return '나뉜 조각이 병렬로 전송되며 조각마다 CRC64NVME 체크섬 검증을 통과해 S3 버킷에 모인다.'
+      if (time < REP_START) return '모든 조각이 검증을 마치면 S3가 하나의 불변 객체로 합친다.'
+      if (time < READ_START) return 'S3 Standard는 완성된 100 GB 객체를 서울 리전의 세 가용 영역(a, b, c)에 자동 복제해 99.999999999% 내구성을 제공한다.'
+      if (time < OUTAGE) return '같은 서울 리전의 EC2 정렬 서버가 전송 요금 0달러로 FASTQ 리드를 읽어 들인다.'
+      if (time < READ_END) return 'ap-northeast-2b에 장애가 발생해도 S3가 ap-northeast-2a와 ap-northeast-2c의 복제본으로 읽기를 중단 없이 이어 간다.'
+      return '한 가용 영역의 장애에도 데이터 유실 없이 100 GB FASTQ 읽기가 100% 완료되었다.'
+    },
+    alt: () =>
+      '100 GB WGS FASTQ 파일이 여섯 조각으로 나뉘어 CRC64NVME 체크섬 검증을 거쳐 S3에 합쳐지고, 서울 리전의 세 가용 영역에 자동 복제된다. EC2 정렬 서버가 읽는 도중 ap-northeast-2b에 장애가 나도 나머지 두 가용 영역의 복제본으로 읽기가 중단 없이 끝난다.',
+  })
+})()
+</script>
+</body>
+</html>

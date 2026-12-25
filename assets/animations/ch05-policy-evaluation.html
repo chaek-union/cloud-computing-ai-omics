@@ -1,0 +1,709 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IAM 3단계 정책 판정과 작업 범위 검사 과정</title>
+</head>
+<body>
+<noscript><img src="ch05-policy-evaluation.png" alt="연구실 API 요청 네 건이 IAM의 명시적 거부, 명시적 허용, 기본 거부 3단계 판정을 거쳐 허용되거나 차단되는 모습" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 5장. IAM 3단계 정책 판정과 작업 범위.
+ *
+ * 연구실 API 요청 4건(raw/ 읽기, raw/ 삭제, results/ 쓰기, us-east-1 EC2 생성)이
+ * 차례대로 도착해 1단계 명시적 거부(Deny), 2단계 명시적 허용(Allow), 3단계 기본 거부를
+ * 거치며 정책 규칙(Effect, Action, Resource, Condition)과 대조되는 과정을 그린다.
+ * 노란 강조는 지금 비교 중인 규칙, 판정 단계, 읽거나 쓰는 데이터 조각을 뜻한다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const MARK = [255, 205, 72]
+  const TEAL = [45, 106, 106]
+  const ALLOW = [58, 142, 128]
+  const RED = [214, 106, 84]
+  const BLUE = [92, 126, 178]
+  const GRAY = [132, 144, 148]
+  const MONO = 'ui-monospace, Menlo, Consolas, monospace'
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+
+  // AWS 공식 아이콘(80 x 80). ch05-role-credentials.html과 같은 공식 경로를 변형 없이 쓴다.
+  const ICON = {
+    ec2: ['#ED7100', 0, 0, new Path2D('M27,53 L52,53 L52,28 L27,28 L27,53 Z M54,28 L58,28 L58,30 L54,30 L54,34 L58,34 L58,36 L54,36 L54,39 L58,39 L58,41 L54,41 L54,45 L58,45 L58,47 L54,47 L54,51 L58,51 L58,53 L54,53 L54,53.136 C54,54.164 53.164,55 52.136,55 L52,55 L52,59 L50,59 L50,55 L46,55 L46,59 L44,59 L44,55 L41,55 L41,59 L39,59 L39,55 L35,55 L35,59 L33,59 L33,55 L29,55 L29,59 L27,59 L27,55 L26.864,55 C25.836,55 25,54.164 25,53.136 L25,53 L22,53 L22,51 L25,51 L25,47 L22,47 L22,45 L25,45 L25,41 L22,41 L22,39 L25,39 L25,36 L22,36 L22,34 L25,34 L25,30 L22,30 L22,28 L25,28 L25,27.864 C25,26.836 25.836,26 26.864,26 L27,26 L27,22 L29,22 L29,26 L33,26 L33,22 L35,22 L35,26 L39,26 L39,22 L41,22 L41,26 L44,26 L44,22 L46,22 L46,26 L50,26 L50,22 L52,22 L52,26 L52.136,26 C53.164,26 54,26.836 54,27.864 L54,28 Z M41,65.876 C41,65.944 40.944,66 40.876,66 L14.124,66 C14.056,66 14,65.944 14,65.876 L14,39.124 C14,39.056 14.056,39 14.124,39 L20,39 L20,37 L14.124,37 C12.953,37 12,37.953 12,39.124 L12,65.876 C12,67.047 12.953,68 14.124,68 L40.876,68 C42.047,68 43,67.047 43,65.876 L43,61 L41,61 L41,65.876 Z M68,14.124 L68,40.876 C68,42.047 67.047,43 65.876,43 L60,43 L60,41 L65.876,41 C65.944,41 66,40.944 66,40.876 L66,14.124 C66,14.056 65.944,14 65.876,14 L39.124,14 C39.056,14 39,14.056 39,14.124 L39,20 L37,20 L37,14.124 C37,12.953 37.953,12 39.124,12 L65.876,12 C67.047,12 68,12.953 68,14.124 L68,14.124 Z')],
+    s3: ['#7AA116', 12.9999, 11.9996, new Path2D('M47.836,30.893 L48.22,28.189 C51.761,30.31 51.807,31.186 51.8060132,31.21 C51.8,31.215 51.196,31.719 47.836,30.893 L47.836,30.893 Z M45.893,30.353 C39.773,28.501 31.25,24.591 27.801,22.961 C27.801,22.947 27.805,22.934 27.805,22.92 C27.805,21.595 26.727,20.517 25.401,20.517 C24.077,20.517 22.999,21.595 22.999,22.92 C22.999,24.245 24.077,25.323 25.401,25.323 C25.983,25.323 26.511,25.106 26.928,24.761 C30.986,26.682 39.443,30.535 45.608,32.355 L43.17,49.561 C43.163,49.608 43.16,49.655 43.16,49.702 C43.16,51.217 36.453,54 25.494,54 C14.419,54 7.641,51.217 7.641,49.702 C7.641,49.656 7.638,49.611 7.632,49.566 L2.538,12.359 C6.947,15.394 16.43,17 25.5,17 C34.556,17 44.023,15.4 48.441,12.374 L45.893,30.353 Z M2,8.478 C2.072,7.162 9.634,2 25.5,2 C41.364,2 48.927,7.161 49,8.478 L49,8.927 C48.13,11.878 38.33,15 25.5,15 C12.648,15 2.843,11.868 2,8.913 L2,8.478 Z M51,8.5 C51,5.035 41.066,0 25.5,0 C9.934,0 0,5.035 0,8.5 L0.094,9.254 L5.642,49.778 C5.775,54.31 17.861,56 25.494,56 C34.966,56 45.029,53.822 45.159,49.781 L47.555,32.884 C48.888,33.203 49.985,33.366 50.866,33.366 C52.049,33.366 52.849,33.077 53.334,32.499 C53.732,32.025 53.884,31.451 53.77,30.84 C53.511,29.456 51.868,27.964 48.522,26.055 L50.898,9.293 L51,8.5 Z')],
+    iam: ['#DD344C', 0, 0, new Path2D('M14,59 L66,59 L66,21 L14,21 L14,59 Z M68,20 L68,60 C68,60.552 67.553,61 67,61 L13,61 C12.447,61 12,60.552 12,60 L12,20 C12,19.448 12.447,19 13,19 L67,19 C67.553,19 68,19.448 68,20 L68,20 Z M44,48 L59,48 L59,46 L44,46 L44,48 Z M57,42 L62,42 L62,40 L57,40 L57,42 Z M44,42 L52,42 L52,40 L44,40 L44,42 Z M29,46 C29,45.449 28.552,45 28,45 C27.448,45 27,45.449 27,46 C27,46.551 27.448,47 28,47 C28.552,47 29,46.551 29,46 L29,46 Z M31,46 C31,47.302 30.161,48.401 29,48.816 L29,51 L27,51 L27,48.815 C25.839,48.401 25,47.302 25,46 C25,44.346 26.346,43 28,43 C29.654,43 31,44.346 31,46 L31,46 Z M19,53.993 L36.994,54 L36.996,50 L33,50 L33,48 L36.996,48 L36.998,45 L33,45 L33,43 L36.999,43 L37,40.007 L19.006,40 L19,53.993 Z M22,38.001 L34,38.006 L34,31 C34.001,28.697 31.197,26.677 28,26.675 L27.996,26.675 C24.804,26.675 22.004,28.696 22.002,31 L22,38.001 Z M17,54.992 L17.006,39 C17.006,38.734 17.111,38.48 17.299,38.292 C17.486,38.105 17.741,38 18.006,38 L20,38.001 L20.002,31 C20.004,27.512 23.59,24.675 27.996,24.675 L28,24.675 C32.412,24.677 36.001,27.515 36,31 L36,38.007 L38,38.008 C38.553,38.008 39,38.456 39,39.008 L38.994,55 C38.994,55.266 38.889,55.52 38.701,55.708 C38.514,55.895 38.259,56 37.994,56 L18,55.992 C17.447,55.992 17,55.544 17,54.992 L17,54.992 Z M60,36 L62,36 L62,34 L60,34 L60,36 Z M44,36 L55,36 L55,34 L44,34 L44,36 Z')],
+  }
+
+  // 정책 규칙 4개 (Effect, Action, Resource ARN, Condition)
+  const RULES = [
+    {
+      effect: 'Deny',
+      color: RED,
+      action: 's3:DeleteObject',
+      resource: 'arn:aws:s3:::.../raw/*',
+      shortRes: 'raw/*',
+      cond: '원본 삭제 최우선 차단',
+    },
+    {
+      effect: 'Allow',
+      color: ALLOW,
+      action: 's3:GetObject',
+      resource: 'arn:aws:s3:::.../raw/*',
+      shortRes: 'raw/*',
+      cond: '원본 FASTQ 읽기 허용',
+    },
+    {
+      effect: 'Allow',
+      color: ALLOW,
+      action: 's3:PutObject',
+      resource: 'arn:aws:s3:::.../results/*',
+      shortRes: 'results/*',
+      cond: '정렬 BAM 결과 쓰기 허용',
+    },
+    {
+      effect: 'Allow',
+      color: BLUE,
+      action: 'ec2:RunInstances',
+      resource: 'arn:aws:ec2:...:instance/*',
+      shortRes: 'instance/*',
+      cond: '조건: 리전 ap-northeast-2',
+    },
+  ]
+
+  // 시나리오 4건 (각 ~7.5초, 총 32초)
+  const REQS = [
+    {
+      start: 0.4,
+      end: 7.8,
+      action: 's3:GetObject',
+      target: 'raw/S01.fastq.gz',
+      shortLabel: '1. raw/ 읽기',
+      verdict: '허용',
+      verdictColor: ALLOW,
+      finalStage: 1,
+      matchRule: 1,
+      settleAt: 3.4,
+    },
+    {
+      start: 8.2,
+      end: 15.8,
+      action: 's3:DeleteObject',
+      target: 'raw/S01.fastq.gz',
+      shortLabel: '2. raw/ 삭제',
+      verdict: '명시적 거부',
+      verdictColor: RED,
+      finalStage: 0,
+      matchRule: 0,
+      settleAt: 2.3,
+    },
+    {
+      start: 16.2,
+      end: 23.6,
+      action: 's3:PutObject',
+      target: 'results/S01.bam',
+      shortLabel: '3. results/ 쓰기',
+      verdict: '허용',
+      verdictColor: ALLOW,
+      finalStage: 1,
+      matchRule: 2,
+      settleAt: 3.4,
+    },
+    {
+      start: 24.0,
+      end: 31.4,
+      action: 'ec2:RunInstances',
+      target: 'us-east-1 (버지니아)',
+      shortLabel: '4. us-east-1 EC2',
+      verdict: '기본 거부',
+      verdictColor: GRAY,
+      finalStage: 2,
+      matchRule: 3,
+      settleAt: 4.6,
+    },
+  ]
+  const END = 32
+
+  let P
+
+  function setup({ narrow }) {
+    P = narrow
+      ? {
+          W: 350,
+          H: 716,
+          narrow,
+          policy: [12, 12, 326, 200],
+          ruleBoxes: [
+            [22, 56, 148, 68],
+            [180, 56, 148, 68],
+            [22, 134, 148, 68],
+            [180, 134, 148, 68],
+          ],
+          evalBox: [12, 224, 326, 236],
+          reqSlot: [24, 258, 302, 42],
+          gates: [
+            [24, 314, 302, 38],
+            [24, 364, 302, 38],
+            [24, 414, 302, 38],
+          ],
+          rightTop: [12, 472, 206, 94],
+          rightEc2: [226, 472, 112, 94],
+          logBox: [12, 578, 326, 126],
+        }
+      : {
+          W: 722,
+          H: 478,
+          narrow,
+          policy: [16, 14, 232, 450],
+          ruleBoxes: [
+            [26, 66, 212, 90],
+            [26, 165, 212, 90],
+            [26, 264, 212, 90],
+            [26, 363, 212, 90],
+          ],
+          evalBox: [264, 14, 204, 450],
+          reqSlot: [275, 68, 182, 54],
+          gates: [
+            [275, 142, 182, 84],
+            [275, 246, 182, 84],
+            [275, 350, 182, 84],
+          ],
+          rightTop: [488, 14, 218, 182],
+          rightEc2: [488, 206, 218, 72],
+          logBox: [488, 288, 218, 176],
+        }
+  }
+
+  /* ---- 그리는 도구 ---- */
+
+  function text(pen, x, y, str, alpha = 1, { size = 12, weight = 400, align = 'left', color = INK, font = P.font } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+
+  function paper(pen, x, y, w, h, r, blur = 9) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.20)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = 2.5
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.18)'
+    pen.lineWidth = 0.8
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.stroke()
+  }
+
+  function icon(pen, name, x, y, size) {
+    const [ground, dx, dy, shape] = ICON[name]
+    pen.save()
+    pen.translate(x, y)
+    pen.scale(size / 80, size / 80)
+    pen.fillStyle = ground
+    pen.fillRect(0, 0, 80, 80)
+    pen.translate(dx, dy)
+    pen.fillStyle = '#fff'
+    pen.fill(shape, 'evenodd')
+    pen.restore()
+  }
+
+  function glow(pen, x, y, w, h, on, r = 7) {
+    if (on <= 0.01) return
+    pen.fillStyle = rgba(MARK, 0.85 * on)
+    pen.beginPath()
+    pen.roundRect(x - 4, y - 4, w + 8, h + 8, r)
+    pen.fill()
+  }
+
+  function pill(pen, x, y, w, h, label, bg, fg = [255, 255, 255], size = 11) {
+    pen.fillStyle = rgba(bg, 1)
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, h / 2)
+    pen.fill()
+    text(pen, x + w / 2, y + h * 0.72, label, 1, { size, weight: 600, align: 'center', color: fg })
+  }
+
+  function downArrow(pen, x, y1, y2, color = INK, alpha = 0.45) {
+    pen.save()
+    pen.strokeStyle = rgba(color, alpha)
+    pen.fillStyle = rgba(color, alpha)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.moveTo(x, y1)
+    pen.lineTo(x, y2 - 4)
+    pen.stroke()
+    pen.beginPath()
+    pen.moveTo(x, y2)
+    pen.lineTo(x - 4, y2 - 6)
+    pen.lineTo(x + 4, y2 - 6)
+    pen.closePath()
+    pen.fill()
+    pen.restore()
+  }
+
+  function drawMark(pen, cx, cy, kind, alpha = 1) {
+    if (alpha <= 0.01) return
+    pen.save()
+    pen.lineWidth = 2.6
+    pen.lineCap = 'round'
+    pen.lineJoin = 'round'
+    if (kind === 'ok') {
+      pen.strokeStyle = rgba(ALLOW, alpha)
+      pen.beginPath()
+      pen.moveTo(cx - 6, cy + 0.5)
+      pen.lineTo(cx - 1.5, cy + 5.5)
+      pen.lineTo(cx + 6.5, cy - 5)
+      pen.stroke()
+    } else if (kind === 'deny' || kind === 'implicit') {
+      pen.strokeStyle = rgba(kind === 'deny' ? RED : GRAY, alpha)
+      pen.beginPath()
+      pen.moveTo(cx - 5.5, cy - 5.5)
+      pen.lineTo(cx + 5.5, cy + 5.5)
+      pen.moveTo(cx + 5.5, cy - 5.5)
+      pen.lineTo(cx - 5.5, cy + 5.5)
+      pen.stroke()
+    } else {
+      pen.strokeStyle = rgba(INK, 0.3 * alpha)
+      pen.beginPath()
+      pen.moveTo(cx - 5, cy)
+      pen.lineTo(cx + 5, cy)
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** 현재 활성 요청과 단계 계산 (time만으로 결정) */
+  function stateAt(time) {
+    if (time >= 31.4) {
+      return { idx: -1, doneCount: 4, stage: -1, settled: true, local: 0 }
+    }
+    let idx = -1
+    let doneCount = 0
+    for (let i = 0; i < REQS.length; i++) {
+      if (time >= REQS[i].start + REQS[i].settleAt) doneCount = i + 1
+      if (time >= REQS[i].start && time < REQS[i].end) idx = i
+    }
+    if (idx < 0) return { idx: -1, doneCount, stage: -1, settled: false, local: 0 }
+    const req = REQS[idx]
+    const local = time - req.start
+    let stage = 0
+    if (req.finalStage === 0) {
+      stage = local < 0.8 ? -1 : 0
+    } else if (req.finalStage === 1) {
+      stage = local < 0.8 ? -1 : local < 2.0 ? 0 : 1
+    } else {
+      stage = local < 0.8 ? -1 : local < 1.9 ? 0 : local < 3.6 ? 1 : 2
+    }
+    const settled = local >= req.settleAt
+    return { idx, doneCount, stage, settled, local, req }
+  }
+
+  function drawRuleCard(pen, i, [x, y, w, h], lit, matched, mismatch) {
+    const r = RULES[i]
+    glow(pen, x, y, w, h, lit, 6)
+    paper(pen, x, y, w, h, 5, 5)
+    pen.fillStyle = rgba(r.color, 1)
+    pen.beginPath()
+    pen.roundRect(x, y, 5, h, [5, 0, 0, 5])
+    pen.fill()
+
+    const pad = x + 11
+    pill(pen, pad, y + 7, 42, 16, r.effect, r.color, [255, 255, 255], 11)
+    if (matched) {
+      pill(pen, x + w - 42, y + 7, 35, 16, '일치', r.color, [255, 255, 255], 11)
+    } else if (mismatch) {
+      pill(pen, x + w - 54, y + 7, 47, 16, '불일치', GRAY, [255, 255, 255], 11)
+    }
+    if (P.narrow) {
+      text(pen, pad, y + 37, r.action, 1, { size: 11, weight: 600, font: MONO })
+      text(pen, pad, y + 51, r.shortRes, 0.85, { size: 11, font: MONO })
+      text(pen, pad, y + 63, r.effect === 'Deny' ? '삭제 차단' : i === 3 ? '서울 리전만' : i === 1 ? '읽기 허용' : '쓰기 허용', 0.8, { size: 11 })
+    } else {
+      text(pen, pad, y + 40, r.action, 1, { size: 12, weight: 600, font: MONO })
+      text(pen, pad, y + 58, r.resource, 0.88, { size: 11, font: MONO })
+      text(pen, pad, y + 77, r.cond, 0.85, { size: 11.5 })
+    }
+  }
+
+  function drawFastqMini(pen, x, y, w, h, readProg, blocked, scanRow) {
+    pen.fillStyle = '#f4f6f6'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 4)
+    pen.fill()
+    pen.strokeStyle = rgba(blocked ? RED : INK, blocked ? 0.75 : 0.2)
+    pen.lineWidth = blocked ? 1.4 : 0.8
+    pen.stroke()
+
+    text(pen, x + 8, y + 16, 'raw/S01.fastq.gz', 1, { size: 11, weight: 600, font: MONO })
+    const rows = [
+      [20, 14, 24, 12, 18],
+      [14, 22, 12, 26, 14],
+      [24, 12, 18, 16, 20],
+    ]
+    const maxW = w - (P.narrow ? 16 : 68)
+    for (let r = 0; r < rows.length; r++) {
+      const ry = y + 23 + r * 9.5
+      if (scanRow === r) {
+        pen.fillStyle = rgba(MARK, 0.65)
+        pen.fillRect(x + 6, ry - 1.5, maxW - 4, 7.5)
+      }
+      let cx = x + 8
+      const rowRead = clamp(readProg * 3 - r)
+      for (let k = 0; k < rows[r].length && cx + 8 < x + maxW; k++) {
+        const bw = Math.min(rows[r][k], x + maxW - cx)
+        pen.fillStyle = rgba(rowRead > 0.1 ? ALLOW : INK, rowRead > 0.1 ? 0.82 : 0.32)
+        pen.fillRect(cx, ry, bw, 4.5)
+        cx += bw + 4
+      }
+    }
+    if (!P.narrow) {
+      if (blocked) pill(pen, x + w - 58, y + 25, 50, 18, '보호됨', RED, [255, 255, 255], 11)
+      else if (readProg > 0.2) pill(pen, x + w - 58, y + 25, 50, 18, '읽음', ALLOW, [255, 255, 255], 11)
+    }
+  }
+
+  function drawBamMini(pen, x, y, w, h, writeProg) {
+    pen.fillStyle = '#f0f4fa'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 4)
+    pen.fill()
+    pen.strokeStyle = rgba(writeProg > 0.1 ? ALLOW : INK, writeProg > 0.1 ? 0.65 : 0.2)
+    pen.lineWidth = writeProg > 0.1 ? 1.2 : 0.8
+    pen.stroke()
+
+    text(pen, x + 8, y + 16, 'results/S01.bam', 1, { size: 11, weight: 600, font: MONO })
+    const maxW = w - (P.narrow ? 16 : 68)
+    pen.strokeStyle = rgba(INK, 0.35)
+    pen.lineWidth = 1
+    pen.beginPath()
+    pen.moveTo(x + 8, y + 23)
+    pen.lineTo(x + maxW, y + 23)
+    pen.stroke()
+
+    const bars = [
+      [10, 27, 36],
+      [52, 27, 30],
+      [20, 36, 42],
+      [68, 36, 26],
+      [12, 45, 34],
+    ]
+    for (let i = 0; i < bars.length; i++) {
+      const [dx, dy, bw] = bars[i]
+      if (x + dx + 8 >= x + maxW) continue
+      const show = clamp(writeProg * 5 - i * 0.65)
+      if (show <= 0.02) continue
+      const active = show > 0.05 && show < 0.98
+      if (active) {
+        pen.fillStyle = rgba(MARK, 0.7)
+        pen.fillRect(x + dx - 2, y + dy - 1.5, Math.min(bw * show, x + maxW - x - dx) + 4, 7.5)
+      }
+      pen.fillStyle = rgba(BLUE, 0.88 * show)
+      pen.fillRect(x + dx, y + dy, Math.min(bw * show, x + maxW - x - dx), 4.5)
+    }
+    if (!P.narrow && writeProg > 0.75) {
+      pill(pen, x + w - 58, y + 25, 50, 18, '저장됨', ALLOW, [255, 255, 255], 11)
+    }
+  }
+
+  function paint(pen, time) {
+    const { W, H, policy, ruleBoxes, evalBox, reqSlot, gates, rightTop, rightEc2, logBox, narrow } = P
+    const st = stateAt(time)
+
+    pen.globalAlpha = 1
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    // 1. 정책 패널 (IAM)
+    paper(pen, ...policy, 8, 10)
+    icon(pen, 'iam', policy[0] + 12, policy[1] + 10, narrow ? 26 : 30)
+    text(pen, policy[0] + (narrow ? 46 : 50), policy[1] + (narrow ? 28 : 26), 'IAM 정책 규칙', 1, { size: 13.5, weight: 600 })
+    if (!narrow) text(pen, policy[0] + 50, policy[1] + 43, 'Effect, Action, Resource, Condition', 0.75, { size: 11 })
+
+    for (let i = 0; i < 4; i++) {
+      let lit = 0
+      let matched = false
+      let mismatch = false
+      if (st.idx >= 0) {
+        const req = st.req
+        if (st.stage === 0 && i === 0) {
+          lit = 1
+          if (req.finalStage === 0 && st.local >= 1.6) matched = true
+        }
+        if (st.stage === 1 && i === req.matchRule) {
+          lit = 1
+          if (req.finalStage === 1 && st.local >= 2.8) matched = true
+          if (req.finalStage === 2 && st.local >= 2.8) mismatch = true
+        }
+        if (st.stage === 2 && i === 3) {
+          mismatch = true
+        }
+      }
+      drawRuleCard(pen, i, ruleBoxes[i], lit, matched, mismatch)
+    }
+
+    // 2. 중앙 3단계 판정 패널
+    paper(pen, ...evalBox, 8, 10)
+    text(pen, evalBox[0] + 14, evalBox[1] + (narrow ? 23 : 27), 'IAM 3단계 판정 순서', 1, { size: 13.5, weight: 600 })
+    if (!narrow) text(pen, evalBox[0] + 14, evalBox[1] + 44, '요청마다 위에서 아래로 검사', 0.75, { size: 11 })
+
+    // 현재 요청 카드
+    const [rx, ry, rw, rh] = reqSlot
+    if (st.idx >= 0) {
+      const enter = phase(st.local, 0, 0.65)
+      const shiftX = (1 - enter) * -16
+      pen.save()
+      pen.globalAlpha = enter
+      glow(pen, rx + shiftX, ry, rw, rh, st.local < 1.0 ? 0.9 : 0, 6)
+      paper(pen, rx + shiftX, ry, rw, rh, 6, 6)
+      pen.fillStyle = rgba(INK, 0.92)
+      pen.beginPath()
+      pen.roundRect(rx + shiftX, ry, rw, narrow ? 18 : 21, [6, 6, 0, 0])
+      pen.fill()
+      text(pen, rx + shiftX + 10, ry + (narrow ? 13 : 14.5), `요청 ${st.idx + 1}: ${st.req.action}`, 1, {
+        size: 11.5,
+        weight: 600,
+        color: [255, 255, 255],
+        font: MONO,
+      })
+      text(pen, rx + shiftX + 10, ry + (narrow ? 34 : 41), `대상: ${st.req.target}`, 1, {
+        size: 11.5,
+        weight: 600,
+        font: MONO,
+      })
+      pen.restore()
+    } else {
+      paper(pen, rx, ry, rw, rh, 6, 4)
+      pen.fillStyle = rgba(TEAL, 1)
+      pen.beginPath()
+      pen.roundRect(rx, ry, rw, narrow ? 18 : 21, [6, 6, 0, 0])
+      pen.fill()
+      text(pen, rx + 10, ry + (narrow ? 13 : 14.5), '판정 완료 (4건)', 1, { size: 11.5, weight: 600, color: [255, 255, 255] })
+      text(pen, rx + 10, ry + (narrow ? 34 : 41), '허용 2건, 거부 2건', 1, { size: 12, weight: 600 })
+    }
+
+    // 게이트 3개
+    const gateMeta = [
+      { title: '1단계. 명시적 거부 (Deny)', sub: '일치 시 즉시 거부, Allow 무시', accent: RED },
+      { title: '2단계. 명시적 허용 (Allow)', sub: 'Action, Resource, Condition 일치', accent: ALLOW },
+      { title: '3단계. 기본 거부', sub: '허용 규칙 없으면 자동 차단', accent: GRAY },
+    ]
+    const cx = evalBox[0] + evalBox[2] / 2
+    downArrow(pen, cx, reqSlot[1] + reqSlot[3] + 2, gates[0][1] - 2)
+    downArrow(pen, cx, gates[0][1] + gates[0][3] + 2, gates[1][1] - 2)
+    downArrow(pen, cx, gates[1][1] + gates[1][3] + 2, gates[2][1] - 2)
+
+    for (let g = 0; g < 3; g++) {
+      const [gx, gy, gw, gh] = gates[g]
+      const active = st.idx >= 0 && st.stage === g
+      const bypassed = st.idx >= 0 && st.req.finalStage === 0 && st.settled && g > 0
+      const passed = st.idx >= 0 && st.stage > g
+
+      glow(pen, gx, gy, gw, gh, active ? 0.95 : 0, 6)
+      pen.save()
+      if (bypassed) pen.globalAlpha = 0.45
+      paper(pen, gx, gy, gw, gh, 6, 5)
+      pen.fillStyle = rgba(gateMeta[g].accent, 1)
+      pen.beginPath()
+      pen.roundRect(gx, gy, 5, gh, [6, 0, 0, 6])
+      pen.fill()
+
+      if (narrow) {
+        text(pen, gx + 12, gy + 16, gateMeta[g].title, 1, { size: 11.5, weight: 600 })
+        text(pen, gx + 12, gy + 31, gateMeta[g].sub, 0.78, { size: 11 })
+      } else {
+        text(pen, gx + 12, gy + 22, gateMeta[g].title, 1, { size: 12, weight: 600 })
+        text(pen, gx + 12, gy + 39, gateMeta[g].sub, 0.78, { size: 11 })
+      }
+
+      let badgeLabel = ''
+      let badgeColor = GRAY
+      let markKind = 'idle'
+      if (active && st.settled) {
+        badgeLabel = st.req.verdict
+        badgeColor = st.req.verdictColor
+        markKind = g === 0 ? 'deny' : g === 1 ? 'ok' : 'implicit'
+      } else if (active) {
+        const condMiss = g === 1 && st.req.finalStage === 2 && st.local >= 2.8
+        badgeLabel = condMiss ? '조건 불일치' : '규칙 대조 중'
+        badgeColor = condMiss ? GRAY : TEAL
+      } else if (passed) {
+        badgeLabel = g === 0 ? 'Deny 없음' : 'Allow 없음'
+        badgeColor = GRAY
+      } else if (bypassed) {
+        badgeLabel = '건너뜀'
+        badgeColor = GRAY
+      } else if (st.idx === -1 && st.doneCount === 4) {
+        badgeLabel = g === 0 ? '요청 2 차단' : g === 1 ? '요청 1, 3 허용' : '요청 4 차단'
+        badgeColor = g === 0 ? RED : g === 1 ? ALLOW : GRAY
+        markKind = g === 0 ? 'deny' : g === 1 ? 'ok' : 'implicit'
+      }
+
+      if (badgeLabel) {
+        if (narrow) {
+          pill(pen, gx + gw - 86, gy + 10, 78, 18, badgeLabel, badgeColor, [255, 255, 255], 11)
+        } else {
+          pill(pen, gx + 12, gy + gh - 27, 118, 19, badgeLabel, badgeColor, [255, 255, 255], 11)
+          drawMark(pen, gx + gw - 22, gy + gh - 17, markKind, 1)
+        }
+      }
+      pen.restore()
+    }
+
+    // 3. 오른쪽: S3 버킷 + EC2 리전 + 판정 결과 기록
+    paper(pen, ...rightTop, 8, 10)
+    icon(pen, 's3', rightTop[0] + 10, rightTop[1] + 9, narrow ? 24 : 28)
+    text(pen, rightTop[0] + (narrow ? 40 : 46), rightTop[1] + 22, 'Amazon S3', 1, { size: narrow ? 12.5 : 13, weight: 600 })
+    text(pen, rightTop[0] + (narrow ? 40 : 46), rightTop[1] + 36, 'example-lab-wgs', 0.85, { size: 11, font: MONO })
+
+    const rawRead = clamp((time - (REQS[0].start + REQS[0].settleAt)) / 2.2)
+    const rawBlocked = time >= REQS[1].start + REQS[1].settleAt
+    const bamWrite = clamp((time - (REQS[2].start + REQS[2].settleAt)) / 2.0)
+    const scanRow = st.idx === 0 && st.settled && rawRead < 0.99 ? Math.min(2, Math.floor(rawRead * 3)) : -1
+
+    if (narrow) {
+      const sx = rightTop[0] + 10
+      const sw = rightTop[2] - 20
+      pen.fillStyle = '#f4f6f6'
+      pen.beginPath()
+      pen.roundRect(sx, rightTop[1] + 44, sw, 20, 4)
+      pen.fill()
+      text(pen, sx + 6, rightTop[1] + 58, 'raw/S01.fastq.gz', 1, { size: 11, font: MONO })
+      if (rawBlocked) pill(pen, sx + sw - 46, rightTop[1] + 46, 44, 16, '보호', RED, [255, 255, 255], 11)
+      else if (rawRead > 0.1) pill(pen, sx + sw - 46, rightTop[1] + 46, 44, 16, '읽음', ALLOW, [255, 255, 255], 11)
+
+      pen.fillStyle = '#f0f4fa'
+      pen.beginPath()
+      pen.roundRect(sx, rightTop[1] + 68, sw, 20, 4)
+      pen.fill()
+      text(pen, sx + 6, rightTop[1] + 82, 'results/S01.bam', 1, { size: 11, font: MONO })
+      if (bamWrite > 0.1) pill(pen, sx + sw - 46, rightTop[1] + 70, 44, 16, '저장', ALLOW, [255, 255, 255], 11)
+    } else {
+      const rawLit = (st.idx === 0 || st.idx === 1) && st.settled ? 0.85 : 0
+      const bamLit = st.idx === 2 && st.settled ? 0.85 : 0
+      glow(pen, rightTop[0] + 10, rightTop[1] + 50, rightTop[2] - 20, 56, rawLit, 5)
+      drawFastqMini(pen, rightTop[0] + 10, rightTop[1] + 50, rightTop[2] - 20, 56, rawRead, rawBlocked, scanRow)
+      glow(pen, rightTop[0] + 10, rightTop[1] + 114, rightTop[2] - 20, 56, bamLit, 5)
+      drawBamMini(pen, rightTop[0] + 10, rightTop[1] + 114, rightTop[2] - 20, 56, bamWrite)
+
+      // 활성 요청이 판정 창구에서 대상 자원으로 향하는 직각 전달선
+      if (st.idx >= 0 && st.settled) {
+        const gBox = gates[st.req.finalStage]
+        const x1 = evalBox[0] + evalBox[2]
+        const y1 = gBox[1] + gBox[3] / 2
+        const midX = (x1 + rightTop[0]) / 2
+        const x2 = rightTop[0] - 2
+        const y2 = st.idx <= 1 ? rightTop[1] + 78 : st.idx === 2 ? rightTop[1] + 142 : rightEc2[1] + rightEc2[3] / 2
+        const prog = phase(st.local, st.req.settleAt, st.req.settleAt + 0.6)
+        pen.save()
+        pen.globalAlpha = prog
+        pen.strokeStyle = rgba(st.req.verdictColor, 0.92)
+        pen.fillStyle = rgba(st.req.verdictColor, 0.92)
+        pen.lineWidth = 2.0
+        if (st.req.finalStage !== 1) pen.setLineDash([4, 3])
+        pen.beginPath()
+        pen.moveTo(x1, y1)
+        pen.lineTo(midX, y1)
+        pen.lineTo(midX, y2)
+        pen.lineTo(x2, y2)
+        pen.stroke()
+        pen.setLineDash([])
+        if (st.req.finalStage === 1) {
+          pen.beginPath()
+          pen.moveTo(x2 + 2, y2)
+          pen.lineTo(x2 - 4, y2 - 3.5)
+          pen.lineTo(x2 - 4, y2 + 3.5)
+          pen.closePath()
+          pen.fill()
+        } else {
+          pen.lineWidth = 2.4
+          pen.beginPath()
+          pen.moveTo(x2 - 1, y2 - 5)
+          pen.lineTo(x2 - 1, y2 + 5)
+          pen.stroke()
+        }
+        pen.restore()
+      }
+    }
+
+    // EC2 패널 (us-east-1 차단)
+    const ec2Blocked = time >= REQS[3].start + REQS[3].settleAt
+    const ec2Lit = st.idx === 3 && st.settled ? 0.85 : 0
+    glow(pen, ...rightEc2, ec2Lit, 8)
+    paper(pen, ...rightEc2, 8, 10)
+    icon(pen, 'ec2', rightEc2[0] + 10, rightEc2[1] + (narrow ? 10 : 20), narrow ? 24 : 28)
+    if (narrow) {
+      text(pen, rightEc2[0] + 40, rightEc2[1] + 24, 'EC2', 1, { size: 12.5, weight: 600 })
+      text(pen, rightEc2[0] + 10, rightEc2[1] + 54, 'us-east-1', 1, { size: 11, font: MONO })
+      if (ec2Blocked) pill(pen, rightEc2[0] + 10, rightEc2[1] + 64, 92, 20, '기본 거부', GRAY, [255, 255, 255], 11)
+      else text(pen, rightEc2[0] + 10, rightEc2[1] + 76, '미승인 리전', 0.75, { size: 11 })
+    } else {
+      text(pen, rightEc2[0] + 46, rightEc2[1] + 30, 'Amazon EC2', 1, { size: 13, weight: 600 })
+      text(pen, rightEc2[0] + 46, rightEc2[1] + 49, 'us-east-1 (미승인 리전)', 0.85, { size: 11 })
+      if (ec2Blocked) pill(pen, rightEc2[0] + rightEc2[2] - 74, rightEc2[1] + 12, 64, 18, '기본 거부', GRAY, [255, 255, 255], 11)
+    }
+
+    // 판정 결과 로그 패널 (4건)
+    paper(pen, ...logBox, 8, 10)
+    text(pen, logBox[0] + 12, logBox[1] + 23, '판정 결과 기록', 1, { size: 13, weight: 600 })
+    const rowTop = logBox[1] + (narrow ? 34 : 38)
+    const rowH = narrow ? 21.5 : 33
+    for (let i = 0; i < REQS.length; i++) {
+      const y = rowTop + i * rowH
+      const r = REQS[i]
+      const done = time >= r.start + r.settleAt
+      if (i > 0) {
+        pen.strokeStyle = 'rgba(38,56,58,0.12)'
+        pen.lineWidth = 0.8
+        pen.beginPath()
+        pen.moveTo(logBox[0] + 10, y - 3)
+        pen.lineTo(logBox[0] + logBox[2] - 10, y - 3)
+        pen.stroke()
+      }
+      text(pen, logBox[0] + 12, y + (narrow ? 12 : 17), r.shortLabel, done ? 1 : 0.4, { size: 11.5, weight: done ? 600 : 400 })
+      if (done) {
+        const pw = narrow ? 84 : 78
+        pill(pen, logBox[0] + logBox[2] - pw - 10, y + (narrow ? 0 : 4), pw, narrow ? 17 : 19, r.verdict, r.verdictColor, [255, 255, 255], 11)
+      } else {
+        text(pen, logBox[0] + logBox[2] - 14, y + (narrow ? 12 : 17), '대기', 0.4, { size: 11, align: 'right' })
+      }
+    }
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 716] : [722, 478]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint,
+    caption(time) {
+      if (time < REQS[0].end) {
+        return '요청 1(raw/S01.fastq.gz 읽기)은 1단계 명시적 거부에 걸리지 않고 2단계 규칙 2(Allow s3:GetObject)와 일치해 허용된다.'
+      }
+      if (time < REQS[1].end) {
+        return '요청 2(raw/S01.fastq.gz 삭제)는 1단계에서 규칙 1(Deny s3:DeleteObject)과 즉시 일치해 다른 Allow 규칙을 무시하고 차단된다.'
+      }
+      if (time < REQS[2].end) {
+        return '요청 3(results/S01.bam 쓰기)은 1단계 거부가 없고 2단계 규칙 3(Allow s3:PutObject)과 일치해 결과 버킷에 저장된다.'
+      }
+      if (time < 31.4) {
+        return '요청 4(us-east-1 EC2 생성)는 규칙 4의 서울 리전 조건(ap-northeast-2)과 맞지 않아 3단계 기본 거부로 차단된다.'
+      }
+      return 'IAM은 모든 요청을 명시적 거부, 명시적 허용, 기본 거부 순서로 판정해 작업 범위를 통제한다.'
+    },
+    alt: () =>
+      '연구실 API 요청 네 건이 IAM 정책 규칙과 3단계 판정 순서를 거친다. raw/ 읽기와 results/ 쓰기는 2단계 명시적 허용으로 통과하고, raw/ 삭제는 1단계 명시적 거부로, 미승인 리전 us-east-1의 EC2 생성은 3단계 기본 거부로 차단된다.',
+  })
+})()
+</script>
+</body>
+</html>

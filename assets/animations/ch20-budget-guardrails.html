@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>과제별 태그 예산 알림과 SCP 차단 과정</title>
+</head>
+<body>
+<noscript><img src="ch20-budget-guardrails.png" alt="세 과제의 비용이 월 예산 50%, 80%, 100%를 넘을 때 알림과 SCP 차단이 순서대로 동작하는 모습" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 20장. 과제별 태그 예산 알림과 SCP 차단.
+ *
+ * 세 과제(proj-wgs, proj-rna, proj-test)가 project_id 태그를 달고 월 예산 4,000달러 안에서 실행된다.
+ * 50%에서 일반 알림, 80%에서 급증한 proj-test 태그 경고, 100%에서 관리 계정의 budget action이
+ * 연구 계정에 SCP를 적용해 새 EC2 생성을 차단한다. 진행 중인 WGS와 RNA-seq 작업은 그대로 유지되고
+ * 담당자가 시험용 EC2를 중지한다. 금액과 작업은 가상의 예다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const RED = [214, 106, 84]
+  const RED_DARK = [176, 66, 46]
+  const BLUE = [92, 126, 178]
+  const GREEN = [58, 142, 128]
+  const PURPLE = [150, 112, 168]
+  const MONO = 'ui-monospace, Menlo, Consolas, monospace'
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+
+  // AWS 공식 아이콘(80 x 80)
+  const ICON = {
+    budgets: ['#7AA116', 0, 0, new Path2D('M49,30 L49,25.414 L41.707,32.707 C41.346,33.069 40.772,33.098 40.375,32.781 L36.074,29.34 L29.707,35.707 L28.293,34.293 L35.293,27.293 C35.654,26.932 36.228,26.901 36.625,27.219 L40.926,30.66 L47.586,24 L43,24 L43,22 L50,22 C50.553,22 51,22.448 51,23 L51,30 L49,30 Z M26,43 L24,43 L24,13 C24,12.448 24.447,12 25,12 L55,12 C55.553,12 56,12.448 56,13 L56,43 L54,43 L54,14 L26,14 L26,43 Z M15,64.471 L15,42.061 L27.74,50.881 L15,64.471 Z M40,59.125 C40.224,59.125 40.447,59.058 40.641,58.925 L50.597,52.032 L63.691,66 L16.309,66 L29.403,52.032 L39.359,58.925 C39.553,59.058 39.776,59.125 40,59.125 L40,59.125 Z M52.26,50.881 L65,42.061 L65,64.471 L52.26,50.881 Z M66.658,39.248 L58.658,32.248 L57.342,33.752 L64.279,39.823 L40,56.632 L15.721,39.823 L22.658,33.752 L21.342,32.248 L13.342,39.248 C13.124,39.438 13,39.711 13,40 L13,67 C13,67.552 13.447,68 14,68 L66,68 C66.553,68 67,67.552 67,67 L67,40 C67,39.711 66.876,39.438 66.658,39.248 L66.658,39.248 Z')],
+    orgs: ['#E7157B', 0, 0, new Path2D('M55,63.00001 L63,63.00001 L63,55.00005 L55,55.00005 L55,63.00001 Z M36,63.00001 L44,63.00001 L44,55.00005 L36,55.00005 L36,63.00001 Z M17,63.00001 L25,63.00001 L25,55.00005 L17,55.00005 L17,63.00001 Z M64,53.00006 L60,53.00006 L60,48.000085 C60,47.4480878 59.552,47.00009 59,47.00009 L41,47.00009 L41,44.000105 L39,44.000105 L39,47.00009 L21,47.00009 C20.447,47.00009 20,47.4480878 20,48.000085 L20,53.00006 L16,53.00006 C15.447,53.00006 15,53.4480578 15,54.000055 L15,64.000005 C15,64.5520022 15.447,65 16,65 L26,65 C26.552,65 27,64.5520022 27,64.000005 L27,54.000055 C27,53.4480578 26.552,53.00006 26,53.00006 L22,53.00006 L22,49.00008 L39,49.00008 L39,53.00006 L35,53.00006 C34.447,53.00006 34,53.4480578 34,54.000055 L34,64.000005 C34,64.5520022 34.447,65 35,65 L45,65 C45.552,65 46,64.5520022 46,64.000005 L46,54.000055 C46,53.4480578 45.552,53.00006 45,53.00006 L41,53.00006 L41,49.00008 L58,49.00008 L58,53.00006 L54,53.00006 C53.447,53.00006 53,53.4480578 53,54.000055 L53,64.000005 C53,64.5520022 53.447,65 54,65 L64,65 C64.552,65 65,64.5520022 65,64.000005 L65,54.000055 C65,53.4480578 64.552,53.00006 64,53.00006 L64,53.00006 Z M40,17.1552392 L49,22.3512132 L40,27.5471873 L31,22.3512132 L40,17.1552392 Z M41,39.6711266 L41,29.2791786 L50,24.0832046 L50,34.4761526 L41,39.6711266 Z M30,24.0832046 L39,29.2791786 L39,39.6711266 L30,34.4761526 L30,24.0832046 Z M28.5,35.9191454 L39.5,42.2701136 C39.654,42.3591132 39.827,42.403113 40,42.403113 C40.172,42.403113 40.345,42.3591132 40.5,42.2701136 L51.5,35.9191454 C51.809,35.7401463 52,35.4101479 52,35.0531497 L52,22.3512132 C52,21.994215 51.809,21.6642167 51.5,21.4852176 L40.5,15.1342493 C40.191,14.9552502 39.808,14.9552502 39.5,15.1342493 L28.5,21.4852176 C28.19,21.6642167 28,21.994215 28,22.3512132 L28,35.0531497 C28,35.4101479 28.19,35.7401463 28.5,35.9191454 L28.5,35.9191454 Z')],
+    ec2: ['#ED7100', 0, 0, new Path2D('M27,53 L52,53 L52,28 L27,28 L27,53 Z M54,28 L58,28 L58,30 L54,30 L54,34 L58,34 L58,36 L54,36 L54,39 L58,39 L58,41 L54,41 L54,45 L58,45 L58,47 L54,47 L54,51 L58,51 L58,53 L54,53 L54,53.136 C54,54.164 53.164,55 52.136,55 L52,55 L52,59 L50,59 L50,55 L46,55 L46,59 L44,59 L44,55 L41,55 L41,59 L39,59 L39,55 L35,55 L35,59 L33,59 L33,55 L29,55 L29,59 L27,59 L27,55 L26.864,55 C25.836,55 25,54.164 25,53.136 L25,53 L22,53 L22,51 L25,51 L25,47 L22,47 L22,45 L25,45 L25,41 L22,41 L22,39 L25,39 L25,36 L22,36 L22,34 L25,34 L25,30 L22,30 L22,28 L25,28 L25,27.864 C25,26.836 25.836,26 26.864,26 L27,26 L27,22 L29,22 L29,26 L33,26 L33,22 L35,22 L35,26 L39,26 L39,22 L41,22 L41,26 L44,26 L44,22 L46,22 L46,26 L50,26 L50,22 L52,22 L52,26 L52.136,26 C53.164,26 54,26.836 54,27.864 L54,28 Z M41,65.876 C41,65.944 40.944,66 40.876,66 L14.124,66 C14.056,66 14,65.944 14,65.876 L14,39.124 C14,39.056 14.056,39 14.124,39 L20,39 L20,37 L14.124,37 C12.953,37 12,37.953 12,39.124 L12,65.876 C12,67.047 12.953,68 14.124,68 L40.876,68 C42.047,68 43,67.047 43,65.876 L43,61 L41,61 L41,65.876 Z M68,14.124 L68,40.876 C68,42.047 67.047,43 65.876,43 L60,43 L60,41 L65.876,41 C65.944,41 66,40.944 66,40.876 L66,14.124 C66,14.056 65.944,14 65.876,14 L39.124,14 C39.056,14 39,14.056 39,14.124 L39,20 L37,20 L37,14.124 C37,12.953 37.953,12 39.124,12 L65.876,12 C67.047,12 68,12.953 68,14.124 L68,14.124 Z')],
+  }
+
+  // 월 예산(달러)과 주요 시각(초)
+  const BUDGET = 4000
+  const MAX_BAR = 4400
+  const T50 = 6.5
+  const T80 = 13.5
+  const T100 = 20.5
+  const TBLOCK = 22.0
+  const TSTOP = 25.5
+  const END = 30
+
+  // 시각에 따른 과제별 누적 비용(달러). T50에서 정확히 2000, T80에서 3200, T100에서 4000이 된다.
+  function spendAt(time) {
+    // 0 -> T50: wgs 1000, rna 700, test 300 (합 2000)
+    // T50 -> T80: wgs 1250, rna 850, test 1100 (합 3200)
+    // T80 -> T100: wgs 1400, rna 920, test 1680 (합 4000)
+    // T100 -> TSTOP: wgs 1500, rna 980, test 1720 (합 4200 -> 중지 후 안정)
+    // TSTOP -> END: wgs 1560, rna 1020, test 1720 (합 4300, test 멈춤)
+    const seg = (a, b, t0, t1) => mix(a, b, clamp((time - t0) / (t1 - t0)))
+    let wgs, rna, tst
+    if (time < T50) {
+      wgs = seg(120, 1000, 0, T50)
+      rna = seg(80, 700, 0, T50)
+      tst = seg(40, 300, 0, T50)
+    } else if (time < T80) {
+      wgs = seg(1000, 1250, T50, T80)
+      rna = seg(700, 850, T50, T80)
+      tst = seg(300, 1100, T50, T80)
+    } else if (time < T100) {
+      wgs = seg(1250, 1400, T80, T100)
+      rna = seg(850, 920, T80, T100)
+      tst = seg(1100, 1680, T80, T100)
+    } else if (time < TSTOP) {
+      wgs = seg(1400, 1500, T100, TSTOP)
+      rna = seg(920, 980, T100, TSTOP)
+      tst = seg(1680, 1720, T100, TSTOP)
+    } else {
+      wgs = seg(1500, 1560, TSTOP, END)
+      rna = seg(980, 1020, TSTOP, END)
+      tst = 1720
+    }
+    return { wgs: Math.round(wgs), rna: Math.round(rna), tst: Math.round(tst), total: Math.round(wgs + rna + tst) }
+  }
+
+  let P
+  function setup({ narrow }) {
+    P = narrow
+      ? {
+          W: 350, H: 672, narrow,
+          top: [12, 12, 326, 134],
+          bar: [24, 68, 302, 24],
+          left: [12, 158, 326, 276],
+          right: [12, 446, 326, 214],
+        }
+      : {
+          W: 722, H: 438, narrow,
+          top: [16, 14, 690, 128],
+          bar: [32, 68, 658, 24],
+          left: [16, 154, 336, 270],
+          right: [376, 154, 330, 270],
+        }
+  }
+
+  function text(pen, x, y, str, alpha = 1, { size = 12, weight = 400, align = 'left', color = INK, font = P.font } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+
+  function paper(pen, x, y, w, h, r = 7, blur = 9) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.2)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = 2.5
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.16)'
+    pen.lineWidth = 0.8
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.stroke()
+  }
+
+  function icon(pen, name, x, y, size) {
+    const [ground, dx, dy, shape] = ICON[name]
+    pen.save()
+    pen.translate(x, y)
+    pen.scale(size / 80, size / 80)
+    pen.fillStyle = ground
+    pen.fillRect(0, 0, 80, 80)
+    pen.translate(dx, dy)
+    pen.fillStyle = '#fff'
+    pen.fill(shape, 'evenodd')
+    pen.restore()
+  }
+
+  function pill(pen, x, y, w, h, fill, label, color = [255, 255, 255], size = 11) {
+    pen.fillStyle = fill
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, h / 2)
+    pen.fill()
+    text(pen, x + w / 2, y + h / 2 + 4, label, 1, { size, weight: 600, align: 'center', color })
+  }
+
+  function glow(pen, x, y, w, h, on, color = MARK) {
+    if (on <= 0) return
+    pen.fillStyle = rgba(color, 0.72 * on)
+    pen.beginPath()
+    pen.roundRect(x - 3.5, y - 3.5, w + 7, h + 7, 7)
+    pen.fill()
+  }
+
+  function paint(pen, time) {
+    const { W, H, top, bar, left, right, narrow } = P
+    const sp = spendAt(time)
+    const pct = Math.round((sp.total / BUDGET) * 100)
+    pen.globalAlpha = 1
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    /* ==== 1. 상단: AWS Budgets 월 예산 막대 ==== */
+    paper(pen, ...top, 8, 11)
+    icon(pen, 'budgets', top[0] + 12, top[1] + 11, 28)
+    text(pen, top[0] + 48, top[1] + 24, 'AWS Budgets (월 예산 4,000달러)', 1, { size: narrow ? 12.5 : 13.5, weight: 600 })
+    const pctColor = pct >= 100 ? RED_DARK : pct >= 80 ? [184, 120, 12] : TEAL
+    text(pen, top[0] + top[2] - 14, top[1] + (narrow ? 44 : 25), `누적 $${sp.total.toLocaleString()} (${pct}%)`, 1, { size: narrow ? 12.5 : 14, weight: 600, align: 'right', color: pctColor })
+    if (!narrow) {
+      text(pen, top[0] + 48, top[1] + 41, '비용 할당 태그(project_id)별 누적 사용액', 1, { size: 11.5, color: [96, 114, 116] })
+    }
+
+    // 막대 배경과 3개 과제 구간
+    const [bx, by, bw, bh] = bar
+    pen.fillStyle = '#eef2f2'
+    pen.beginPath()
+    pen.roundRect(bx, by, bw, bh, 5)
+    pen.fill()
+    const wWgs = (sp.wgs / MAX_BAR) * bw
+    const wRna = (sp.rna / MAX_BAR) * bw
+    const wTst = (sp.tst / MAX_BAR) * bw
+    pen.save()
+    pen.beginPath()
+    pen.roundRect(bx, by, bw, bh, 5)
+    pen.clip()
+    pen.fillStyle = rgba(GREEN, 0.92)
+    pen.fillRect(bx, by, wWgs, bh)
+    pen.fillStyle = rgba(BLUE, 0.92)
+    pen.fillRect(bx + wWgs, by, wRna, bh)
+    pen.fillStyle = rgba(RED, 0.95)
+    pen.fillRect(bx + wWgs + wRna, by, wTst, bh)
+    pen.restore()
+
+    // 50%, 80%, 100% 기준선과 배지
+    const marks = [
+      { frac: 0.5, label: '50%', t: T50, col: BLUE },
+      { frac: 0.8, label: '80%', t: T80, col: [214, 150, 20] },
+      { frac: 1.0, label: '100%', t: T100, col: RED_DARK },
+    ]
+    for (const m of marks) {
+      const mx = bx + ((BUDGET * m.frac) / MAX_BAR) * bw
+      const hit = time >= m.t
+      pen.strokeStyle = hit ? rgba(m.col, 0.95) : rgba(INK, 0.35)
+      pen.lineWidth = hit ? 2 : 1.2
+      pen.setLineDash([3, 2])
+      pen.beginPath()
+      pen.moveTo(mx, by - 4)
+      pen.lineTo(mx, by + bh + 4)
+      pen.stroke()
+      pen.setLineDash([])
+      text(pen, mx, by + bh + 18, m.label, 1, { size: 11, weight: hit ? 600 : 400, align: 'center', color: hit ? m.col : [96, 114, 116] })
+    }
+
+    // 범례
+    const ly = top[1] + top[3] - 11
+    const items = [
+      [GREEN, `proj-wgs $${sp.wgs.toLocaleString()}`],
+      [BLUE, `proj-rna $${sp.rna.toLocaleString()}`],
+      [RED, `proj-test $${sp.tst.toLocaleString()}`],
+    ]
+    const gap = narrow ? 104 : 156
+    const lx0 = narrow ? top[0] + 10 : bx
+    items.forEach(([col, str], i) => {
+      const lx = lx0 + i * gap
+      pen.fillStyle = rgba(col, 0.95)
+      pen.fillRect(lx, ly - 9, 9, 9)
+      text(pen, lx + 13, ly, str, 1, { size: 11, weight: i === 2 && time >= T80 && time < TSTOP ? 600 : 400, font: narrow ? P.font : MONO, color: i === 2 && time >= T80 ? RED_DARK : INK })
+    })
+
+    /* ==== 2. 왼쪽: 연구 계정(태그별 실행 작업) ==== */
+    paper(pen, ...left, 8, 11)
+    icon(pen, 'ec2', left[0] + 12, left[1] + 11, 28)
+    text(pen, left[0] + 48, left[1] + 24, '연구 계정 (실행 중인 작업)', 1, { size: 13, weight: 600 })
+    text(pen, left[0] + 48, left[1] + 40, '실행 중인 작업은 SCP로 멈추지 않는다', 1, { size: 11, color: [96, 114, 116] })
+
+    const jobs = [
+      { tag: 'proj-wgs', name: 'WGS 정렬 파이프라인', col: GREEN, amt: sp.wgs, keep: true },
+      { tag: 'proj-rna', name: 'RNA-seq 정량 작업', col: BLUE, amt: sp.rna, keep: true },
+      { tag: 'proj-test', name: '시험용 대형 EC2', col: RED, amt: sp.tst, keep: false },
+    ]
+    const cx = left[0] + 12
+    const cw = left[2] - 24
+    const ch = 50
+    jobs.forEach((j, i) => {
+      const cy = left[1] + 54 + i * 58
+      const spike = !j.keep && time >= T50 + 1.5 && time < TSTOP
+      const stopped = !j.keep && time >= TSTOP
+      const kept = j.keep && time >= T100
+      if (spike && time >= T80) glow(pen, cx, cy, cw, ch, phase(time, T80, T80 + 0.5) * (1 - phase(time, TSTOP, TSTOP + 0.4)))
+      pen.fillStyle = stopped ? '#f5f6f6' : '#fbfdfd'
+      pen.strokeStyle = spike ? rgba(RED, 0.85) : kept ? rgba(GREEN, 0.75) : rgba(INK, 0.2)
+      pen.lineWidth = spike || kept ? 1.5 : 1
+      pen.beginPath()
+      pen.roundRect(cx, cy, cw, ch, 6)
+      pen.fill()
+      pen.stroke()
+
+      // 태그 띠
+      pen.fillStyle = rgba(stopped ? [140, 150, 151] : j.col, 1)
+      pen.beginPath()
+      pen.roundRect(cx, cy, 7, ch, [6, 0, 0, 6])
+      pen.fill()
+
+      text(pen, cx + 15, cy + 20, j.name, stopped ? 0.55 : 1, { size: 12, weight: 600 })
+      text(pen, cx + 15, cy + 38, `tag: ${j.tag} ($${j.amt.toLocaleString()})`, stopped ? 0.55 : 1, { size: 11, font: MONO, color: spike ? RED_DARK : [84, 102, 104] })
+
+      // 상태 배지
+      if (stopped) {
+        pill(pen, cx + cw - 72, cy + 14, 62, 22, 'rgba(130,142,144,0.9)', '중지됨')
+      } else if (kept) {
+        pill(pen, cx + cw - 78, cy + 14, 68, 22, rgba(GREEN, 0.95), '실행 유지')
+      } else if (spike) {
+        pill(pen, cx + cw - 78, cy + 14, 68, 22, rgba(RED, 0.95), '비용 급증')
+      } else {
+        pill(pen, cx + cw - 68, cy + 14, 58, 22, 'rgba(45,106,106,0.14)', '실행 중', TEAL)
+      }
+    })
+
+    // 새 EC2 생성 요청 슬롯 (100% 이후 SCP가 차단)
+    const ny = left[1] + 54 + 3 * 58
+    const tryNew = phase(time, TBLOCK - 0.6, TBLOCK)
+    const blocked = phase(time, TBLOCK + 0.2, TBLOCK + 0.7)
+    pen.save()
+    pen.strokeStyle = blocked > 0.3 ? rgba(RED_DARK, 0.9) : rgba(INK, 0.28)
+    pen.lineWidth = blocked > 0.3 ? 1.6 : 1
+    pen.setLineDash([4, 3])
+    pen.fillStyle = blocked > 0.3 ? 'rgba(214,106,84,0.08)' : '#f7f9f9'
+    pen.beginPath()
+    pen.roundRect(cx, ny, cw, 34, 6)
+    pen.fill()
+    pen.stroke()
+    pen.setLineDash([])
+    if (tryNew > 0.05) {
+      text(pen, cx + 14, ny + 21, '새 EC2 생성 요청 (proj-test)', tryNew, { size: 11.5, weight: 600, color: blocked > 0.3 ? RED_DARK : INK })
+      if (blocked > 0.05) {
+        pill(pen, cx + cw - 86, ny + 6, 76, 22, rgba(RED_DARK, blocked), 'SCP 차단')
+      }
+    } else {
+      text(pen, cx + cw / 2, ny + 21, '새 자원 요청 대기 구역', 0.55, { size: 11, align: 'center' })
+    }
+    pen.restore()
+
+    /* ==== 3. 오른쪽: 관리 계정(알림과 SCP 가드레일) ==== */
+    paper(pen, ...right, 8, 11)
+    icon(pen, 'orgs', right[0] + 12, right[1] + 11, 28)
+    text(pen, right[0] + 48, right[1] + 24, '관리 계정 (알림과 SCP)', 1, { size: 13, weight: 600 })
+    text(pen, right[0] + 48, right[1] + 40, '임계치마다 정해진 조치가 동작한다', 1, { size: 11, color: [96, 114, 116] })
+
+    const events = [
+      {
+        t: T50,
+        badge: '50%',
+        col: BLUE,
+        title: '예산 절반 알림 발송',
+        desc: 'PI, 운영 담당자, 과제 연구원에게 메일',
+      },
+      {
+        t: T80,
+        badge: '80%',
+        col: [204, 136, 16],
+        title: '과제 태그 급증 경고',
+        desc: 'proj-test 사용액 급증 확인 요청',
+      },
+      {
+        t: T100,
+        badge: '100%',
+        col: RED_DARK,
+        title: 'Budget action으로 SCP 적용',
+        desc: '연구 계정의 새 자원 생성 차단',
+      },
+    ]
+    const rx = right[0] + 12
+    const rw = right[2] - 24
+    const rh = narrow ? 44 : 58
+    const rgap = narrow ? 50 : 68
+    events.forEach((ev, i) => {
+      const ry = right[1] + 54 + i * rgap
+      const on = phase(time, ev.t, ev.t + 0.5)
+      const pulse = on * (1 - phase(time, ev.t + 2.2, ev.t + 3.0))
+      if (pulse > 0.05) glow(pen, rx, ry, rw, rh, pulse, ev.badge === '100%' ? RED : MARK)
+      pen.fillStyle = on > 0.1 ? '#fff' : '#f4f6f6'
+      pen.strokeStyle = on > 0.1 ? rgba(ev.col, 0.85) : rgba(INK, 0.16)
+      pen.lineWidth = on > 0.1 ? 1.5 : 1
+      pen.beginPath()
+      pen.roundRect(rx, ry, rw, rh, 6)
+      pen.fill()
+      pen.stroke()
+
+      const a = 0.35 + 0.65 * on
+      pill(pen, rx + 10, ry + (rh - 22) / 2, 46, 22, on > 0.1 ? rgba(ev.col, 1) : 'rgba(140,152,154,0.45)', ev.badge)
+      text(pen, rx + 66, ry + (narrow ? 19 : 24), ev.title, a, { size: 12, weight: 600, color: on > 0.1 ? INK : [110, 122, 124] })
+      text(pen, rx + 66, ry + (narrow ? 35 : 43), ev.desc, a, { size: 11, color: [84, 102, 104] })
+    })
+
+    // SCP 적용 화살표(넓은 화면에서만 가로 직각 연결)
+    if (!narrow && time >= T100) {
+      const beam = phase(time, T100, TBLOCK)
+      const x1 = right[0]
+      const y1 = right[1] + 54 + 2 * rgap + rh / 2
+      const x2 = left[0] + left[2] + 1
+      const y2 = ny + 17
+      const midX = (x1 + x2) / 2
+      pen.save()
+      pen.strokeStyle = rgba(RED_DARK, 0.92 * beam)
+      pen.lineWidth = 2.2
+      pen.setLineDash([4, 3])
+      pen.beginPath()
+      pen.moveTo(x1, y1)
+      pen.lineTo(midX, y1)
+      pen.lineTo(midX, y2)
+      pen.lineTo(x2 + 6, y2)
+      pen.stroke()
+      pen.setLineDash([])
+      if (beam > 0.7) {
+        pen.fillStyle = rgba(RED_DARK, beam)
+        pen.beginPath()
+        pen.moveTo(x2, y2)
+        pen.lineTo(x2 + 8, y2 - 4.5)
+        pen.lineTo(x2 + 8, y2 + 4.5)
+        pen.closePath()
+        pen.fill()
+      }
+      pen.restore()
+    }
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 672] : [722, 438]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint,
+    caption(time) {
+      if (time < T50) return '세 과제의 작업이 project_id 태그를 달고 실행되며 월 예산 4,000달러 안에서 비용이 쌓인다. 금액은 가상의 예다.'
+      if (time < T80) return '누적 비용이 50%(2,000달러)를 넘자 AWS Budgets가 PI, 운영 담당자, 과제 연구원에게 알림 메일을 보낸다.'
+      if (time < T100) return '시험용 대형 EC2가 켜진 proj-test 비용이 급증해 80%(3,200달러)를 넘는다. 태그별 집계에서 원인이 된 과제를 바로 찾는다.'
+      if (time < TSTOP) return '100%(4,000달러)에 이르자 관리 계정의 budget action이 연구 계정에 SCP를 적용해 새 EC2 생성을 차단한다.'
+      return '진행 중인 WGS와 RNA-seq 작업은 멈추지 않고 이어진다. 담당자가 원인이 된 시험용 EC2를 중지해 비용을 잡는다.'
+    },
+    alt: () =>
+      '세 과제의 누적 비용이 월 예산 4,000달러의 50%, 80%, 100%를 차례로 넘을 때 AWS Budgets 알림과 관리 계정의 SCP 차단이 동작하는 과정. 새 EC2 생성은 차단되고 진행 중인 WGS와 RNA-seq 작업은 유지된다.',
+  })
+})()
+</script>
+</body>
+</html>

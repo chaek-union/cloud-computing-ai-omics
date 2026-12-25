@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1,000 GB FASTQ의 12개월 S3 스토리지 클래스 전환과 재분석 복원 비용 비교</title>
+</head>
+<body>
+<noscript><img src="ch02-s3-storage-lifecycle.png" alt="1,000 GB WGS FASTQ가 12개월 동안 S3 Standard, Standard-IA, Glacier Deep Archive로 이동하며 월 보관료가 내려가고 11월 리뷰어 재분석 요청 시 즉시 읽기와 12시간 복원 및 20달러 꺼내기 요금을 비교하는 모습" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 2장. S3 스토리지 클래스 전환과 재분석 복원 비용 비교.
+ *
+ * 1,000 GB WGS FASTQ 코호트가 12개월 동안 S3 Standard(1~3개월, 월 23.00달러) ->
+ * S3 Standard-IA(4~6개월, 월 12.50달러) -> S3 Glacier Deep Archive(7~12개월, 월 0.99달러)로
+ * 이동하며 월 보관료가 크게 줄어든다. 11월에 리뷰어 재분석 요청이 도착하면
+ * S3 Standard의 즉시 읽기(0달러)와 Glacier Deep Archive의 12시간 복원(+20.00달러)을 나란히 대조한다.
+ * 요금은 2026년 12월 us-east-1 공식 단가 기준(임시 사본 보관료와 API 요청 요금 제외).
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const RED = [214, 106, 84]
+  const BLUE = [92, 126, 178]
+  const GREEN = [58, 142, 128]
+  const PURPLE = [150, 112, 168]
+  const MONO = 'ui-monospace, Menlo, Consolas, monospace'
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  // AWS 공식 S3 아이콘(80 x 80)
+  const ICON = {
+    s3: ['#7AA116', 12.9999, 11.9996, new Path2D('M47.836,30.893 L48.22,28.189 C51.761,30.31 51.807,31.186 51.8060132,31.21 C51.8,31.215 51.196,31.719 47.836,30.893 L47.836,30.893 Z M45.893,30.353 C39.773,28.501 31.25,24.591 27.801,22.961 C27.801,22.947 27.805,22.934 27.805,22.92 C27.805,21.595 26.727,20.517 25.401,20.517 C24.077,20.517 22.999,21.595 22.999,22.92 C22.999,24.245 24.077,25.323 25.401,25.323 C25.983,25.323 26.511,25.106 26.928,24.761 C30.986,26.682 39.443,30.535 45.608,32.355 L43.17,49.561 C43.163,49.608 43.16,49.655 43.16,49.702 C43.16,51.217 36.453,54 25.494,54 C14.419,54 7.641,51.217 7.641,49.702 C7.641,49.656 7.638,49.611 7.632,49.566 L2.538,12.359 C6.947,15.394 16.43,17 25.5,17 C34.556,17 44.023,15.4 48.441,12.374 L45.893,30.353 Z M2,8.478 C2.072,7.162 9.634,2 25.5,2 C41.364,2 48.927,7.161 49,8.478 L49,8.927 C48.13,11.878 38.33,15 25.5,15 C12.648,15 2.843,11.868 2,8.913 L2,8.478 Z M51,8.5 C51,5.035 41.066,0 25.5,0 C9.934,0 0,5.035 0,8.5 L0.094,9.254 L5.642,49.778 C5.775,54.31 17.861,56 25.494,56 C34.966,56 45.029,53.822 45.159,49.781 L47.555,32.884 C48.888,33.203 49.985,33.366 50.866,33.366 C52.049,33.366 52.849,33.077 53.334,32.499 C53.732,32.025 53.884,31.451 53.77,30.84 C53.511,29.456 51.868,27.964 48.522,26.055 L50.898,9.293 L51,8.5 Z')],
+  }
+
+  const CLASSES = [
+    { name: 'S3 Standard', rate: 23.0, note: '1~3개월 (활성 분석)', sub: '즉시 읽기, 꺼내기 0달러', color: BLUE },
+    { name: 'S3 Standard-IA', rate: 12.5, note: '4~6개월 (최소 30일)', sub: '즉시 읽기, 꺼내기 10달러', color: GREEN },
+    { name: 'Glacier Deep Archive', rate: 0.99, note: '7~12개월 (최소 180일)', sub: '복원 12시간, 꺼내기 20달러', color: PURPLE },
+  ]
+
+  const T_START = 1.6
+  const T_M3 = 7.0
+  const T_M6 = 12.6
+  const T_M10 = 18.8
+  const T_REQ = 19.6
+  const T_RESTORE_END = 27.6
+  const T_M12 = 30.2
+  const END = 32.0
+
+  function monthAt(time) {
+    if (time <= T_START) return 0
+    if (time <= T_M3) return mix(0, 3, (time - T_START) / (T_M3 - T_START))
+    if (time <= T_M6) return mix(3, 6, (time - T_M3) / (T_M6 - T_M3))
+    if (time <= T_M10) return mix(6, 10, (time - T_M6) / (T_M10 - T_M6))
+    if (time <= T_REQ) return mix(10, 11, (time - T_M10) / (T_REQ - T_M10))
+    if (time <= T_RESTORE_END) return 11
+    return mix(11, 12, clamp((time - T_RESTORE_END) / (T_M12 - T_RESTORE_END)))
+  }
+
+  function tieredCost(m, restoreFrac = 0) {
+    let c = 0
+    c += Math.min(m, 3) * 23.0
+    if (m > 3) c += Math.min(m - 3, 3) * 12.5
+    if (m > 6) c += Math.max(0, m - 6) * 0.99
+    c += 20.0 * clamp(restoreFrac)
+    return c
+  }
+
+  let P
+
+  function setup({ narrow }) {
+    P = narrow
+      ? {
+          W: 350, H: 760, narrow,
+          top: { x: 14, y: 12, w: 322, h: 222 },
+          chart: { x: 14, y: 246, w: 322, h: 242 },
+          cmp: { x: 14, y: 500, w: 322, h: 246 },
+        }
+      : {
+          W: 722, H: 478, narrow,
+          top: { x: 16, y: 14, w: 690, h: 174 },
+          chart: { x: 16, y: 200, w: 368, h: 264 },
+          cmp: { x: 396, y: 200, w: 310, h: 264 },
+        }
+  }
+
+  function say(pen, str, x, y, { size = 12, weight = 400, align = 'left', color = INK, alpha = 1, mono = false } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.font = `${weight} ${size}px ${mono ? MONO : P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, 1)
+    pen.fillText(str, x, y)
+    pen.restore()
+  }
+
+  function card(pen, r, radius = 8, blur = 10, border = 'rgba(38,56,58,0.18)', lw = 0.8) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.20)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = 2.5
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(r.x, r.y, r.w, r.h, radius)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = border
+    pen.lineWidth = lw
+    pen.beginPath()
+    pen.roundRect(r.x, r.y, r.w, r.h, radius)
+    pen.stroke()
+  }
+
+  function icon(pen, name, x, y, size) {
+    const [ground, dx, dy, shape] = ICON[name]
+    pen.save()
+    pen.translate(x, y)
+    pen.scale(size / 80, size / 80)
+    pen.fillStyle = ground
+    pen.fillRect(0, 0, 80, 80)
+    pen.translate(dx, dy)
+    pen.fillStyle = '#fff'
+    pen.fill(shape, 'evenodd')
+    pen.restore()
+  }
+
+  function glow(pen, x, y, w, h, on, r = 6) {
+    if (on <= 0) return
+    pen.fillStyle = rgba(MARK, 0.82 * on)
+    pen.beginPath()
+    pen.roundRect(x - 3.5, y - 3.5, w + 7, h + 7, r)
+    pen.fill()
+  }
+
+  function pill(pen, cx, cy, w, h, label, fill, txtColor = [255, 255, 255], size = 11) {
+    pen.fillStyle = rgba(fill, 1)
+    pen.beginPath()
+    pen.roundRect(cx - w / 2, cy - h / 2, w, h, h / 2)
+    pen.fill()
+    say(pen, label, cx, cy + size * 0.35, { size, weight: 600, align: 'center', color: txtColor })
+  }
+
+  function classBox(idx) {
+    const t = P.top
+    if (P.narrow) {
+      return { x: t.x + 12, y: t.y + 54 + idx * 54, w: t.w - 24, h: 48 }
+    }
+    const w = 212
+    const gap = 14
+    return { x: t.x + 13 + idx * (w + gap), y: t.y + 78, w, h: 86 }
+  }
+
+  /** 상단 전용 레일을 따라 이동하는 1,000 GB FASTQ 코호트 묶음 (클래스 이름과 분리) */
+  function drawCohortToken(pen, cx, cy, hot = 0) {
+    const w = 118
+    const h = 22
+    glow(pen, cx - w / 2, cy - h / 2, w, h, hot, 5)
+    pen.fillStyle = '#fff'
+    pen.strokeStyle = rgba(TEAL, 1)
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.roundRect(cx - w / 2, cy - h / 2, w, h, 4)
+    pen.fill()
+    pen.stroke()
+    for (let k = 0; k < 3; k++) {
+      pen.fillStyle = rgba([BLUE, GREEN, RED][k], 0.85)
+      pen.fillRect(cx - w / 2 + 8, cy - 5.5 + k * 4.5, 11, 2.4)
+    }
+    say(pen, 'FASTQ 1,000 GB', cx + 9, cy + 4, { size: 11, weight: 600, align: 'center', color: INK })
+  }
+
+  function drawTopPanel(pen, time, m) {
+    const t = P.top
+    card(pen, t, 8, 10)
+    icon(pen, 's3', t.x + 12, t.y + 10, 30)
+    say(pen, 'WGS 코호트 FASTQ 1,000 GB 스토리지 클래스 이동', t.x + 50, t.y + 23, { size: P.narrow ? 11.5 : 13, weight: 600 })
+    const activeIdx = m < 3 ? 0 : m < 6 ? 1 : 2
+    const curRate = CLASSES[activeIdx].rate
+    say(pen, `${Math.max(1, Math.min(12, Math.ceil(m || 0.1)))}개월째, 현재 월 보관료 ${curRate.toFixed(2)}달러`, t.x + 50, t.y + 40, { size: 11.5, color: CLASSES[activeIdx].color, weight: 600 })
+
+    // 넓은 화면: 상단 전용 이동 레일(y = t.y + 58)
+    if (!P.narrow) {
+      const b0 = classBox(0), b1 = classBox(1), b2 = classBox(2)
+      const railY = t.y + 59
+      pen.strokeStyle = rgba(INK, 0.22)
+      pen.lineWidth = 2
+      pen.setLineDash([4, 3])
+      pen.beginPath()
+      pen.moveTo(b0.x + b0.w / 2, railY)
+      pen.lineTo(b2.x + b2.w / 2, railY)
+      pen.stroke()
+      pen.setLineDash([])
+    }
+
+    for (let i = 0; i < 3; i++) {
+      const box = classBox(i)
+      const c = CLASSES[i]
+      const isCur = i === activeIdx && time >= T_START
+      const movingInto = (i === 1 && time >= T_M3 - 0.3 && time <= T_M3 + 0.9) || (i === 2 && time >= T_M6 - 0.3 && time <= T_M6 + 0.9)
+      if (movingInto) glow(pen, box.x, box.y, box.w, box.h, 0.85, 6)
+
+      pen.fillStyle = isCur ? rgba(c.color, 0.10) : '#f6f8f8'
+      pen.strokeStyle = rgba(c.color, isCur ? 1 : 0.35)
+      pen.lineWidth = isCur ? 1.8 : 1
+      pen.beginPath()
+      pen.roundRect(box.x, box.y, box.w, box.h, 6)
+      pen.fill()
+      pen.stroke()
+
+      if (P.narrow) {
+        say(pen, c.name, box.x + 10, box.y + 18, { size: 11.5, weight: 600, color: isCur ? c.color : INK })
+        say(pen, c.note, box.x + 10, box.y + 36, { size: 11, color: INK, alpha: 0.78 })
+        const maxW = 92
+        const bw = Math.max(5, (c.rate / 23.0) * maxW)
+        const bx = box.x + box.w - maxW - 10
+        pen.fillStyle = rgba(INK, 0.08)
+        pen.fillRect(bx, box.y + 26, maxW, 12)
+        pen.fillStyle = rgba(c.color, isCur ? 0.95 : 0.45)
+        pen.fillRect(bx, box.y + 26, bw, 12)
+        say(pen, `월 ${c.rate.toFixed(2)}달러`, box.x + box.w - 10, box.y + 18, { size: 11, weight: 600, align: 'right', color: c.color })
+      } else {
+        say(pen, c.name, box.x + 10, box.y + 20, { size: 12, weight: 600, color: isCur ? c.color : INK })
+        say(pen, c.note, box.x + 10, box.y + 37, { size: 11, color: INK, alpha: 0.82 })
+        const barX = box.x + 10
+        const barY = box.y + 46
+        const maxW = box.w - 86
+        const bw = Math.max(5, (c.rate / 23.0) * maxW)
+        pen.fillStyle = rgba(INK, 0.08)
+        pen.fillRect(barX, barY, maxW, 12)
+        pen.fillStyle = rgba(c.color, isCur ? 0.95 : 0.45)
+        pen.fillRect(barX, barY, bw, 12)
+        say(pen, `월 ${c.rate.toFixed(2)}달러`, box.x + box.w - 10, barY + 10, { size: 11, weight: 600, align: 'right', color: c.color })
+        say(pen, c.sub, box.x + 10, box.y + 75, { size: 11, color: INK, alpha: 0.78 })
+      }
+    }
+
+    if (!P.narrow) {
+      const b0 = classBox(0), b1 = classBox(1), b2 = classBox(2)
+      for (const [a, b] of [[b0, b1], [b1, b2]]) {
+        const ax = a.x + a.w + 2
+        const ay = a.y + a.h / 2
+        pen.strokeStyle = rgba(INK, 0.45)
+        pen.lineWidth = 1.6
+        pen.beginPath()
+        pen.moveTo(ax, ay)
+        pen.lineTo(b.x - 3, ay)
+        pen.moveTo(b.x - 7, ay - 4)
+        pen.lineTo(b.x - 3, ay)
+        pen.lineTo(b.x - 7, ay + 4)
+        pen.stroke()
+      }
+      const railY = t.y + 59
+      let tx, hot = 0
+      if (time < T_M3 - 0.2) {
+        tx = b0.x + b0.w / 2
+      } else if (time < T_M3 + 0.8) {
+        const k = phase(time, T_M3 - 0.2, T_M3 + 0.8)
+        tx = mix(b0.x + b0.w / 2, b1.x + b1.w / 2, k)
+        hot = 1
+      } else if (time < T_M6 - 0.2) {
+        tx = b1.x + b1.w / 2
+      } else if (time < T_M6 + 0.8) {
+        const k = phase(time, T_M6 - 0.2, T_M6 + 0.8)
+        tx = mix(b1.x + b1.w / 2, b2.x + b2.w / 2, k)
+        hot = 1
+      } else {
+        tx = b2.x + b2.w / 2
+      }
+      drawCohortToken(pen, tx, railY, hot)
+    }
+  }
+
+  function drawChart(pen, time, m) {
+    const r = P.chart
+    card(pen, r, 8, 10)
+    say(pen, '12개월 누적 비용 (달러, 1,000 GB, us-east-1)', r.x + 14, r.y + 22, { size: P.narrow ? 11.5 : 12.5, weight: 600 })
+
+    // 범례 (축 숫자와 겹치지 않게 위쪽에 독립 배치)
+    const ly = r.y + 40
+    pen.strokeStyle = rgba(BLUE, 0.85)
+    pen.lineWidth = 2
+    pen.setLineDash([4, 3])
+    pen.beginPath()
+    pen.moveTo(r.x + 14, ly)
+    pen.lineTo(r.x + 34, ly)
+    pen.stroke()
+    pen.setLineDash([])
+    say(pen, 'Standard 유지', r.x + 40, ly + 4, { size: 11, color: BLUE, weight: 600 })
+
+    pen.strokeStyle = rgba(TEAL, 1)
+    pen.lineWidth = 2.4
+    pen.beginPath()
+    pen.moveTo(r.x + 132, ly)
+    pen.lineTo(r.x + 152, ly)
+    pen.stroke()
+    say(pen, '단계별 전환 + 11월 복원', r.x + 158, ly + 4, { size: 11, color: TEAL, weight: 600 })
+
+    const x0 = r.x + 42
+    const x1 = r.x + r.w - 20
+    const y0 = r.y + r.h - 32
+    const y1 = r.y + 58
+    const maxY = 300
+    const px = (mo) => mix(x0, x1, mo / 12)
+    const py = (usd) => mix(y0, y1, usd / maxY)
+
+    const bands = [[0, 3, BLUE], [3, 6, GREEN], [6, 12, PURPLE]]
+    for (const [a, b, col] of bands) {
+      pen.fillStyle = rgba(col, 0.06)
+      pen.fillRect(px(a), y1, px(b) - px(a), y0 - y1)
+    }
+
+    for (const val of [0, 100, 200, 300]) {
+      const yy = py(val)
+      pen.fillStyle = rgba(INK, val ? 0.14 : 0.55)
+      pen.fillRect(x0, yy, x1 - x0, 1)
+      say(pen, `${val}`, x0 - 6, yy + 4, { size: 11, align: 'right' })
+    }
+
+    for (const mo of [0, 3, 6, 9, 12]) {
+      const xx = px(mo)
+      pen.fillStyle = rgba(INK, 0.55)
+      pen.fillRect(xx, y0, 1, 5)
+      say(pen, `${mo}월`, xx, y0 + 18, { size: 11, align: 'center' })
+    }
+    pen.fillStyle = rgba(INK, 0.55)
+    pen.fillRect(x0, y1, 1, y0 - y1)
+
+    const restoreFrac = phase(time, T_REQ + 0.8, T_REQ + 2.4)
+    if (m > 0.01) {
+      pen.strokeStyle = rgba(BLUE, 0.85)
+      pen.lineWidth = 2
+      pen.setLineDash([5, 4])
+      pen.beginPath()
+      pen.moveTo(px(0), py(0))
+      pen.lineTo(px(m), py(m * 23.0))
+      pen.stroke()
+      pen.setLineDash([])
+
+      pen.fillStyle = rgba(BLUE, 1)
+      pen.beginPath()
+      pen.arc(px(m), py(m * 23.0), 3.4, 0, Math.PI * 2)
+      pen.fill()
+
+      const pts = [[0, 0]]
+      if (m > 3) pts.push([3, 69.0])
+      if (m > 6) pts.push([6, 106.5])
+      if (m >= 11 && time >= T_REQ) {
+        pts.push([11, 111.45])
+        pts.push([11, 111.45 + 20.0 * restoreFrac])
+      }
+      if (m > 11) pts.push([m, tieredCost(m, restoreFrac)])
+      else if (time < T_REQ) pts.push([m, tieredCost(m, 0)])
+
+      pen.strokeStyle = rgba(TEAL, 1)
+      pen.lineWidth = 2.6
+      pen.lineCap = 'round'
+      pen.lineJoin = 'round'
+      pen.beginPath()
+      pts.forEach(([mx, cy], idx) => (idx === 0 ? pen.moveTo(px(mx), py(cy)) : pen.lineTo(px(mx), py(cy))))
+      pen.stroke()
+
+      if (time >= T_REQ) {
+        const jumpHot = phase(time, T_REQ + 0.5, T_REQ + 1.2) * (1 - phase(time, T_REQ + 2.8, T_REQ + 3.6))
+        if (jumpHot > 0) glow(pen, px(11) - 4, py(131.45) - 2, 8, py(111.45) - py(131.45) + 4, jumpHot, 4)
+        pen.strokeStyle = rgba(RED, 0.95)
+        pen.lineWidth = 2.8
+        pen.beginPath()
+        pen.moveTo(px(11), py(111.45))
+        pen.lineTo(px(11), py(111.45 + 20.0 * restoreFrac))
+        pen.stroke()
+        say(pen, '복원 +20달러', px(11) - 8, py(138), { size: 11, weight: 600, align: 'right', color: RED, alpha: restoreFrac })
+      }
+
+      const last = pts[pts.length - 1]
+      pen.fillStyle = rgba(TEAL, 1)
+      pen.beginPath()
+      pen.arc(px(last[0]), py(last[1]), 3.6, 0, Math.PI * 2)
+      pen.fill()
+
+      const stdNow = m * 23.0
+      const tierNow = tieredCost(m, time >= T_REQ ? restoreFrac : 0)
+      pen.fillStyle = 'rgba(255,255,255,0.92)'
+      pen.strokeStyle = 'rgba(38,56,58,0.16)'
+      pen.lineWidth = 0.8
+      pen.beginPath()
+      pen.roundRect(x0 + 8, y1 + 6, 152, 44, 5)
+      pen.fill()
+      pen.stroke()
+      say(pen, `Standard 유지: ${stdNow.toFixed(1)}달러`, x0 + 16, y1 + 23, { size: 11, weight: 600, color: BLUE })
+      say(pen, `단계 전환 누적: ${tierNow.toFixed(1)}달러`, x0 + 16, y1 + 40, { size: 11, weight: 600, color: TEAL })
+    }
+  }
+
+  function drawComparePanel(pen, time) {
+    const r = P.cmp
+    const reqOn = phase(time, T_REQ, T_REQ + 0.5)
+    const reqHot = phase(time, T_REQ - 0.1, T_REQ + 0.3) * (1 - phase(time, T_REQ + 1.2, T_REQ + 1.8))
+    glow(pen, r.x, r.y, r.w, r.h, reqHot, 8)
+    card(pen, r, 8, 10, reqOn > 0.1 ? rgba(RED, 0.55) : 'rgba(38,56,58,0.18)', reqOn > 0.1 ? 1.4 : 0.8)
+
+    say(pen, '11월 리뷰어 재분석 대조', r.x + 14, r.y + 23, { size: 12.5, weight: 600 })
+    if (reqOn < 0.05) {
+      pill(pen, r.x + r.w - 60, r.y + 19, 98, 20, '11월 요청 대기', INK, [255, 255, 255], 11)
+    } else {
+      pill(pen, r.x + r.w - 60, r.y + 19, 98, 20, '재분석 요청 도착', RED, [255, 255, 255], 11)
+    }
+
+    // 상단 트랙: S3 Standard (즉시 읽기)
+    const box1 = { x: r.x + 14, y: r.y + 44, w: r.w - 28, h: 84 }
+    pen.fillStyle = '#f3f7fa'
+    pen.strokeStyle = rgba(BLUE, 0.55)
+    pen.lineWidth = 1.1
+    pen.beginPath()
+    pen.roundRect(box1.x, box1.y, box1.w, box1.h, 6)
+    pen.fill()
+    pen.stroke()
+
+    say(pen, 'S3 Standard', box1.x + 10, box1.y + 20, { size: 12, weight: 600, color: BLUE })
+    say(pen, '꺼내기 0달러', box1.x + box1.w - 10, box1.y + 20, { size: 11.5, weight: 600, align: 'right', color: TEAL })
+
+    const stdRead = phase(time, T_REQ + 0.4, T_REQ + 1.5)
+    const b1x = box1.x + 10, b1y = box1.y + 34, b1w = box1.w - 20, b1h = 18
+    pen.fillStyle = rgba(INK, 0.12)
+    pen.beginPath()
+    pen.roundRect(b1x, b1y, b1w, b1h, 4)
+    pen.fill()
+    if (stdRead > 0.02) {
+      pen.fillStyle = rgba(BLUE, 0.9)
+      pen.beginPath()
+      pen.roundRect(b1x, b1y, b1w * stdRead, b1h, 4)
+      pen.fill()
+    }
+    say(pen, stdRead >= 0.99 ? '밀리초 만에 즉시 읽기 시작' : '요청 대기 중', b1x, box1.y + 70, { size: 11.5, weight: stdRead >= 0.99 ? 600 : 400, color: stdRead >= 0.99 ? BLUE : INK, alpha: stdRead >= 0.99 ? 1 : 0.65 })
+
+    // 하단 트랙: S3 Glacier Deep Archive (12시간 복원 + 20달러)
+    const box2 = { x: r.x + 14, y: r.y + 138, w: r.w - 28, h: r.h - 150 }
+    const restoring = time >= T_REQ + 0.5 && time < T_RESTORE_END
+    pen.fillStyle = '#f8f3f9'
+    pen.strokeStyle = rgba(PURPLE, restoring ? 1 : 0.55)
+    pen.lineWidth = restoring ? 1.6 : 1.1
+    pen.beginPath()
+    pen.roundRect(box2.x, box2.y, box2.w, box2.h, 6)
+    pen.fill()
+    pen.stroke()
+
+    say(pen, 'Glacier Deep Archive', box2.x + 10, box2.y + 20, { size: 12, weight: 600, color: PURPLE })
+    say(pen, '꺼내기 +20.00달러', box2.x + box2.w - 10, box2.y + 20, { size: 11.5, weight: 600, align: 'right', color: RED })
+
+    const restProg = phase(time, T_REQ + 0.6, T_RESTORE_END - 1.4)
+    const readAfter = phase(time, T_RESTORE_END - 1.2, T_RESTORE_END)
+    const b2x = box2.x + 10, b2y = box2.y + 34, b2w = box2.w - 20, b2h = 18
+    if (restoring && restProg < 0.99) glow(pen, b2x, b2y, b2w, b2h, 0.75, 4)
+    pen.fillStyle = rgba(INK, 0.12)
+    pen.beginPath()
+    pen.roundRect(b2x, b2y, b2w, b2h, 4)
+    pen.fill()
+    if (restProg > 0.02) {
+      pen.fillStyle = rgba(readAfter > 0.5 ? TEAL : PURPLE, 0.92)
+      pen.beginPath()
+      pen.roundRect(b2x, b2y, b2w * restProg, b2h, 4)
+      pen.fill()
+    }
+    const hrs = Math.round(restProg * 12)
+    const barMsg = restProg <= 0.01 ? '대기 중' : readAfter >= 0.98 ? '복원 완료 (임시 사본 읽기)' : `Standard 복원 중 (${hrs} / 12시간)`
+    say(pen, barMsg, b2x + b2w / 2, b2y + 13, { size: 11, weight: 600, align: 'center', color: restProg > 0.45 ? [255, 255, 255] : INK })
+
+    if (readAfter >= 0.95) {
+      say(pen, '12시간 대기 후 읽기 완료 (임시 사본 요금 별도)', b2x, box2.y + 71, { size: 11, weight: 600, color: TEAL })
+      say(pen, '12개월 총비: 132.4달러 (Standard 대비 52% 절감)', b2x, box2.y + 92, { size: 11, weight: 600, color: INK })
+    } else if (restProg > 0.05) {
+      say(pen, '복원 완료 전까지 분석 서버가 직접 읽지 못한다', b2x, box2.y + 71, { size: 11, color: RED })
+    } else {
+      say(pen, '아카이브 상태 (사전 복원 요청 필요)', b2x, box2.y + 71, { size: 11, color: INK, alpha: 0.65 })
+    }
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 760] : [722, 478]),
+    setup(view) {
+      setup(view)
+      P.font = view.font
+    },
+    paint(pen, time) {
+      pen.globalAlpha = 1
+      pen.fillStyle = '#e9eeee'
+      pen.fillRect(0, 0, P.W, P.H)
+      const m = monthAt(time)
+      drawTopPanel(pen, time, m)
+      drawChart(pen, time, m)
+      drawComparePanel(pen, time)
+    },
+    caption(time) {
+      if (time < T_M3) return '초기 3개월 동안 정렬과 QC를 반복하는 1,000 GB FASTQ를 S3 Standard(월 23.00달러)에 보관한다.'
+      if (time < T_M6) return '4개월째에 S3 Standard-IA로 옮기면 월 보관료가 12.50달러로 줄고 누적 비용 곡선의 기울기가 완만해진다.'
+      if (time < T_REQ) return '7개월째에 논문 투고 뒤 S3 Glacier Deep Archive로 옮기면 월 보관료가 0.99달러까지 내려간다.'
+      if (time < T_RESTORE_END) return '11월에 리뷰어 재분석 요청이 도착했다. S3 Standard는 밀리초 만에 읽고, Deep Archive는 보통 12시간 복원과 20.00달러 꺼내기 요금이 든다.'
+      return '12개월 총비용은 Standard 유지 276.0달러, 단계 전환과 1회 복원 합계 132.4달러(임시 사본 보관료 제외)다.'
+    },
+    alt: () =>
+      '1,000 GB WGS FASTQ 코호트가 12개월 동안 S3 Standard, Standard-IA, Glacier Deep Archive로 이동하며 월 보관료가 23달러, 12.5달러, 0.99달러로 줄어든다. 11월에 재분석 요청이 오면 Standard의 즉시 읽기(0달러)와 Deep Archive의 12시간 복원(20달러)을 비교한다.',
+  })
+})()
+</script>
+</body>
+</html>

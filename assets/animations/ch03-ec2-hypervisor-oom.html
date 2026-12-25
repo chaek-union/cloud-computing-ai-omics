@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AWS Nitro 하이퍼바이저 격리와 메모리 크기별 STAR 정렬 결과</title>
+</head>
+<body>
+<noscript><img src="ch03-ec2-hypervisor-oom.png" alt="AWS Nitro 하이퍼바이저로 격리된 c7a.2xlarge(16 GiB)와 r7a.2xlarge(64 GiB)에서 약 28.9 GiB 사람 유전체 인덱스를 올릴 때 16 GiB 인스턴스는 OOM으로 Killed 종료되고 64 GiB 인스턴스는 paired FASTQ 정렬을 마치는 과정" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 3장 2절. 가상 서버의 원리와 하드웨어 자원(하이퍼바이저 격리와 Linux OOM).
+ *
+ * AWS Nitro 하이퍼바이저가 물리 호스트의 CPU와 메모리를 격리해 c7a.2xlarge(8 vCPU, 16 GiB)와
+ * r7a.2xlarge(8 vCPU, 64 GiB) 두 x86-64 인스턴스에 배정한다. 약 28.9 GiB(31 GB) 사람 유전체 STAR 인덱스를
+ * 메모리에 올리면 c7a.2xlarge는 16 GiB 상한을 넘어 Linux OOM killer가 Killed(종료 코드 137)로
+ * 종료한다. 격리 경계 덕분에 옆의 r7a.2xlarge는 영향 없이 인덱스를 적재하고 paired FASTQ 리드
+ * (R1, R2)를 염색체 좌표에 정렬해 S01.bam을 완성한다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const RED = [214, 106, 84]
+  const IDX = [92, 126, 178]
+  const OS = [148, 160, 162]
+  const GREY = [150, 160, 162]
+  const CHR = [[214, 106, 84], [92, 126, 178], [58, 142, 128], [150, 112, 168]]
+  const MONO = "ui-monospace, Menlo, Consolas, 'PyeojinGothic', 'Apple SD Gothic Neo', monospace"
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+
+  // EC2 경로(48 x 48, #ED7100)
+  const EC2_PATH = new Path2D('M9,39 L39,39 L39,9 L9,9 L9,39 Z M46,13 L46,11 L41,11 L41,8 C41,7.448 40.552,7 40,7 L37,7 L37,2 L35,2 L35,7 L31,7 L31,2 L29,2 L29,7 L25,7 L25,2 L23,2 L23,7 L19,7 L19,2 L17,2 L17,7 L13,7 L13,2 L11,2 L11,7 L8,7 C7.447,7 7,7.448 7,8 L7,11 L2,11 L2,13 L7,13 L7,17 L2,17 L2,19 L7,19 L7,23 L2,23 L2,25 L7,25 L7,29 L2,29 L2,31 L7,31 L7,35 L2,35 L2,37 L7,37 L7,40 C7,40.553 7.447,41 8,41 L11,41 L11,46 L13,46 L13,41 L17,41 L17,46 L19,46 L19,41 L23,41 L23,46 L25,46 L25,41 L29,41 L29,46 L31,46 L31,41 L35,41 L35,46 L37,46 L37,41 L40,41 C40.552,41 41,40.553 41,40 L41,37 L46,37 L46,35 L41,35 L41,31 L46,31 L46,29 L41,29 L41,25 L46,25 L46,23 L41,23 L41,19 L46,19 L46,17 L41,17 L41,13 L46,13 Z')
+
+  // 시각(초)
+  const LOAD_START = 1.2
+  const C_HIT = 7.4       // c7a.2xlarge가 16 GiB 상한 도달
+  const OOM_KILL = 9.0    // Linux OOM killer가 STAR 프로세스를 Killed로 종료
+  const R_LOADED = 13.4   // r7a.2xlarge가 28.9 GiB 인덱스 적재 완료
+  const ALIGN_START = 14.4
+  const ALIGN_END = 26.0
+  const END = 30.0
+
+  // 인덱스 블록 6개(합계 28.9 GiB, 블록당 약 4.82 GiB)
+  const IDX_CHUNKS = [
+    { name: 'Genome', gib: 4.8 },
+    { name: 'SA-1', gib: 4.9 },
+    { name: 'SA-2', gib: 4.8 },
+    { name: 'SA-3', gib: 4.8 },
+    { name: 'SA-4', gib: 4.8 },
+    { name: 'SAindex', gib: 4.8 },
+  ]
+
+  // paired FASTQ 리드 12쌍(염색체 4개 x 각 3쌍)
+  const pairs = (() => {
+    const rand = seeded(31)
+    const order = [...Array(12).keys()]
+    for (let i = 11; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1))
+      ;[order[i], order[j]] = [order[j], order[i]]
+    }
+    return order.map((rank, slot) => ({
+      rank,
+      slot,
+      chr: Math.floor(rank / 3),
+      inChr: rank % 3,
+      t0: ALIGN_START + slot * 0.85,
+    }))
+  })()
+
+  let P
+  function setup({ narrow }) {
+    P = narrow
+      ? {
+          narrow, W: 350, H: 680,
+          src: [10, 10, 330, 72],
+          idxBox: [20, 38, 152, 34],
+          fqBox: [182, 38, 148, 34],
+          left: [10, 92, 330, 198],
+          wall: [10, 297, 330, 22],
+          right: [10, 326, 330, 248],
+          nitro: [10, 584, 330, 32],
+          host: [10, 622, 330, 48],
+        }
+      : {
+          narrow, W: 722, H: 452,
+          src: [16, 12, 690, 64],
+          idxBox: [30, 38, 316, 28],
+          fqBox: [376, 38, 316, 28],
+          left: [16, 90, 334, 250],
+          wall: [350, 90, 22, 250],
+          right: [372, 90, 334, 250],
+          nitro: [16, 352, 690, 30],
+          host: [16, 388, 690, 52],
+        }
+  }
+
+  /* ---- 그리기 도우미 ---- */
+
+  function label(pen, str, x, y, { size = 12, bold = false, mono = false, color = rgba(INK), align = 'left' } = {}, view) {
+    pen.font = `${bold ? 600 : 400} ${size}px ${mono ? MONO : view.font}`
+    pen.fillStyle = color
+    pen.textAlign = align
+    pen.fillText(str, x, y)
+  }
+
+  function card(pen, x, y, w, h, r = 7, fill = '#fff', stroke = rgba(INK, 0.18), shadow = true) {
+    pen.save()
+    if (shadow) {
+      pen.shadowColor = 'rgba(28,52,56,0.2)'
+      pen.shadowBlur = 9
+      pen.shadowOffsetY = 2.5
+    }
+    pen.fillStyle = fill
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+    if (stroke) {
+      pen.strokeStyle = stroke
+      pen.lineWidth = 0.8
+      pen.beginPath()
+      pen.roundRect(x, y, w, h, r)
+      pen.stroke()
+    }
+  }
+
+  function ec2Icon(pen, x, y, size) {
+    pen.save()
+    pen.translate(x, y)
+    pen.scale(size / 48, size / 48)
+    pen.fillStyle = '#ED7100'
+    pen.fill(EC2_PATH, 'evenodd')
+    pen.restore()
+  }
+
+  function glow(pen, x, y, w, h, amt, color = MARK) {
+    if (amt <= 0.01) return
+    pen.fillStyle = rgba(color, 0.78 * amt)
+    pen.beginPath()
+    pen.roundRect(x - 3, y - 3, w + 6, h + 6, 6)
+    pen.fill()
+  }
+
+  /** 상단 공통 입력(GRCh38 STAR 인덱스 + Paired FASTQ) */
+  function drawSource(pen, time, view) {
+    const [x, y, w, h] = P.src
+    card(pen, x, y, w, h, 7)
+    if (!P.narrow) {
+      label(pen, 'GRCh38 STAR 인덱스 (28.9 GiB, 31 GB)', P.idxBox[0], y + 20, { size: 11.5, bold: true, color: rgba(IDX, 1) }, view)
+      label(pen, 'Paired FASTQ 리드 (R1, R2)', P.fqBox[0], y + 20, { size: 11.5, bold: true, color: rgba(TEAL, 1) }, view)
+    } else {
+      label(pen, 'STAR 인덱스 (28.9 GiB)', P.idxBox[0], y + 20, { size: 11.5, bold: true, color: rgba(IDX, 1) }, view)
+      label(pen, 'Paired FASTQ (R1, R2)', P.fqBox[0], y + 20, { size: 11.5, bold: true, color: rgba(TEAL, 1) }, view)
+    }
+
+    // 인덱스 블록 6개
+    const [ix, iy, iw, ih] = P.idxBox
+    const bw = (iw - 15) / 6
+    const activeLoad = phase(time, LOAD_START, LOAD_START + 0.5) * (1 - phase(time, R_LOADED, R_LOADED + 0.5))
+    for (let i = 0; i < 6; i++) {
+      const bx = ix + i * (bw + 3)
+      const lit = activeLoad * Math.max(0, 1 - Math.abs((time - LOAD_START) / 2.0 - i) * 1.1)
+      glow(pen, bx, iy + 3, bw, ih - 6, lit)
+      pen.fillStyle = rgba(IDX, 0.88)
+      pen.beginPath()
+      pen.roundRect(bx, iy + 3, bw, ih - 6, 3)
+      pen.fill()
+      if (!P.narrow) {
+        label(pen, IDX_CHUNKS[i].name, bx + bw / 2, iy + ih / 2 + 4, { size: 11, color: '#fff', align: 'center' }, view)
+      }
+    }
+
+    // Paired FASTQ 리드 12쌍
+    const [fx, fy, fw, fh] = P.fqBox
+    const cols = P.narrow ? 4 : 6
+    const rows = P.narrow ? 3 : 2
+    const cw = (fw - (cols - 1) * 4) / cols
+    const rh = (fh - (rows - 1) * 4 - 4) / rows
+    for (const pr of pairs) {
+      const c = pr.slot % cols
+      const r = Math.floor(pr.slot / cols)
+      const px = fx + c * (cw + 4)
+      const py = fy + 2 + r * (rh + 4)
+      const sent = phase(time, pr.t0, pr.t0 + 0.45)
+      const reading = phase(time, pr.t0 - 0.15, pr.t0 + 0.1) * (1 - phase(time, pr.t0 + 0.35, pr.t0 + 0.7))
+      if (reading > 0) glow(pen, px, py, cw, rh, reading)
+      pen.fillStyle = rgba(GREY, 0.85 - 0.45 * sent)
+      const half = (cw - 4) / 2
+      pen.fillRect(px, py + 1, half, rh - 2)
+      pen.fillRect(px + half + 4, py + 1, half, rh - 2)
+      pen.fillStyle = rgba(INK, 0.35 * (1 - 0.5 * sent))
+      pen.fillRect(px + half, py + rh / 2 - 0.6, 4, 1.2)
+    }
+  }
+
+  /**
+   * 8 GiB 슬롯 기반 메모리 막대.
+   * 두 인스턴스 모두 1슬롯 = 8 GiB(같은 물리 축척)로 그려 16 GiB(2칸)와 64 GiB(8칸)의 차이를 직관적으로 보인다.
+   */
+  function drawRamBar(pen, x, y, fullW, h, capGiB, osGiB, idxGiB, bufGiB, overflowAmt, killed, view) {
+    const slots = capGiB / 8 // 2 or 8
+    const unitW = fullW / 8  // 8 GiB당 픽셀 폭(동일 축척)
+    const capW = unitW * slots
+    const maxW = fullW
+
+    // 전체 64 GiB 기준 트랙 중 할당된 칸(실선)과 미할당 영역(연한 점선)
+    pen.fillStyle = '#edf1f2'
+    pen.beginPath()
+    pen.roundRect(x, y, capW, h, 4)
+    pen.fill()
+
+    // OS + 인덱스 + 정렬 버퍼 채움
+    const drawSeg = (startG, lenG, col) => {
+      if (lenG <= 0.01) return
+      const sx = x + (startG / 8) * unitW
+      const sw = Math.min((lenG / 8) * unitW, capW - (sx - x))
+      if (sw <= 0) return
+      pen.fillStyle = col
+      pen.fillRect(sx, y + 1, sw, h - 2)
+    }
+
+    drawSeg(0, osGiB, rgba(OS, 0.85))
+    if (!killed) {
+      drawSeg(osGiB, idxGiB, rgba(IDX, 0.9))
+      drawSeg(osGiB + idxGiB, bufGiB, rgba(TEAL, 0.82))
+    }
+
+    // 16 GiB 초과 시도 시 상한선을 넘어 빨간 점선으로 넘침 표시
+    if (overflowAmt > 0.01 && !killed) {
+      const overW = Math.min(maxW - capW, overflowAmt * unitW * 1.9)
+      pen.fillStyle = rgba(RED, 0.35 + 0.35 * Math.sin(overflowAmt * 18))
+      pen.fillRect(x + capW, y + 1, overW, h - 2)
+      pen.strokeStyle = rgba(RED, 0.95)
+      pen.lineWidth = 1.5
+      pen.setLineDash([4, 3])
+      pen.strokeRect(x + capW, y + 1, overW, h - 2)
+      pen.setLineDash([])
+    }
+
+    // 8 GiB 슬롯 구분선 및 외곽선
+    pen.strokeStyle = rgba(INK, 0.45)
+    pen.lineWidth = 1
+    for (let s = 1; s < slots; s++) {
+      const sx = x + s * unitW
+      pen.beginPath()
+      pen.moveTo(sx, y)
+      pen.lineTo(sx, y + h)
+      pen.stroke()
+    }
+    pen.strokeStyle = overflowAmt > 0.01 && !killed ? rgba(RED, 0.95) : rgba(INK, 0.6)
+    pen.lineWidth = overflowAmt > 0.01 && !killed ? 1.8 : 1.1
+    pen.beginPath()
+    pen.roundRect(x, y, capW, h, 4)
+    pen.stroke()
+
+    // 16 GiB 상한 벽 강조선 (c7a.2xlarge)
+    if (capGiB === 16) {
+      pen.strokeStyle = rgba(RED, 0.9)
+      pen.lineWidth = 2
+      pen.beginPath()
+      pen.moveTo(x + capW, y - 4)
+      pen.lineTo(x + capW, y + h + 4)
+      pen.stroke()
+      const warnX = x + capW + 8
+      if (killed) {
+        label(pen, '16 GiB 상한 초과로 OOM 종료', warnX, y + h / 2 + 4, { size: 11, bold: true, color: rgba(RED, 1) }, view)
+      } else if (overflowAmt > 0.01) {
+        label(pen, '28.9 GiB 필요 (16 GiB 초과)', warnX, y + h / 2 + 4, { size: 11, bold: true, color: rgba(RED, 1) }, view)
+      } else {
+        label(pen, '16 GiB 한계 (1칸 = 8 GiB)', warnX, y + h / 2 + 4, { size: 11, color: rgba(INK, 0.72) }, view)
+      }
+    }
+  }
+
+  /** 왼쪽 카드: c7a.2xlarge (16 GiB RAM -> OOM Killed) */
+  function drawLeftInstance(pen, time, view) {
+    const [x, y, w, h] = P.left
+    const killed = time >= OOM_KILL
+    const hitProgress = phase(time, LOAD_START, C_HIT)
+    const overflow = phase(time, C_HIT, OOM_KILL)
+    const flashKill = phase(time, OOM_KILL, OOM_KILL + 0.25) * (1 - phase(time, OOM_KILL + 0.6, OOM_KILL + 1.4))
+
+    if (flashKill > 0) glow(pen, x, y, w, h, flashKill, RED)
+    card(pen, x, y, w, h, 7, '#fff', killed ? rgba(RED, 0.55) : rgba(INK, 0.2))
+
+    // 헤더
+    ec2Icon(pen, x + 10, y + 9, 22)
+    label(pen, 'c7a.2xlarge', x + 38, y + 24, { size: 13.5, bold: true, mono: true }, view)
+    label(pen, '8 vCPU, 16 GiB', x + w - 12, y + 24, { size: 11.5, align: 'right', color: rgba(INK, 0.8) }, view)
+
+    // 미니 터미널
+    const ty = y + 38
+    const th = 26
+    pen.fillStyle = killed ? 'rgb(96,36,30)' : rgba(INK, 1)
+    pen.beginPath()
+    pen.roundRect(x + 12, ty, w - 24, th, 4)
+    pen.fill()
+    if (killed) {
+      label(pen, '$ STAR ...  ->  Killed (OOM, 코드 137)', x + 20, ty + 17, { size: 11, bold: true, mono: true, color: '#fff' }, view)
+    } else if (time < LOAD_START) {
+      label(pen, '$ STAR --genomeDir grch38 ...', x + 20, ty + 17, { size: 11, mono: true, color: '#fff' }, view)
+    } else {
+      label(pen, '$ STAR: 인덱스 적재 중 (28.9 GiB 필요)', x + 20, ty + 17, { size: 11, mono: true, color: '#ffea9c' }, view)
+    }
+
+    // RAM 막대 (같은 64 GiB 축척, 16 GiB = 2칸)
+    const ry = ty + 44
+    const ramW = w - 24
+    const osGiB = 1.5
+    const usedIdx = killed ? 0 : mix(0, 14.5, hitProgress)
+    const shownGiB = killed ? osGiB : osGiB + usedIdx + overflow * 6.0
+    label(pen, '메모리(RAM)', x + 12, ry - 6, { size: 11.5, bold: true }, view)
+    label(
+      pen,
+      killed ? '1.5 / 16 GiB (프로세스 종료됨)' : `${Math.min(16, shownGiB).toFixed(1)} / 16 GiB`,
+      x + w - 12,
+      ry - 6,
+      { size: 11, mono: true, align: 'right', color: overflow > 0 || killed ? rgba(RED, 1) : rgba(INK, 0.85) },
+      view
+    )
+    drawRamBar(pen, x + 12, ry, ramW, 24, 16, osGiB, usedIdx, 0, overflow, killed, view)
+
+    // 하단 상태 영역 (정렬 출력 실패 / OOM 기록)
+    const by = ry + 38
+    const bh = y + h - by - 12
+    pen.fillStyle = killed ? 'rgba(214,106,84,0.1)' : '#f5f7f7'
+    pen.beginPath()
+    pen.roundRect(x + 12, by, w - 24, bh, 5)
+    pen.fill()
+    pen.strokeStyle = killed ? rgba(RED, 0.5) : rgba(INK, 0.16)
+    pen.lineWidth = 0.9
+    pen.stroke()
+
+    if (killed) {
+      const showOom = phase(time, OOM_KILL, OOM_KILL + 0.5)
+      pen.save()
+      pen.globalAlpha *= showOom
+      // 붉은 X 배지
+      const cx = x + 32
+      const cy = by + bh / 2
+      pen.fillStyle = rgba(RED, 1)
+      pen.beginPath()
+      pen.arc(cx, cy, 13, 0, Math.PI * 2)
+      pen.fill()
+      pen.strokeStyle = '#fff'
+      pen.lineWidth = 2.4
+      pen.lineCap = 'round'
+      pen.beginPath()
+      pen.moveTo(cx - 5, cy - 5); pen.lineTo(cx + 5, cy + 5)
+      pen.moveTo(cx + 5, cy - 5); pen.lineTo(cx - 5, cy + 5)
+      pen.stroke()
+
+      label(pen, 'Linux OOM killer 강제 종료', x + 52, cy - 8, { size: 12, bold: true, color: rgba(RED, 1) }, view)
+      label(pen, 'dmesg: Out of memory (Killed STAR)', x + 52, cy + 9, { size: 11, mono: true, color: rgba(INK, 0.85) }, view)
+      if (!P.narrow) {
+        label(pen, '출력 BAM 생성 실패 (메모리 초기화)', x + 52, cy + 25, { size: 11, color: rgba(INK, 0.72) }, view)
+      }
+      pen.restore()
+    } else {
+      label(pen, 'S01.bam 대기 중', x + w / 2, by + bh / 2 - 4, { size: 11.5, align: 'center', color: rgba(INK, 0.65) }, view)
+      label(
+        pen,
+        overflow > 0 ? '스왑 공간 없음, 커널 메모리 고갈 경고' : '인덱스 적재 완료 후 FASTQ 정렬 시작 예정',
+        x + w / 2,
+        by + bh / 2 + 13,
+        { size: 11, align: 'center', color: overflow > 0 ? rgba(RED, 1) : rgba(INK, 0.55) },
+        view
+      )
+    }
+  }
+
+  /** 오른쪽 카드: r7a.2xlarge (64 GiB RAM -> 인덱스 적재 + Paired FASTQ 정렬 완료) */
+  function drawRightInstance(pen, time, view) {
+    const [x, y, w, h] = P.right
+    const done = time >= ALIGN_END + 0.8
+    const idxFrac = phase(time, LOAD_START, R_LOADED)
+    const idxGiB = 28.9 * idxFrac
+    const osGiB = 1.5
+    const alignActive = phase(time, ALIGN_START, ALIGN_START + 0.5)
+    const bufGiB = 2.0 * alignActive
+    const totalGiB = osGiB + idxGiB + bufGiB
+
+    card(pen, x, y, w, h, 7, '#fff', done ? rgba(TEAL, 0.65) : rgba(INK, 0.2))
+
+    // 헤더
+    ec2Icon(pen, x + 10, y + 9, 22)
+    label(pen, 'r7a.2xlarge', x + 38, y + 24, { size: 13.5, bold: true, mono: true }, view)
+    label(pen, '8 vCPU, 64 GiB', x + w - 12, y + 24, { size: 11.5, align: 'right', color: rgba(TEAL, 1) }, view)
+
+    // 미니 터미널
+    const ty = y + 38
+    const th = 26
+    pen.fillStyle = done ? rgba(TEAL, 1) : rgba(INK, 1)
+    pen.beginPath()
+    pen.roundRect(x + 12, ty, w - 24, th, 4)
+    pen.fill()
+    if (done) {
+      label(pen, '$ STAR 완료 -> S01.bam (리드 24개 정렬)', x + 20, ty + 17, { size: 11, bold: true, mono: true, color: '#fff' }, view)
+    } else if (time >= ALIGN_START) {
+      label(pen, '$ STAR: paired FASTQ 리드 정렬 실행 중', x + 20, ty + 17, { size: 11, mono: true, color: '#ffea9c' }, view)
+    } else if (time >= LOAD_START) {
+      label(pen, '$ STAR: 인덱스 적재 중 (여유 메모리 충분)', x + 20, ty + 17, { size: 11, mono: true, color: '#fff' }, view)
+    } else {
+      label(pen, '$ STAR --genomeDir grch38 ...', x + 20, ty + 17, { size: 11, mono: true, color: '#fff' }, view)
+    }
+
+    // RAM 막대 (64 GiB = 8칸 x 8 GiB)
+    const ry = ty + 44
+    const ramW = w - 24
+    label(pen, '메모리(RAM)', x + 12, ry - 6, { size: 11.5, bold: true }, view)
+    label(pen, `${totalGiB.toFixed(1)} / 64 GiB`, x + w - 12, ry - 6, { size: 11, mono: true, align: 'right', color: rgba(TEAL, 1) }, view)
+    drawRamBar(pen, x + 12, ry, ramW, 24, 64, osGiB, idxGiB, bufGiB, 0, false, view)
+    // 메모리 범례(OS / 인덱스 / 여유)
+    const ly = ry + 36
+    const sw = (sx, col, txt) => {
+      pen.fillStyle = col
+      pen.fillRect(sx, ly - 8, 9, 9)
+      label(pen, txt, sx + 13, ly, { size: 11, color: rgba(INK, 0.85) }, view)
+    }
+    sw(x + 12, rgba(OS, 0.85), 'OS')
+    sw(x + 50, rgba(IDX, 0.9), 'STAR 인덱스 28.9 GiB')
+    sw(x + (P.narrow ? 198 : 196), '#edf1f2', `여유 ${(64 - totalGiB).toFixed(0)} GiB`)
+    pen.strokeStyle = rgba(INK, 0.4)
+    pen.lineWidth = 0.8
+    pen.strokeRect(x + (P.narrow ? 198 : 196), ly - 8, 9, 9)
+
+    // 하단: S01.bam 정렬 트랙 (염색체 4개, paired read R1-R2)
+    const by = ry + 45
+    const bh = y + h - by - 12
+    const bx = x + 12
+    const bw = w - 24
+    pen.fillStyle = '#fafcfc'
+    pen.beginPath()
+    pen.roundRect(bx, by, bw, bh, 5)
+    pen.fill()
+    pen.strokeStyle = done ? rgba(TEAL, 0.7) : rgba(INK, 0.2)
+    pen.lineWidth = 0.9
+    pen.stroke()
+
+    label(pen, 'S01.bam', bx + 9, by + 16, { size: 11.5, bold: true, mono: true }, view)
+    if (done) {
+      label(pen, '정렬 완료', bx + bw - 9, by + 16, { size: 11.5, bold: true, align: 'right', color: rgba(TEAL, 1) }, view)
+    } else if (time >= R_LOADED) {
+      label(pen, 'R1-R2 페어 정렬 중', bx + bw - 9, by + 16, { size: 11, align: 'right', color: rgba(TEAL, 0.9) }, view)
+    } else {
+      label(pen, '인덱스 적재 대기', bx + bw - 9, by + 16, { size: 11, align: 'right', color: rgba(INK, 0.55) }, view)
+    }
+
+    // 염색체 4개 축
+    const seg = (bw - 18) / 4
+    const axisY = by + 35
+    for (let c = 0; c < 4; c++) {
+      const cx = bx + 9 + c * seg
+      label(pen, `chr${c + 1}`, cx, axisY - 5, { size: 11, color: rgba(CHR[c], 1) }, view)
+      pen.fillStyle = rgba(CHR[c], 0.55)
+      pen.fillRect(cx, axisY, seg - 6, 3)
+    }
+
+    // 정렬된 paired reads
+    for (const pr of pairs) {
+      const arr = phase(time, pr.t0 + 0.55, pr.t0 + 0.95)
+      if (arr <= 0) continue
+      const cx = bx + 9 + pr.chr * seg + pr.inChr * 3.5
+      const py = axisY + 8 + pr.inChr * 12
+      const pw = seg - 16
+      const half = (pw - 5) / 2
+      const lit = arr * (1 - phase(time, pr.t0 + 0.95, pr.t0 + 1.45))
+      if (lit > 0) glow(pen, cx, py, pw, 6, lit)
+      pen.fillStyle = rgba(CHR[pr.chr], arr)
+      pen.fillRect(cx, py, half, 6)
+      pen.fillRect(cx + half + 5, py, half, 6)
+      pen.strokeStyle = rgba(CHR[pr.chr], 0.65 * arr)
+      pen.lineWidth = 1.2
+      pen.beginPath()
+      pen.moveTo(cx + half, py + 3)
+      pen.lineTo(cx + half + 5, py + 3)
+      pen.stroke()
+    }
+  }
+
+  /** 인스턴스 사이 Nitro 격리 경계(OOM 발생 시 강조) */
+  function drawIsolationWall(pen, time, view) {
+    const [x, y, w, h] = P.wall
+    const shieldPulse = phase(time, OOM_KILL - 0.2, OOM_KILL + 0.3) * (1 - phase(time, OOM_KILL + 2.6, OOM_KILL + 3.8))
+    if (P.narrow) {
+      pen.fillStyle = shieldPulse > 0.05 ? rgba(TEAL, 0.2 + 0.25 * shieldPulse) : 'rgba(45,106,106,0.1)'
+      pen.beginPath()
+      pen.roundRect(x, y, w, h, 4)
+      pen.fill()
+      pen.strokeStyle = rgba(TEAL, 0.6 + 0.4 * shieldPulse)
+      pen.lineWidth = 1.2
+      pen.setLineDash([4, 3])
+      pen.stroke()
+      pen.setLineDash([])
+      label(
+        pen,
+        time >= OOM_KILL ? 'Nitro 격리 경계: OOM 종료가 아래 인스턴스로 번지지 않음' : 'AWS Nitro 메모리 격리 경계',
+        x + w / 2,
+        y + 15,
+        { size: 11, bold: shieldPulse > 0.1, align: 'center', color: rgba(TEAL, 1) },
+        view
+      )
+    } else {
+      const mx = x + w / 2
+      if (shieldPulse > 0.05) {
+        pen.fillStyle = rgba(MARK, 0.55 * shieldPulse)
+        pen.fillRect(mx - 6, y + 6, 12, h - 12)
+      }
+      pen.strokeStyle = rgba(TEAL, 0.75 + 0.25 * shieldPulse)
+      pen.lineWidth = 2.2
+      pen.setLineDash([5, 4])
+      pen.beginPath()
+      pen.moveTo(mx, y + 4)
+      pen.lineTo(mx, y + h - 4)
+      pen.stroke()
+      pen.setLineDash([])
+      // 중앙 격리 배지
+      const by = y + h / 2 - 14
+      pen.fillStyle = shieldPulse > 0.05 ? rgba(TEAL, 1) : '#fff'
+      pen.strokeStyle = rgba(TEAL, 0.9)
+      pen.lineWidth = 1.2
+      pen.beginPath()
+      pen.roundRect(mx - 10, by, 20, 28, 4)
+      pen.fill()
+      pen.stroke()
+      label(pen, '격', mx, by + 12, { size: 11, bold: true, align: 'center', color: shieldPulse > 0.05 ? '#fff' : rgba(TEAL, 1) }, view)
+      label(pen, '리', mx, by + 24, { size: 11, bold: true, align: 'center', color: shieldPulse > 0.05 ? '#fff' : rgba(TEAL, 1) }, view)
+    }
+  }
+
+  /** 하단: AWS Nitro 하이퍼바이저 + 공유 물리 호스트 */
+  function drawInfrastructure(pen, time, view) {
+    const [nx, ny, nw, nh] = P.nitro
+    const shieldPulse = phase(time, OOM_KILL - 0.2, OOM_KILL + 0.3) * (1 - phase(time, OOM_KILL + 2.6, OOM_KILL + 3.8))
+    if (shieldPulse > 0.05) glow(pen, nx, ny, nw, nh, shieldPulse)
+    card(pen, nx, ny, nw, nh, 6, rgba(TEAL, 1), rgba(INK, 0.3), false)
+    label(
+      pen,
+      P.narrow
+        ? 'AWS Nitro 하이퍼바이저 (CPU, 메모리 격리)'
+        : 'AWS Nitro 하이퍼바이저 (인스턴스별 CPU, 메모리 하드웨어 격리)',
+      nx + nw / 2,
+      ny + nh / 2 + 4.5,
+      { size: P.narrow ? 11.5 : 12.5, bold: true, align: 'center', color: '#fff' },
+      view
+    )
+
+    const [hx, hy, hw, hh] = P.host
+    card(pen, hx, hy, hw, hh, 6, '#f6f8f8', rgba(INK, 0.28), true)
+    label(pen, '공유 물리 호스트', hx + 12, hy + hh / 2 + 4, { size: 12, bold: true }, view)
+
+    if (P.narrow) {
+      label(pen, '물리 CPU 코어 + 물리 RAM 분할 할당', hx + hw - 12, hy + hh / 2 + 4, { size: 11, align: 'right', color: rgba(INK, 0.78) }, view)
+    } else {
+      // 물리 CPU 코어 격자(좌 8코어 + 우 8코어)
+      const cx0 = hx + 132
+      for (let i = 0; i < 16; i++) {
+        const col = i % 8
+        const row = Math.floor(i / 8)
+        pen.fillStyle = i < 8 ? rgba(INK, 0.65) : rgba(TEAL, 0.85)
+        pen.fillRect(cx0 + col * 11, hy + 13 + row * 13, 8, 9)
+      }
+      label(pen, '물리 CPU 코어 (각 8코어)', cx0 + 96, hy + hh / 2 + 4, { size: 11.5, color: rgba(INK, 0.85) }, view)
+
+      // 물리 RAM 슬롯 10칸(좌 2칸 16 GiB + 우 8칸 64 GiB)
+      const rx0 = hx + 392
+      for (let s = 0; s < 10; s++) {
+        const isLeft = s < 2
+        const sx = rx0 + s * 13 + (isLeft ? 0 : 8)
+        pen.fillStyle = isLeft ? rgba(RED, 0.65) : rgba(IDX, 0.8)
+        pen.fillRect(sx, hy + 12, 9, 26)
+      }
+      label(pen, '물리 RAM (16 GiB / 64 GiB)', rx0 + 144, hy + hh / 2 + 4, { size: 11.5, color: rgba(INK, 0.85) }, view)
+    }
+  }
+
+  /** 이동하는 인덱스 블록과 paired FASTQ 리드 */
+  function drawFlying(pen, time) {
+    // 1. 인덱스 블록이 상단에서 좌/우 RAM으로 이동
+    const [ix, iy, iw, ih] = P.idxBox
+    const bw = (iw - 15) / 6
+    const lRam = [P.left[0] + 12, P.left[1] + 82, (P.left[2] - 24) / 4]
+    const rRam = [P.right[0] + 12, P.right[1] + 82, (P.right[2] - 24) / 2]
+
+    for (let i = 0; i < 6; i++) {
+      const sx = ix + i * (bw + 3) + bw / 2
+      const sy = iy + ih / 2
+      // 왼쪽 c7a.2xlarge로는 처음 4개 블록만 시도하다 16 GiB에서 막힘
+      const tl = time - (LOAD_START + i * 1.45)
+      if (i < 4 && tl > 0 && tl < 1.1 && time < OOM_KILL) {
+        const e = phase(tl, 0, 1.0)
+        const fx = mix(sx, lRam[0] + lRam[2] * 0.6, e)
+        const fy = mix(sy, lRam[1] + 12, e)
+        pen.fillStyle = rgba(i === 3 ? RED : IDX, 0.92 * (1 - phase(tl, 0.85, 1.1)))
+        pen.beginPath()
+        pen.roundRect(fx - 12, fy - 7, 24, 14, 3)
+        pen.fill()
+      }
+      // 오른쪽 r7a.2xlarge로는 6개 블록 모두 이동
+      const tr = time - (LOAD_START + i * 1.95)
+      if (tr > 0 && tr < 1.2) {
+        const e = phase(tr, 0, 1.1)
+        const fx = mix(sx, rRam[0] + 16 + i * 18, e)
+        const fy = mix(sy, rRam[1] + 12, e)
+        pen.fillStyle = rgba(IDX, 0.92 * (1 - phase(tr, 0.95, 1.2)))
+        pen.beginPath()
+        pen.roundRect(fx - 12, fy - 7, 24, 14, 3)
+        pen.fill()
+      }
+    }
+
+    // 2. Paired FASTQ 리드가 상단에서 r7a.2xlarge의 S01.bam으로 비행하며 염색체 색으로 변환
+    const [fx, fy, fw, fh] = P.fqBox
+    const cols = P.narrow ? 4 : 6
+    const rows = P.narrow ? 3 : 2
+    const cw = (fw - (cols - 1) * 4) / cols
+    const rh = (fh - (rows - 1) * 4 - 4) / rows
+    const bx = P.right[0] + 12
+    const by = P.right[1] + 127
+    const seg = (P.right[2] - 42) / 4
+
+    for (const pr of pairs) {
+      const dt = time - pr.t0
+      if (dt <= 0 || dt >= 0.72) continue
+      const e = phase(dt, 0, 0.68)
+      const c = pr.slot % cols
+      const r = Math.floor(pr.slot / cols)
+      const sx = fx + c * (cw + 4) + cw / 2
+      const sy = fy + 2 + r * (rh + 4) + rh / 2
+      const tx = bx + 9 + pr.chr * seg + pr.inChr * 3.5 + (seg - 16) / 2
+      const ty = by + 46 + pr.inChr * 12
+      const px = mix(sx, tx, e)
+      const py = mix(sy, ty, e) - 10 * Math.sin(Math.PI * e)
+      const col = GREY.map((v, k) => Math.round(mix(v, CHR[pr.chr][k], e)))
+      glow(pen, px - 12, py - 3, 24, 6, Math.sin(Math.PI * e))
+      pen.fillStyle = rgba(col, 0.95)
+      pen.fillRect(px - 12, py - 3, 10, 6)
+      pen.fillRect(px + 2, py - 3, 10, 6)
+      pen.fillRect(px - 2, py - 0.6, 4, 1.2)
+    }
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 680] : [722, 452]),
+    setup,
+    paint(pen, time, view) {
+      pen.fillStyle = '#e9eeee'
+      pen.fillRect(0, 0, P.W, P.H)
+      pen.textBaseline = 'alphabetic'
+      drawSource(pen, time, view)
+      drawLeftInstance(pen, time, view)
+      drawRightInstance(pen, time, view)
+      drawIsolationWall(pen, time, view)
+      drawInfrastructure(pen, time, view)
+      drawFlying(pen, time)
+    },
+    caption(time) {
+      if (time < 5.5) return 'AWS Nitro 하이퍼바이저가 물리 호스트의 자원을 격리해 x86-64 인스턴스인 c7a.2xlarge(16 GiB)와 r7a.2xlarge(64 GiB)에 배정한다. 두 인스턴스가 약 28.9 GiB(31 GB) 사람 유전체 STAR 인덱스를 메모리에 올리기 시작한다.'
+      if (time < OOM_KILL) return 'c7a.2xlarge는 16 GiB 물리 메모리가 인덱스 적재 도중 가득 차며 상한선에 부딪힌다. 같은 시각 r7a.2xlarge는 64 GiB 메모리 가운데 일부만 쓰며 인덱스를 계속 적재한다.'
+      if (time < R_LOADED) return 'Linux OOM killer가 메모리를 초과한 c7a.2xlarge의 STAR 프로세스를 Killed(종료 코드 137)로 강제 종료한다. 하이퍼바이저 격리 경계 덕분에 옆 r7a.2xlarge는 영향 없이 인덱스 적재를 이어 간다.'
+      if (time < ALIGN_END) return 'r7a.2xlarge는 인덱스 적재를 마친 뒤 30 GiB 넘는 여유 메모리를 유지하며 paired FASTQ 리드(R1, R2)를 염색체 좌표에 맞춰 정렬한다.'
+      return '같은 8 vCPU라도 16 GiB c7a.2xlarge는 OOM으로 중단되고 64 GiB r7a.2xlarge는 S01.bam 정렬을 끝까지 마친다.'
+    },
+    alt: () =>
+      'AWS Nitro 하이퍼바이저로 격리된 c7a.2xlarge(16 GiB)와 r7a.2xlarge(64 GiB)에서 약 28.9 GiB 사람 유전체 STAR 인덱스를 적재할 때 16 GiB 인스턴스는 OOM으로 Killed 종료되고 64 GiB 인스턴스는 paired FASTQ 정렬을 마치는 과정',
+  })
+})()
+</script>
+</body>
+</html>

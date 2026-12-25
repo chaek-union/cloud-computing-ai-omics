@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HealthOmics 워크플로 run의 task별 자원 할당과 반납</title>
+</head>
+<body>
+<noscript><img src="ch10-healthomics-run.png" alt="시퀀싱 센터의 FASTQ 쌍이 HealthOmics sequence store에 활성 read set으로 등록된 뒤 QC, 정렬, variant calling task마다 필요한 vCPU만 할당되고 반납되며 최종 VCF와 Nextflow 실행 로그가 S3에 저장되는 모습" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 10장. AWS HealthOmics 워크플로 run의 task별 자원 할당과 과금.
+ *
+ * 시퀀싱 센터에서 보낸 paired FASTQ(R1, R2)가 sequence store에 활성 read set으로 등록된다.
+ * Nextflow/WDL run이 시작되면 HealthOmics가 임시 run storage를 만들고
+ * QC(4 vCPU), 정렬(16 vCPU), variant calling(8 vCPU) task마다 알맞은 크기의 계산 자원을
+ * 할당했다가 task가 끝나면 바로 반납한다. 끝난 뒤 최종 VCF와 Nextflow 실행 로그를 S3에 쓰고
+ * 임시 run storage를 지운다. 아래 막대는 각 task가 실행된 시간만큼만 누적되는 과금을 나타낸다.
+ */
+(() => {
+  const { clamp, mix, phase } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const BLUE = [86, 124, 176]
+  const GREEN = [46, 138, 122]
+  const PLUM = [132, 98, 162]
+  const CORAL = [212, 96, 78]
+  const MONO = "ui-monospace, Menlo, Consolas, monospace"
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+
+  // AWS 공식 아이콘 경로(Path2D)
+  const ICON = {
+    omics: ['#01A88D', 0, 0, new Path2D('M28.1073651,24.142 C27.3103651,24.642 26.5213651,25.134 25.7453651,25.618 C22.1243651,27.872 18.7033651,30.003 16.1573651,32.056 C12.9783651,34.618 11.6123651,37.955 12.0943651,41.975 C12.4623651,45.032 14.9143651,47.953 19.5883651,50.904 L20.6573651,49.212 C18.3983651,47.786 16.7333651,46.379 15.6293651,45 L28.0013651,45 L28.0013651,43 L14.4293651,43 C14.2613651,42.576 14.1313651,42.153 14.0813651,41.736 C13.6793651,38.4 14.7693651,35.743 17.4133651,33.612 C19.8643651,31.636 23.2343651,29.537 26.8023651,27.315 C27.5813651,26.83 28.3733651,26.337 29.1713651,25.835 C31.9073651,24.117 36.9993651,20.917 36.9993651,15 L36.9993651,12 L34.9993651,12 L34.9993651,15 C34.9993651,15.346 34.9703651,15.676 34.9293651,16 L14.0023651,16 L14.0023651,12 L12.0023651,12 L12.0023651,15.986 C11.9383651,20.381 15.7833651,23.038 18.8723651,25.173 L19.1863651,25.39 L20.3253651,23.746 L20.0083651,23.528 C17.7793651,21.986 15.3223651,20.281 14.3923651,18 L34.3933651,18 C33.2383651,20.708 30.6093651,22.569 28.1073651,24.142 L28.1073651,24.142 Z M43.0013651,53 L68.0013651,53 L68.0013651,51 L43.0013651,51 L43.0013651,53 Z M43.0013651,29 L68.0013651,29 L68.0013651,27 L43.0013651,27 L43.0013651,29 Z M43.0013651,45 L56.0013651,45 L56.0013651,43 L43.0013651,43 L43.0013651,45 Z M14.6063651,62 L34.5533651,62 C33.6233651,59.72 31.1663651,58.015 28.9363651,56.473 L28.6203651,56.254 L29.7583651,54.611 L30.0733651,54.828 C33.1623651,56.963 37.0063651,59.62 36.9433651,64.015 L36.9433651,68 L34.9433651,68 L34.9433651,64 L14.0703651,64 C14.0293651,64.324 14.0013651,64.655 14.0013651,65 L14.0013651,68 L12.0013651,68 L12.0013651,65 C12.0013651,59.085 17.0923651,55.885 19.8283651,54.165 C20.6273651,53.663 21.4193651,53.17 22.1973651,52.686 C25.7653651,50.464 29.1353651,48.365 31.5863651,46.389 C34.2303651,44.258 35.3203651,41.6 34.9193651,38.265 C34.8683651,37.847 34.7383651,37.425 34.5713651,37 L23.0013651,37 L23.0013651,35 L33.3703651,35 C32.2663651,33.622 30.6013651,32.215 28.3423651,30.788 L29.4113651,29.097 C32.5233651,31.062 34.6283651,33.014 35.8103651,35 L63.0013651,35 L63.0013651,37 L36.6933651,37 C36.7873651,37.341 36.8633651,37.682 36.9053651,38.026 C37.3873651,42.046 36.0213651,45.383 32.8423651,47.945 C30.2963651,49.998 26.8763651,52.128 23.2543651,54.383 C22.4783651,54.867 21.6893651,55.358 20.8923651,55.859 C18.3903651,57.432 15.7623651,59.293 14.6063651,62 L14.6063651,62 Z')],
+    s3: ['#7AA116', 12.9999, 11.9996, new Path2D('M47.836,30.893 L48.22,28.189 C51.761,30.31 51.807,31.186 51.8060132,31.21 C51.8,31.215 51.196,31.719 47.836,30.893 L47.836,30.893 Z M45.893,30.353 C39.773,28.501 31.25,24.591 27.801,22.961 C27.801,22.947 27.805,22.934 27.805,22.92 C27.805,21.595 26.727,20.517 25.401,20.517 C24.077,20.517 22.999,21.595 22.999,22.92 C22.999,24.245 24.077,25.323 25.401,25.323 C25.983,25.323 26.511,25.106 26.928,24.761 C30.986,26.682 39.443,30.535 45.608,32.355 L43.17,49.561 C43.163,49.608 43.16,49.655 43.16,49.702 C43.16,51.217 36.453,54 25.494,54 C14.419,54 7.641,51.217 7.641,49.702 C7.641,49.656 7.638,49.611 7.632,49.566 L2.538,12.359 C6.947,15.394 16.43,17 25.5,17 C34.556,17 44.023,15.4 48.441,12.374 L45.893,30.353 Z M2,8.478 C2.072,7.162 9.634,2 25.5,2 C41.364,2 48.927,7.161 49,8.478 L49,8.927 C48.13,11.878 38.33,15 25.5,15 C12.648,15 2.843,11.868 2,8.913 L2,8.478 Z M51,8.5 C51,5.035 41.066,0 25.5,0 C9.934,0 0,5.035 0,8.5 L0.094,9.254 L5.642,49.778 C5.775,54.31 17.861,56 25.494,56 C34.966,56 45.029,53.822 45.159,49.781 L47.555,32.884 C48.888,33.203 49.985,33.366 50.866,33.366 C52.049,33.366 52.849,33.077 53.334,32.499 C53.732,32.025 53.884,31.451 53.77,30.84 C53.511,29.456 51.868,27.964 48.522,26.055 L50.898,9.293 L51,8.5 Z')],
+  }
+
+  // 시각(초)
+  const END = 31
+  const DELIVER = [0.8, 3.6]   // FASTQ R1/R2 전달 및 read set ACTIVE 등록
+  const RUN_ON = 4.6           // Nextflow run 시작, run storage 생성
+  const TASKS = [
+    { name: '1. QC', short: ['1. QC'], vcpu: 4, cols: 2, rows: 2, color: BLUE, start: 5.4, end: 11.4, out: 'QC FASTQ', costW: 0.14 },
+    { name: '2. 정렬', short: ['2. 정렬'], vcpu: 16, cols: 4, rows: 4, color: GREEN, start: 12.0, end: 18.8, out: 'S01.bam', costW: 0.56 },
+    { name: '3. variant calling', short: ['3. variant', 'calling'], vcpu: 8, cols: 4, rows: 2, color: PLUM, start: 19.4, end: 24.8, out: 'S01.vcf.gz', costW: 0.30 },
+  ]
+  const PUBLISH = [25.0, 27.4] // S3로 최종 VCF + Nextflow 실행 로그 저장
+  const CLEAN = [27.4, 28.6]   // 임시 run storage 자동 삭제
+
+  let P
+  function setup({ narrow, font }) {
+    P = narrow
+      ? {
+          W: 350, H: 686, narrow, font,
+          center: [10, 10, 158, 122],
+          store: [182, 10, 158, 122],
+          run: [10, 146, 330, 262],
+          tasks: [0, 1, 2].map((i) => [20 + i * 105, 198, 100, 132]),
+          rstore: [20, 340, 310, 58],
+          s3: [10, 420, 330, 134],
+          vcfBox: [22, 466, 148, 76],
+          manBox: [180, 466, 148, 76],
+          meter: [10, 568, 330, 108],
+        }
+      : {
+          W: 722, H: 458, narrow, font,
+          center: [14, 14, 166, 124],
+          store: [14, 152, 166, 178],
+          run: [194, 14, 346, 316],
+          tasks: [0, 1, 2].map((i) => [206 + i * 110, 64, 102, 180]),
+          rstore: [206, 254, 322, 64],
+          s3: [554, 14, 154, 316],
+          vcfBox: [566, 78, 130, 112],
+          manBox: [566, 206, 130, 108],
+          meter: [14, 344, 694, 100],
+        }
+  }
+
+  /* ---- 그리는 도구 ---- */
+
+  function text(pen, x, y, str, alpha = 1, { size = 12, weight = 400, align = 'left', color = INK, font = P.font } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+  function paper(pen, x, y, w, h, r = 8, blur = 9, fill = '#fff') {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.20)'
+    pen.shadowBlur = blur
+    pen.shadowOffsetY = 2.2
+    pen.fillStyle = fill
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+    pen.strokeStyle = 'rgba(38,56,58,0.18)'
+    pen.lineWidth = 0.8
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.stroke()
+  }
+  function icon(pen, name, x, y, size) {
+    const [ground, dx, dy, shape] = ICON[name]
+    pen.save()
+    pen.translate(x, y)
+    pen.scale(size / 80, size / 80)
+    pen.fillStyle = ground
+    pen.fillRect(0, 0, 80, 80)
+    pen.translate(dx, dy)
+    pen.fillStyle = '#fff'
+    pen.fill(shape, 'evenodd')
+    pen.restore()
+  }
+  function badge(pen, x, y, w, h, label, bg, fg = [255, 255, 255], alpha = 1, size = 11) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = rgba(bg, 1)
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, h / 2)
+    pen.fill()
+    text(pen, x + w / 2, y + h / 2 + size * 0.35, label, 1, { size, weight: 600, align: 'center', color: fg })
+    pen.restore()
+  }
+  function glow(pen, x, y, w, h, on) {
+    if (on <= 0) return
+    pen.fillStyle = rgba(MARK, 0.78 * on)
+    pen.beginPath()
+    pen.roundRect(x - 3.5, y - 3.5, w + 7, h + 7, 8)
+    pen.fill()
+  }
+  function arrow(pen, x1, y1, x2, y2, active = false) {
+    const col = active ? TEAL : INK
+    const alpha = active ? 0.9 : 0.35
+    const ang = Math.atan2(y2 - y1, x2 - x1)
+    pen.save()
+    pen.strokeStyle = rgba(col, alpha)
+    pen.fillStyle = rgba(col, alpha)
+    pen.lineWidth = active ? 1.8 : 1.3
+    pen.beginPath()
+    pen.moveTo(x1, y1)
+    pen.lineTo(x2 - Math.cos(ang) * 4, y2 - Math.sin(ang) * 4)
+    pen.stroke()
+    pen.beginPath()
+    pen.moveTo(x2, y2)
+    pen.lineTo(x2 - Math.cos(ang - 0.55) * 5.5, y2 - Math.sin(ang - 0.55) * 5.5)
+    pen.lineTo(x2 - Math.cos(ang + 0.55) * 5.5, y2 - Math.sin(ang + 0.55) * 5.5)
+    pen.closePath()
+    pen.fill()
+    pen.restore()
+  }
+
+  const BASES = [
+    [224, 152, 74],  // A
+    [86, 146, 198],  // C
+    [76, 158, 126],  // G
+    [208, 102, 86],  // T
+  ]
+  function fastqCard(pen, x, y, w, h, label, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    paper(pen, x, y, w, h, 4, 5)
+    text(pen, x + 7, y + 14, label, 1, { size: 11, weight: 600, font: MONO })
+    const cols = Math.floor((w - 14) / 9)
+    for (let r = 0; r < 2; r++) {
+      for (let c = 0; c < cols; c++) {
+        pen.fillStyle = rgba(BASES[(c * 3 + r * 2 + label.length) % 4], 0.9)
+        pen.fillRect(x + 7 + c * 9, y + 19 + r * 7, 7, 4.5)
+      }
+    }
+    pen.restore()
+  }
+
+  function bamStrip(pen, x, y, w, h, alpha = 1) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = '#f4f7f7'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 4)
+    pen.fill()
+    pen.strokeStyle = rgba(INK, 0.22)
+    pen.lineWidth = 0.7
+    pen.stroke()
+    // 참조 서열 막대
+    pen.fillStyle = rgba(INK, 0.75)
+    pen.fillRect(x + 6, y + 6, w - 12, 3.5)
+    // 정렬된 리드와 변이 염기
+    const spans = [[0.05, 0.6], [0.28, 0.62], [0.14, 0.58]]
+    spans.forEach(([s, l], i) => {
+      const rx = x + 6 + (w - 12) * s
+      const rw = (w - 12) * l
+      pen.fillStyle = rgba(GREEN, 0.75)
+      pen.fillRect(rx, y + 12 + i * 5.2, rw, 3.4)
+      pen.fillStyle = rgba(CORAL, 1)
+      pen.fillRect(x + 6 + (w - 12) * 0.48, y + 12 + i * 5.2, 3.5, 3.4)
+    })
+    pen.restore()
+  }
+
+  function vcfCard(pen, [x, y, w, h], alpha = 1, lit = 0) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    glow(pen, x, y, w, h, lit)
+    paper(pen, x, y, w, h, 5, 6)
+    pen.fillStyle = rgba(PLUM, 0.16)
+    pen.beginPath()
+    pen.roundRect(x, y, w, 22, [5, 5, 0, 0])
+    pen.fill()
+    text(pen, x + 8, y + 15, 'S01.vcf.gz', 1, { size: 11.5, weight: 600, font: MONO, color: PLUM })
+    const rows = P.narrow
+      ? ['chr1:10452 A>G 0/1', 'chr7:55019 G>A 0/1']
+      : ['POS   REF ALT GT', '10452  A   G  0/1', '21780  C   T  1/1', '55019  G   A  0/1']
+    rows.forEach((line, i) => {
+      text(pen, x + 8, y + 37 + i * 17, line, i === 0 && !P.narrow ? 0.65 : 1, { size: 11, font: MONO })
+    })
+    pen.restore()
+  }
+
+  function logCard(pen, [x, y, w, h], alpha = 1, lit = 0) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    glow(pen, x, y, w, h, lit)
+    paper(pen, x, y, w, h, 5, 6)
+    pen.fillStyle = rgba(TEAL, 0.14)
+    pen.beginPath()
+    pen.roundRect(x, y, w, 22, [5, 5, 0, 0])
+    pen.fill()
+    text(pen, x + 8, y + 15, 'logs/nextflow.log', 1, { size: 11, weight: 600, font: MONO, color: TEAL })
+    const rows = P.narrow
+      ? ['run_id: omx-402', 'status: COMPLETED']
+      : ['run_id: omx-402', 'engine: NF 25.10', 'tasks: 3/3 OK', 'status: COMPLETED']
+    rows.forEach((line, i) => {
+      text(pen, x + 8, y + 37 + i * 17, line, 1, { size: 11, font: MONO })
+    })
+    pen.restore()
+  }
+
+  function activeVcpu(time) {
+    for (const tk of TASKS) {
+      if (time >= tk.start && time < tk.end) return tk.vcpu
+    }
+    return 0
+  }
+
+  function paint(pen, time) {
+    const { W, H, narrow, center, store, run, tasks, rstore, s3, vcfBox, manBox, meter } = P
+    pen.globalAlpha = 1
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    /* ---- 1. 시퀀싱 센터 ---- */
+    paper(pen, ...center, 8, 9)
+    text(pen, center[0] + 12, center[1] + 22, '시퀀싱 센터', 1, { size: 13, weight: 600 })
+    text(pen, center[0] + 12, center[1] + 38, 'paired FASTQ 납품', 0.72, { size: 11 })
+    const deliv = phase(time, DELIVER[0], DELIVER[1])
+    const cw = center[2] - 24
+    fastqCard(pen, center[0] + 12, center[1] + 46, cw, 33, 'S01_R1.fastq.gz', 1 - 0.35 * deliv)
+    fastqCard(pen, center[0] + 12, center[1] + 83, cw, 33, 'S01_R2.fastq.gz', 1 - 0.35 * deliv)
+
+    /* ---- 2. HealthOmics Sequence Store ---- */
+    paper(pen, ...store, 8, 9)
+    icon(pen, 'omics', store[0] + 10, store[1] + 10, 26)
+    text(pen, store[0] + 42, store[1] + 22, 'Sequence Store', 1, { size: narrow ? 12 : 12.5, weight: 600 })
+    text(pen, store[0] + 42, store[1] + 37, narrow ? 'us-east-1 등' : '저장 지원 리전', 0.72, { size: 11 })
+    const reg = phase(time, DELIVER[1] - 0.6, DELIVER[1] + 0.4)
+    const rsX = store[0] + 12
+    const rsY = store[1] + (narrow ? 46 : 54)
+    const rsW = store[2] - 24
+    const rsH = narrow ? 66 : 112
+    pen.strokeStyle = rgba(TEAL, reg > 0.1 ? 0.85 : 0.25)
+    pen.lineWidth = reg > 0.1 ? 1.4 : 1
+    pen.setLineDash(reg > 0.1 ? [] : [4, 3])
+    pen.fillStyle = reg > 0.1 ? '#edf5f4' : '#f7f9f9'
+    pen.beginPath()
+    pen.roundRect(rsX, rsY, rsW, rsH, 6)
+    pen.fill()
+    pen.stroke()
+    pen.setLineDash([])
+    if (reg > 0.05) {
+      pen.save()
+      pen.globalAlpha = reg
+      text(pen, rsX + 6, rsY + 19, narrow ? 'S01' : 'read set S01', 1, { size: 11.5, weight: 600, color: TEAL })
+      badge(pen, rsX + rsW - 58, rsY + 6, 52, 18, 'ACTIVE', TEAL, [255, 255, 255], 1, 11)
+      fastqCard(pen, rsX + 6, rsY + 29, rsW - 12, 32, narrow ? 'R1 + R2 저장' : 'R1 + R2 저장 완료', 1)
+      if (!narrow) {
+        text(pen, rsX + 8, rsY + 79, '리전: us-east-1 (예)', 0.8, { size: 11 })
+        text(pen, rsX + 8, rsY + 97, 'Omics ETag: 9f2c', 0.8, { size: 11, font: MONO })
+      }
+      pen.restore()
+    } else {
+      text(pen, rsX + rsW / 2, rsY + rsH / 2 + 4, '등록 대기', 0.55, { size: 11.5, align: 'center' })
+    }
+
+    /* ---- 카드 사이 연결 화살표 ---- */
+    const delivering = time > DELIVER[0] && time < DELIVER[1] + 0.5
+    const runningAny = activeVcpu(time) > 0
+    const publishing = time > PUBLISH[0] && time < PUBLISH[1] + 0.5
+    if (narrow) {
+      arrow(pen, center[0] + center[2] + 2, center[1] + center[3] / 2, store[0] - 2, store[1] + store[3] / 2, delivering)
+      arrow(pen, store[0] + store[2] / 2, store[1] + store[3] + 2, store[0] + store[2] / 2, run[1] - 2, runningAny)
+      arrow(pen, run[0] + run[2] / 2, run[1] + run[3] + 1, s3[0] + s3[2] / 2, s3[1] - 1, publishing)
+    } else {
+      arrow(pen, center[0] + center[2] / 2, center[1] + center[3] + 2, store[0] + store[2] / 2, store[1] - 2, delivering)
+      arrow(pen, store[0] + store[2] + 2, store[1] + store[3] / 2, run[0] - 2, store[1] + store[3] / 2, runningAny)
+      arrow(pen, run[0] + run[2] + 2, run[1] + run[3] / 2, s3[0] - 2, s3[1] + s3[3] / 2, publishing)
+    }
+
+    // 날아가는 FASTQ 카드 (센터 -> Sequence Store)
+    if (time > DELIVER[0] && time < DELIVER[1]) {
+      const e = deliv
+      const fx = mix(center[0] + 14, rsX + 6, e)
+      const fy = mix(center[1] + 86, rsY + 30, e)
+      glow(pen, fx, fy, rsW - 12, 30, 0.85)
+      fastqCard(pen, fx, fy, rsW - 12, 30, 'S01 R1+R2', 1)
+    }
+
+    /* ---- 3. AWS HealthOmics 워크플로 run ---- */
+    paper(pen, ...run, 8, 10)
+    icon(pen, 'omics', run[0] + 12, run[1] + 11, 30)
+    text(pen, run[0] + 50, run[1] + 24, narrow ? 'HealthOmics 워크플로 run' : 'AWS HealthOmics 워크플로 run', 1, { size: narrow ? 12.5 : 13.5, weight: 600 })
+    text(pen, run[0] + 50, run[1] + 40, 'Nextflow / WDL task별 자동 할당', 0.72, { size: 11 })
+    const curV = activeVcpu(time)
+    badge(
+      pen,
+      run[0] + run[2] - (narrow ? 86 : 96),
+      run[1] + (narrow ? 11 : 14),
+      narrow ? 76 : 84,
+      22,
+      `${curV} vCPU`,
+      curV > 0 ? TEAL : [150, 162, 164],
+      [255, 255, 255],
+      1,
+      11.5
+    )
+
+    // 3개 task 카드
+    TASKS.forEach((tk, idx) => {
+      const [tx, ty, tw, th] = tasks[idx]
+      const running = time >= tk.start && time < tk.end
+      const done = time >= tk.end
+      const prog = clamp((time - tk.start) / (tk.end - tk.start))
+      const litOn = running ? phase(time, tk.start, tk.start + 0.35) * (1 - 0.5 * phase(time, tk.end - 0.4, tk.end)) : 0
+      glow(pen, tx, ty, tw, th, litOn)
+
+      // 배경 카드: 실행 중이면 채움, 반납 완료면 점선 테두리
+      pen.save()
+      pen.fillStyle = running ? '#fff' : done ? '#f5f8f8' : '#f9fbfb'
+      pen.strokeStyle = running ? rgba(tk.color, 0.95) : rgba(INK, done ? 0.35 : 0.22)
+      pen.lineWidth = running ? 1.8 : 1
+      pen.setLineDash(running ? [] : [4, 3])
+      pen.beginPath()
+      pen.roundRect(tx, ty, tw, th, 7)
+      pen.fill()
+      pen.stroke()
+      pen.setLineDash([])
+      pen.restore()
+
+      // 제목
+      if (tk.short.length === 2) {
+        text(pen, tx + tw / 2, ty + 16, tk.short[0], 1, { size: 11.2, weight: 600, align: 'center', color: running ? tk.color : INK })
+        text(pen, tx + tw / 2, ty + 29, tk.short[1], 1, { size: 11.2, weight: 600, align: 'center', color: running ? tk.color : INK })
+      } else {
+        text(pen, tx + tw / 2, ty + 23, tk.name, 1, { size: 12, weight: 600, align: 'center', color: running ? tk.color : INK })
+      }
+
+      // vCPU 격자(실행 중일 때만 채색, 반납 시 흐린 점선)
+      const gTop = ty + (narrow ? 35 : 36)
+      const gW = tw - 18
+      const gH = narrow ? 44 : 54
+      const cellW = (gW - (tk.cols - 1) * 3) / tk.cols
+      const cellH = Math.min(12, (gH - (tk.rows - 1) * 3) / tk.rows)
+      const totalGridH = tk.rows * cellH + (tk.rows - 1) * 3
+      const gY0 = gTop + (gH - totalGridH) / 2
+      for (let r = 0; r < tk.rows; r++) {
+        for (let c = 0; c < tk.cols; c++) {
+          const cx = tx + 9 + c * (cellW + 3)
+          const cy = gY0 + r * (cellH + 3)
+          pen.fillStyle = running ? rgba(tk.color, 0.92) : rgba(INK, done ? 0.08 : 0.05)
+          pen.strokeStyle = running ? rgba(tk.color, 1) : rgba(INK, 0.22)
+          pen.lineWidth = 0.7
+          pen.beginPath()
+          pen.roundRect(cx, cy, cellW, cellH, 2)
+          pen.fill()
+          pen.stroke()
+        }
+      }
+
+      // vCPU 표기
+      text(pen, tx + tw / 2, gTop + gH + 15, `${tk.vcpu} vCPU`, running ? 1 : 0.65, { size: 11.5, weight: 600, align: 'center', color: running ? tk.color : INK })
+
+      // 진행 막대
+      const py = ty + (narrow ? 101 : 114)
+      pen.fillStyle = rgba(INK, 0.12)
+      pen.beginPath()
+      pen.roundRect(tx + 9, py, tw - 18, 6, 3)
+      pen.fill()
+      if (prog > 0.01) {
+        pen.fillStyle = rgba(tk.color, done ? 0.5 : 1)
+        pen.beginPath()
+        pen.roundRect(tx + 9, py, (tw - 18) * prog, 6, 3)
+        pen.fill()
+      }
+
+      // 넓은 화면에서는 정렬 task의 BAM 미리보기 표시 (배지와 겹치지 않도록 높이 24)
+      if (!narrow && idx === 1 && prog > 0.3) {
+        bamStrip(pen, tx + 9, py + 11, tw - 18, 25, Math.min(1, (prog - 0.3) * 2.5))
+      }
+
+      // 상태 배지
+      const stY = ty + th - 24
+      if (running) badge(pen, tx + 10, stY, tw - 20, 18, '실행 중', tk.color, [255, 255, 255], 1, 11)
+      else if (done) badge(pen, tx + 10, stY, tw - 20, 18, '자원 반납', [120, 134, 136], [255, 255, 255], 1, 11)
+      else badge(pen, tx + 10, stY, tw - 20, 18, '대기', [216, 224, 224], INK, 1, 11)
+    })
+
+    /* ---- 임시 run storage ---- */
+    const [rx, ry, rw, rh] = rstore
+    const rsGone = phase(time, CLEAN[0], CLEAN[1])
+    pen.save()
+    pen.fillStyle = rsGone > 0.5 ? '#f2f4f4' : '#eef5f5'
+    pen.strokeStyle = rgba(TEAL, rsGone > 0.5 ? 0.3 : 0.7)
+    pen.lineWidth = 1.1
+    pen.setLineDash([4, 3])
+    pen.beginPath()
+    pen.roundRect(rx, ry, rw, rh, 6)
+    pen.fill()
+    pen.stroke()
+    pen.setLineDash([])
+    text(pen, rx + 10, ry + 18, '임시 run storage', 1, { size: 11.5, weight: 600, color: rsGone > 0.5 ? INK : TEAL })
+    const rsStatus = time < RUN_ON ? 'run 시작 시 생성' : rsGone > 0.6 ? 'run 종료 후 자동 삭제' : 'task 사이 중간 파일 공유'
+    text(pen, rx + rw - 10, ry + 18, rsStatus, 0.78, { size: 11, align: 'right', color: rsGone > 0.6 ? CORAL : INK })
+
+    // run storage 안의 중간 산출물 칩 3개 (삭제 완료 시 안내 표시)
+    if (rsGone > 0.85) {
+      const cleanedMsg = narrow ? '중간 파일(FASTQ, BAM, VCF) 삭제됨' : '중간 파일(QC FASTQ, S01.bam, S01.vcf.gz) 자동 삭제됨'
+      text(pen, rx + rw / 2, ry + 41, cleanedMsg, 0.55 * clamp((rsGone - 0.85) / 0.15), { size: 11, align: 'center' })
+    } else {
+      const chipW = (rw - 36) / 3
+      TASKS.forEach((tk, idx) => {
+        const hasOut = phase(time, tk.end - 0.3, tk.end + 0.3) * (1 - rsGone)
+        if (hasOut <= 0.02) return
+        const cx = rx + 10 + idx * (chipW + 8)
+        const cy = ry + 26
+        pen.save()
+        pen.globalAlpha = hasOut
+        pen.fillStyle = '#fff'
+        pen.strokeStyle = rgba(tk.color, 0.8)
+        pen.lineWidth = 1
+        pen.beginPath()
+        pen.roundRect(cx, cy, chipW, 24, 4)
+        pen.fill()
+        pen.stroke()
+        text(pen, cx + chipW / 2, cy + 16, tk.out, 1, { size: 11, weight: 600, align: 'center', font: MONO, color: tk.color })
+        pen.restore()
+      })
+    }
+    pen.restore()
+
+    /* ---- 4. Amazon S3 결과 버킷 ---- */
+    paper(pen, ...s3, 8, 9)
+    icon(pen, 's3', s3[0] + 12, s3[1] + 11, 28)
+    text(pen, s3[0] + 48, s3[1] + 24, 'Amazon S3', 1, { size: 13, weight: 600 })
+    text(pen, s3[0] + 48, s3[1] + 40, '결과 버킷', 0.72, { size: 11 })
+    const pub = phase(time, PUBLISH[0], PUBLISH[1])
+    const pubLit = phase(time, PUBLISH[0] + 0.5, PUBLISH[1] - 0.3) * (1 - phase(time, PUBLISH[1], PUBLISH[1] + 0.8))
+    if (pub > 0.05) {
+      vcfCard(pen, vcfBox, pub, pubLit)
+      logCard(pen, manBox, phase(time, PUBLISH[0] + 0.7, PUBLISH[1]), pubLit)
+    } else {
+      pen.strokeStyle = rgba(INK, 0.22)
+      pen.lineWidth = 1
+      pen.setLineDash([4, 3])
+      pen.beginPath()
+      pen.roundRect(...vcfBox, 5)
+      pen.roundRect(...manBox, 5)
+      pen.stroke()
+      pen.setLineDash([])
+      text(pen, vcfBox[0] + vcfBox[2] / 2, vcfBox[1] + vcfBox[3] / 2 + 4, '최종 VCF 대기', 0.45, { size: 11, align: 'center' })
+      text(pen, manBox[0] + manBox[2] / 2, manBox[1] + manBox[3] / 2 + 4, '실행 로그 대기', 0.45, { size: 11, align: 'center' })
+    }
+
+    // 날아가는 결과 파일 (Task 3 -> S3)
+    if (time > PUBLISH[0] && time < PUBLISH[0] + 1.5) {
+      const e = phase(time, PUBLISH[0], PUBLISH[0] + 1.5)
+      const [sx, sy] = [tasks[2][0] + tasks[2][2] / 2, tasks[2][1] + tasks[2][3] / 2]
+      const [dx, dy] = [vcfBox[0] + vcfBox[2] / 2, vcfBox[1] + vcfBox[3] / 2]
+      const fx = mix(sx, dx, e)
+      const fy = mix(sy, dy, e)
+      glow(pen, fx - 44, fy - 14, 88, 28, 0.9)
+      paper(pen, fx - 44, fy - 14, 88, 28, 4, 6)
+      text(pen, fx, fy + 4, 'S01.vcf.gz', 1, { size: 11, weight: 600, align: 'center', font: MONO, color: PLUM })
+    }
+
+    /* ---- 5. task별 과금 계기 (하단) ---- */
+    const [mx, my, mw, mh] = meter
+    paper(pen, mx, my, mw, mh, 8, 8)
+    text(pen, mx + 12, my + 22, 'task별 계산 요금 누적', 1, { size: 12.5, weight: 600 })
+    const rightTxt = time >= CLEAN[1]
+      ? (narrow ? '유휴 서버 요금: 0' : '유휴 서버 요금: 0 (실행한 task만 과금)')
+      : curV > 0 ? `과금 중: ${curV} vCPU` : (narrow ? '활성 서버 없음 (0 vCPU)' : '할당된 계산 서버 없음 (0 vCPU)')
+    text(pen, mx + mw - 12, my + 22, rightTxt, 0.85, { size: narrow ? 11 : 11.5, weight: 600, align: 'right', color: curV > 0 ? TEAL : INK })
+
+    // 누적 막대
+    const bx = mx + 12
+    const by = my + 34
+    const bw = mw - 24
+    const bh = 24
+    pen.fillStyle = '#edf1f1'
+    pen.beginPath()
+    pen.roundRect(bx, by, bw, bh, 5)
+    pen.fill()
+    let cursor = bx
+    TASKS.forEach((tk) => {
+      const p = clamp((time - tk.start) / (tk.end - tk.start))
+      if (p <= 0) return
+      const segW = bw * tk.costW * p
+      pen.fillStyle = rgba(tk.color, 0.92)
+      pen.fillRect(cursor, by, segW, bh)
+      if (!narrow && segW > 64) {
+        text(pen, cursor + segW / 2, by + 16, `${tk.name} (${tk.vcpu} vCPU)`, 1, { size: 11, weight: 600, align: 'center', color: [255, 255, 255] })
+      }
+      cursor += segW
+    })
+    // 바깥 테두리
+    pen.strokeStyle = rgba(INK, 0.22)
+    pen.lineWidth = 0.8
+    pen.beginPath()
+    pen.roundRect(bx, by, bw, bh, 5)
+    pen.stroke()
+
+    // 하단 범례 (좁은 화면은 2줄로 겹침 방지)
+    if (narrow) {
+      const items = [
+        [BLUE, 'QC (4 vCPU)', bx, my + 76],
+        [GREEN, '정렬 (16 vCPU)', bx + 110, my + 76],
+        [PLUM, 'variant calling (8 vCPU)', bx, my + 95],
+      ]
+      items.forEach(([col, lab, lx, ly]) => {
+        pen.fillStyle = rgba(col, 1)
+        pen.fillRect(lx, ly - 9, 10, 10)
+        text(pen, lx + 14, ly, lab, 0.9, { size: 11 })
+      })
+    } else {
+      const items = [
+        [BLUE, 'QC: 4 vCPU'],
+        [GREEN, '정렬: 16 vCPU'],
+        [PLUM, 'variant calling: 8 vCPU'],
+      ]
+      let lx = bx
+      items.forEach(([col, lab]) => {
+        pen.fillStyle = rgba(col, 1)
+        pen.fillRect(lx, my + 71, 11, 11)
+        text(pen, lx + 16, my + 81, lab, 0.9, { size: 11.5 })
+        lx += 168
+      })
+      text(pen, mx + mw - 12, my + 81, '단위: vCPU × 실행 시간 (가상의 예)', 0.65, { size: 11, align: 'right' })
+    }
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 686] : [722, 458]),
+    setup,
+    paint,
+    caption(time) {
+      if (time < DELIVER[1]) return '시퀀싱 센터가 보낸 paired FASTQ(R1, R2)가 HealthOmics sequence store에 활성 read set으로 등록된다.'
+      if (time < TASKS[0].end) return 'Nextflow run이 시작되면 임시 run storage가 생기고 QC task에 필요한 4 vCPU만 할당된다.'
+      if (time < TASKS[1].end) return 'QC가 끝나면 4 vCPU를 바로 반납하고 정렬 task에만 16 vCPU를 할당해 BAM을 만든다.'
+      if (time < TASKS[2].end) return '정렬이 끝나면 16 vCPU를 반납하고 variant calling task에 8 vCPU를 할당해 VCF를 만든다.'
+      if (time < CLEAN[0]) return '모든 task가 끝나고 최종 VCF와 Nextflow 실행 로그가 S3 결과 버킷에 저장된다.'
+      return '임시 run storage가 자동으로 삭제되고 활성 vCPU는 0이 된다. 각 task가 실행된 시간만큼만 요금이 계산된다.'
+    },
+    alt: () =>
+      '시퀀싱 센터의 paired FASTQ가 HealthOmics sequence store에 활성 read set으로 등록된 뒤 Nextflow run이 시작된다. HealthOmics는 QC에 4 vCPU, 정렬에 16 vCPU, variant calling에 8 vCPU를 task마다 할당하고 끝나면 바로 반납한다. 완료 후 최종 VCF와 Nextflow 실행 로그가 S3에 저장되고 임시 run storage는 삭제된다.',
+  })
+})()
+</script>
+</body>
+</html>
