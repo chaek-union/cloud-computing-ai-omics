@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>변이 하나의 변환과 역추적</title>
+</head>
+<body>
+<noscript><img src="ch15-variant-trace.png" alt="변이 하나가 리드에서 VCF, 테이블, 보고서로 옮겨지고 식별자를 따라 되돌아가는 과정" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 15장. BRCA1 변이 하나의 변환과 역추적.
+ *
+ * 겹친 리드에서 43106487번 위치의 염기를 한 줄씩 세고, 센 결과가 VCF의 한 줄이 된다. 그 줄의
+ * 샘플마다 테이블에 행이 생기고, 질의가 같은 변이의 행을 세어 보고서의 문장이 된다. 이어서 보고서의
+ * snapshot ID와 행의 run ID로 그 run의 CRAM을 열어 리드를 확인하고, 입력에 적힌 read set ID로 처음 받은
+ * FASTQ를 찾는다.
+ * 참조 서열과 변이는 실제 값(GRCh38 chr17, BRCA1 p.Cys61Gly)이고 리드와 식별자는 가상의 예다.
+ */
+(() => {
+  const { clamp, mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const BASE = { A: [58, 142, 128], C: [92, 126, 178], G: [214, 150, 20], T: [214, 106, 84] }
+  const rgba = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`
+  const MONO = "ui-monospace, Menlo, Consolas, 'PyeojinGothic', 'Apple SD Gothic Neo', monospace"
+
+  /* ---- 데이터 ---- */
+
+  const REF = 'TAAAGGACACTGTGAAG' // chr17:43106479-43106495
+  const FOCUS = 8 // 43106487
+  const reads = (() => {
+    const random = seeded(11)
+    return [...'ACACAACACAACACAC'].map((base) => {
+      const a = Math.floor(random() * 7)
+      const b = FOCUS + 2 + Math.floor(random() * 7)
+      return { base, a, b: Math.min(REF.length - 1, b) }
+    })
+  })()
+  const count = (base, n) => reads.slice(0, n).filter((r) => r.base === base).length
+
+  const VCOL = [['#CHROM', 48], ['POS', 64], ['REF', 30], ['ALT', 30], ['P001', 48], ['P002', 48], ['P003', 48]]
+  const VROWS = [
+    ['chr17', '43097266', 'C', 'T', '0/0', '0/1', '0/0'],
+    ['chr17', '43106487', 'A', 'C', '0/1', '0/0', '0/1'],
+  ]
+  const TCOL = [['run_id', 52], ['sample_id', 70], ['pos', 62], ['ref', 26], ['alt', 28], ['hgvsp', 82]]
+  const TROWS = [
+    { v: ['run_071', 'P001', '43106487', 'A', 'C', 'p.Cys61Gly'], at: 10.1, from: [1, 4], hit: 1 },
+    { v: ['run_071', 'P002', '43097266', 'C', 'T', 'p.Val191Ile'], at: 9.3, from: [0, 5] },
+    { v: ['run_071', 'P003', '43106487', 'A', 'C', 'p.Cys61Gly'], at: 10.9, from: [1, 6], hit: 2 },
+    { v: ['run_075', 'P004', '43106487', 'A', 'G', 'p.Cys61Arg'], at: 12.7 },
+  ]
+
+  /* ---- 시각(초) ---- */
+
+  const SCAN = [1.2, 5.6]
+  const CALL = 6.1
+  const SNAP = 12.7
+  const SQL = 14.3
+  const JOIN = [15.1, 15.6] // annotations의 열이 결합되는 때
+  const LOOK = [16, 17.6]
+  const SUM = 17.8
+  const REPORT = 18.7
+  const BACK = [23.4, 25.2, 27] // 보고서에서 테이블, 테이블에서 run의 출력, run의 출력에서 CRAM
+  const SEEN = 28.4
+  const FIRST = 29.6 // 입력 FASTQ의 read set ID
+  const SIGN = 30.8
+  const END = 33
+
+  /* ---- 배치 ---- */
+
+  let P
+  function setup({ narrow }) {
+    const W = narrow ? 350 : 722
+    const cell = narrow ? 17.6 : 18
+    const rh = narrow ? 11.8 : 12.6
+    const w = 330
+    const left = narrow ? 14 : 12
+    const right = narrow ? 14 : 380
+    const reads = { x: left, y: 10, w, h: narrow ? 268 : 306 }
+    const vcf = { x: right, y: narrow ? reads.y + reads.h + 10 : 10, w, h: narrow ? 108 : 124, rh: narrow ? 17 : 20 }
+    const table = { x: right, y: vcf.y + vcf.h + (narrow ? 10 : 14), w, h: narrow ? 122 : 142, rh: narrow ? 17 : 20 }
+    const sql = { x: right, y: table.y + table.h + (narrow ? 10 : 14), w, h: narrow ? 80 : 118 }
+    const report = narrow ? { x: left, y: sql.y + sql.h + 10, w, h: 108 } : { x: left, y: 330, w, h: 110 }
+    const H = report.y + report.h + 14
+    P = { W, H, narrow, cell, rh, reads, vcf, table, sql, report }
+    P.grid = { x: reads.x + (w - cell * REF.length) / 2, y: reads.y + (narrow ? 38 : 58) }
+    P.vtop = vcf.y + (narrow ? 42 : 46) // 열 이름 줄의 위
+    P.ttop = table.y + 6
+    if (!narrow) sql.h = report.y + report.h - sql.y
+    // 식별자가 적힌 곳. 역추적할 때 노란색으로 칠하고 선으로 잇는다.
+    P.id = {
+      cram: narrow ? { x: reads.x + 12, y: reads.y + reads.h - 10, align: 'left' } : { x: reads.x + w - 12, y: reads.y + 19, align: 'right' },
+      fastq: narrow ? { x: reads.x + w - 12, y: reads.y + 18, align: 'right' } : { x: reads.x + 12, y: reads.y + reads.h - 9, align: 'left' },
+      input: { x: vcf.x + 12, y: vcf.y + (narrow ? 17 : 19), align: 'left' },
+      run: { x: vcf.x + 12, y: vcf.y + (narrow ? 34 : 38), align: 'left' },
+      row: { x: table.x + 8, y: P.ttop + table.rh * 1 + table.rh * 0.68, align: 'left' },
+      table: { x: table.x + 12, y: table.y + table.h - (narrow ? 11 : 13), align: 'left' },
+      report: narrow ? { x: report.x + 12, y: report.y + report.h - 13, align: 'left' } : { x: report.x + w - 12, y: report.y + report.h - 15, align: 'right' },
+    }
+  }
+
+  /* ---- 그리기 도구 ---- */
+
+  function sheet(pen, { x, y, w, h }) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.2)'
+    pen.shadowBlur = 12
+    pen.shadowOffsetY = 3
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, 3)
+    pen.fill()
+    pen.restore()
+  }
+  function text(pen, s, x, y, { font, align = 'left', color = rgba(INK), alpha = 1 } = {}) {
+    if (alpha <= 0) return
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.font = font
+    pen.textAlign = align
+    pen.fillStyle = color
+    pen.fillText(s, x, y)
+    pen.restore()
+  }
+  const mono = (size = 11.5, weight = 400) => `${weight} ${size}px ${MONO}`
+  const sans = (size = 12.5, weight = 400) => `${weight} ${size}px ${P.font}`
+  function wipe(pen, x, y, w, t, draw) {
+    if (t <= 0) return
+    pen.save()
+    if (t < 1) {
+      pen.beginPath()
+      pen.rect(x - 2, y - 40, (w + 4) * t, 80)
+      pen.clip()
+    }
+    draw()
+    pen.restore()
+  }
+  function mark(pen, x, y, w, h, alpha) {
+    if (alpha <= 0) return
+    pen.fillStyle = rgba(MARK, alpha)
+    pen.fillRect(x, y, w, h)
+  }
+  function tile(pen, base, x, y, w, h, alpha = 1) {
+    pen.save()
+    pen.globalAlpha *= alpha
+    pen.fillStyle = rgba(BASE[base])
+    pen.fillRect(x + 0.8, y + 0.8, w - 1.6, h - 1.6)
+    text(pen, base, x + w / 2, y + h / 2 + 4, { font: mono(11, 700), align: 'center', color: '#fff' })
+    pen.restore()
+  }
+  /** 식별자. lit이면 노란색을 칠한다. */
+  function ident(pen, key, before, id, lit, alpha = 1) {
+    const at = P.id[key]
+    const font = mono(11.5)
+    pen.font = font
+    const wb = pen.measureText(before).width
+    const wi = pen.measureText(id).width
+    const x = at.align === 'right' ? at.x - wb - wi : at.x
+    mark(pen, x + wb - 3, at.y - 11, wi + 6, 15, lit * alpha)
+    text(pen, before, x, at.y, { font, alpha, color: rgba(INK, 0.75) })
+    text(pen, id, x + wb, at.y, { font: mono(11.5, 600), alpha })
+  }
+  const colX = (cols, x0) => cols.reduce((xs, [, w]) => [...xs, xs.at(-1) + w], [x0])
+
+  /* ---- 네 문서 ---- */
+
+  function drawReads(pen, time) {
+    const { reads: s, grid: g, cell, rh, narrow } = P
+    sheet(pen, s)
+    const seen = clamp((time - SCAN[0]) / (SCAN[1] - SCAN[0])) * reads.length
+    const n = Math.floor(seen + 1e-6)
+    const back = phase(time, SEEN, SEEN + 0.6)
+    if (narrow) text(pen, 'P001의 정렬된 리드', s.x + 12, s.y + 18, { font: sans(12.5, 600) })
+    else text(pen, 'P001의 정렬된 리드', s.x + 12, s.y + 19, { font: sans(13, 600) })
+    const fx = g.x + FOCUS * cell
+    text(pen, '43106487', fx + cell / 2, g.y - 5, { font: mono(11), align: 'center' })
+    ;[...REF].forEach((b, i) => {
+      if (i === FOCUS) tile(pen, b, g.x + i * cell, g.y, cell, rh + 1.5)
+      else text(pen, b, g.x + (i + 0.5) * cell, g.y + rh - 1.8, { font: mono(11, 700), align: 'center' })
+    })
+    pen.fillStyle = rgba(INK, 0.55)
+    pen.fillRect(g.x, g.y + rh + 2.4, cell * REF.length, 1)
+    const y0 = g.y + rh + 5
+    reads.forEach((r, i) => {
+      const y = y0 + i * rh
+      pen.fillStyle = '#e8ecec'
+      pen.fillRect(g.x + r.a * cell, y + 0.8, (r.b - r.a + 1) * cell, rh - 1.6)
+      for (let c = r.a; c <= r.b; c++) {
+        if (c !== FOCUS) text(pen, REF[c], g.x + (c + 0.5) * cell, y + rh - 2.6, { font: mono(11), align: 'center', color: rgba(INK, 0.5) })
+      }
+      const now = time < SCAN[0] ? 0 : 1 - phase(time, SCAN[0] + ((i + 1) * (SCAN[1] - SCAN[0])) / reads.length, SCAN[0] + ((i + 1) * (SCAN[1] - SCAN[0])) / reads.length + 0.35)
+      if (seen >= i && time > SCAN[0]) mark(pen, fx - 5, y - 0.6, cell + 10, rh + 1.2, now)
+      if (r.base === 'C') mark(pen, fx - 5, y - 0.6, cell + 10, rh + 1.2, back)
+      tile(pen, r.base, fx, y, cell, rh)
+    })
+    // 센 수
+    const cy = narrow ? s.y + s.h - 10 : s.y + s.h - 9
+    const cx = s.x + s.w - 98
+    const shown = phase(time, SCAN[0], SCAN[0] + 0.3)
+    if (shown > 0) {
+      ;['A', 'C'].forEach((b, i) => {
+        tile(pen, b, cx + i * 48, cy - 11, 15, 14, shown)
+        text(pen, `${count(b, n)}`, cx + i * 48 + 20, cy, { font: mono(12.5, 600), alpha: shown })
+      })
+    }
+    ident(pen, 'cram', 'run_071/', 'P001.cram', phase(time, BACK[2] + 0.9, BACK[2] + 1.3))
+    ident(pen, 'fastq', '입력 FASTQ ', 'rs_1042', phase(time, FIRST, FIRST + 0.4))
+  }
+
+  function drawVcf(pen, time) {
+    const { vcf: s, vtop } = P
+    sheet(pen, s)
+    const made = phase(time, CALL - 0.5, CALL)
+    ident(pen, 'input', '출력 run_071/', 'P001.cram', phase(time, BACK[2], BACK[2] + 0.3), made)
+    ident(pen, 'run', '출력 ', 'run_071', phase(time, BACK[1] + 0.9, BACK[1] + 1.3), made)
+    pen.font = mono(11.5)
+    text(pen, '/variants.vcf', s.x + 12 + pen.measureText('출력 ').width + (pen.font = mono(11.5, 600), pen.measureText('run_071').width), P.id.run.y, { font: mono(11.5), color: rgba(INK, 0.75), alpha: made })
+    const xs = colX(VCOL, s.x + 7)
+    pen.fillStyle = '#e8ecec'
+    pen.fillRect(s.x + 5, vtop, s.w - 10, s.rh)
+    VCOL.forEach(([h, w], i) => text(pen, h, xs[i] + w / 2, vtop + s.rh * 0.7, { font: mono(11, 600), align: 'center' }))
+    VROWS.forEach((row, r) => {
+      const y = vtop + s.rh * (r + 1)
+      row.forEach((v, i) => {
+        const w = VCOL[i][1]
+        const at = r ? CALL + [0, 0.15, 0.9, 1.3, 1.9, 2.1, 2.3][i] : CALL - 0.3
+        const on = phase(time, at, at + 0.3)
+        const lit = r ? on * (1 - phase(time, at + 1, at + 1.8)) : 0
+        mark(pen, xs[i] + 1, y + 1.5, w - 2, s.rh - 3, lit)
+        // 테이블로 옮길 때 읽는 칸
+        const used = TROWS.find((t) => t.from && t.from[0] === r && t.from[1] === i)
+        if (used) mark(pen, xs[i] + 1, y + 1.5, w - 2, s.rh - 3, phase(time, used.at - 0.3, used.at) * (1 - phase(time, used.at + 0.7, used.at + 1.2)))
+        text(pen, v, xs[i] + w / 2, y + s.rh * 0.7, { font: mono(11.5), align: 'center', alpha: on })
+      })
+    })
+  }
+
+  /** 리드에서 REF와 ALT 칸으로 가는 염기 */
+  function drawCall(pen, time) {
+    const xs = colX(VCOL, P.vcf.x + 7)
+    const y1 = P.vtop + P.vcf.rh * 2 + P.vcf.rh / 2 - 7
+    ;['A', 'C'].forEach((b, k) => {
+      const t0 = CALL + 0.1 + 0.4 * k
+      const t = phase(time, t0, t0 + 0.9)
+      if (time < t0 || t >= 1) return
+      const x0 = P.reads.x + P.reads.w - 98 + 48 * k
+      const y0 = P.reads.y + P.reads.h - 20
+      tile(pen, b, mix(x0, xs[2 + k] + 7, t), mix(y0, y1, t) - 18 * Math.sin(Math.PI * t), 15, 14)
+    })
+  }
+
+  function drawTable(pen, time) {
+    const { table: s, ttop } = P
+    sheet(pen, s)
+    const xs = colX(TCOL, s.x + 5)
+    const joined = phase(time, ...JOIN)
+    TROWS.forEach((row, r) => {
+      const y = ttop + s.rh * (r + 1)
+      pen.fillStyle = rgba(INK, 0.14)
+      pen.fillRect(s.x + 5, y + s.rh - 0.5, s.w - 10, 0.7)
+      const t = phase(time, row.at, row.at + 0.7)
+      if (t <= 0) return
+      const y0 = row.from ? P.vtop + P.vcf.rh * (row.from[0] + 1) : y
+      const dy = (y0 - y) * (1 - t)
+      const dx = row.from ? 0 : 0
+      const fresh = 1 - phase(time, row.at + 0.8, row.at + 1.5)
+      pen.save()
+      pen.globalAlpha = row.from ? Math.min(1, t * 3) : t
+      if (t < 1) {
+        pen.fillStyle = '#fff'
+        pen.fillRect(s.x + 5 + dx, y + dy + 1, s.w - 10, s.rh - 2)
+      }
+      mark(pen, s.x + 5 + dx, y + dy + 1, s.w - 10, s.rh - 2, 0.85 * fresh)
+      // 질의가 위에서 아래로 hgvsp 열을 읽고, 맞는 행을 고른다.
+      const scan = LOOK[0] + ((LOOK[1] - LOOK[0]) * r) / TROWS.length
+      if (time > scan) {
+        const out = 1 - phase(time, scan + 0.4, scan + 0.8)
+        mark(pen, xs[5], y + 1, TCOL[5][1] - 2, s.rh - 2, 0.9 * out)
+        if (row.hit) mark(pen, s.x + 5, y + 1, s.w - 10, s.rh - 2, 0.9 * phase(time, scan + 0.2, scan + 0.5) * (1 - phase(time, BACK[0], BACK[0] + 0.5)))
+      }
+      if (r === 0) mark(pen, xs[0], y + 1, TCOL[0][1] - 2, s.rh - 2, phase(time, BACK[1], BACK[1] + 0.3))
+      row.v.forEach((v, i) => text(pen, v, xs[i] + 4 + dx, y + dy + s.rh * 0.68, { font: mono(11, i === 0 && r === 0 && time > BACK[1] ? 600 : 400), alpha: i === 5 ? joined : 1 }))
+      pen.restore()
+    })
+    pen.fillStyle = rgba(TEAL)
+    pen.fillRect(xs[0], ttop, xs[5] - xs[0], s.rh)
+    pen.fillStyle = rgba([92, 126, 178], joined)
+    pen.fillRect(xs[5] + 1, ttop, TCOL[5][1] - 1, s.rh)
+    TCOL.forEach(([h], i) => text(pen, h, xs[i] + 4, ttop + s.rh * 0.68, { font: mono(11, 600), color: '#fff', alpha: i === 5 ? joined : 1 }))
+    const first = phase(time, 11.6, 11.9)
+    const second = phase(time, SNAP, SNAP + 0.4)
+    const lit = Math.max(second * (1 - phase(time, SNAP + 0.8, SNAP + 1.5)), phase(time, BACK[0] + 0.9, BACK[0] + 1.3))
+    if (second < 0.5) ident(pen, 'table', '', 'snapshot 1', 0, first)
+    else ident(pen, 'table', '', 'snapshot 2', lit)
+    const name = { font: sans(12.5, 600), align: 'right' }
+    text(pen, 'variants 테이블', s.x + s.w - 12, P.id.table.y, { ...name, alpha: 1 - joined })
+    text(pen, 'variants와 annotations', s.x + s.w - 12, P.id.table.y, { ...name, alpha: joined })
+  }
+
+  function drawSql(pen, time) {
+    const { sql: s, narrow } = P
+    const on = phase(time, SQL - 0.4, SQL)
+    if (on <= 0) return
+    pen.save()
+    pen.globalAlpha = on
+    sheet(pen, s)
+    const lines = narrow
+      ? ['SELECT COUNT(DISTINCT sample_id)', 'FROM variants JOIN annotations …', "WHERE gene = 'BRCA1'", "  AND hgvsp = 'p.Cys61Gly'"]
+      : ['SELECT COUNT(DISTINCT sample_id)', 'FROM variants JOIN annotations', 'USING (chrom, pos, ref, alt)', "WHERE gene = 'BRCA1'", "  AND hgvsp = 'p.Cys61Gly'"]
+    const lh = narrow ? 17 : 19
+    const y0 = narrow ? s.y + 20 : s.y + 26
+    lines.forEach((l, i) => wipe(pen, s.x + 12, y0 + i * lh, 246, clamp((time - SQL - 0.35 * i) / 0.4), () => text(pen, l, s.x + 12, y0 + i * lh, { font: mono(11.5) })))
+    const got = phase(time, SUM, SUM + 0.3)
+    const cx = s.x + s.w - 32
+    const cy = narrow ? s.y + 48 : s.y + s.h - 22
+    mark(pen, cx - 18, cy - 19, 36, 26, got * (1 - phase(time, REPORT + 2.6, REPORT + 3.2)))
+    text(pen, '2', cx, cy, { font: mono(19, 600), align: 'center', alpha: got })
+    pen.restore()
+  }
+
+  function drawReport(pen, time) {
+    const { report: s, narrow } = P
+    const on = phase(time, REPORT - 0.5, REPORT)
+    if (on <= 0) return
+    pen.save()
+    pen.globalAlpha = on
+    sheet(pen, s)
+    text(pen, 'P001 변이 보고서', s.x + 12, s.y + 20, { font: sans(13, 600) })
+    const rows = [['BRCA1 p.Cys61Gly', REPORT + 0.2], ['ClinVar Pathogenic, 코호트에서 2명', REPORT + 1.4]]
+    rows.forEach(([line, at], i) => {
+      const y = s.y + 43 + i * 20
+      pen.font = sans(13.5)
+      const w = pen.measureText(line).width
+      const t = clamp((time - at) / 0.8)
+      mark(pen, s.x + 9, y - 13, (w + 6) * t, 18, 0.7 * (1 - phase(time, at + 1.4, at + 2.2)))
+      wipe(pen, s.x + 12, y, w, t, () => text(pen, line, s.x + 12, y, { font: sans(13.5) }))
+    })
+    const id = phase(time, REPORT + 2.8, REPORT + 3.2)
+    if (id > 0) ident(pen, 'report', '', 'snapshot 2', Math.max(1 - phase(time, REPORT + 3.8, REPORT + 4.4), phase(time, BACK[0], BACK[0] + 0.3)), id)
+    // 검토한 사람의 서명
+    const t = clamp((time - SIGN) / 1.2)
+    const x = narrow ? s.x + s.w - 128 : s.x + 12
+    const y = P.id.report.y
+    text(pen, '검토', x, y, { font: sans(12.5), alpha: id })
+    pen.fillStyle = rgba(INK, 0.4 * id)
+    pen.fillRect(x + 30, y + 3, 84, 0.8)
+    if (t > 0) {
+      pen.strokeStyle = rgba(INK)
+      pen.lineWidth = 1.5
+      pen.lineJoin = pen.lineCap = 'round'
+      pen.beginPath()
+      for (let k = 0; k <= 60 * t; k++) {
+        const u = k / 60
+        const px = x + 36 + 70 * u + 5 * Math.sin(u * 27)
+        const py = y - 5 - 7 * Math.sin(u * 19 + 0.6) * (1 - 0.55 * u)
+        k ? pen.lineTo(px, py) : pen.moveTo(px, py)
+      }
+      pen.stroke()
+    }
+    pen.restore()
+  }
+
+  /** 식별자를 따라 되돌아가는 선. 문서 사이의 빈 곳으로 지난다. */
+  function drawTrail(pen, time) {
+    const { id, narrow, reads: r, vcf: v, table: t, report: p } = P
+    const lane = narrow ? 6 : 361
+    const edge = narrow ? 14 : 380
+    const out = narrow ? 14 : p.x + p.w
+    const paths = [
+      [[out, id.report.y - 4], [lane, id.report.y - 4], [lane, id.table.y - 4], [edge, id.table.y - 4]],
+      [[edge, id.row.y - 4], [lane, id.row.y - 4], [lane, id.run.y - 4], [edge, id.run.y - 4]],
+      [[edge, id.input.y - 4], [lane, id.input.y - 4], [lane, id.cram.y - 4], [narrow ? 14 : r.x + r.w, id.cram.y - 4]],
+    ]
+    paths.forEach((pts, k) => {
+      const go = phase(time, BACK[k] + 0.2, BACK[k] + 1.1)
+      if (go <= 0) return
+      const seg = pts.slice(1).map((q, i) => Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1]))
+      let rest = go * seg.reduce((a, b) => a + b, 0)
+      pen.strokeStyle = pen.fillStyle = rgba(TEAL)
+      pen.lineWidth = 1.8
+      pen.lineJoin = 'round'
+      pen.beginPath()
+      pen.moveTo(...pts[0])
+      let head = pts[0]
+      let dir = 0
+      seg.forEach((d, i) => {
+        if (rest <= 0 || d < 0.01) return
+        const u = Math.min(1, rest / d)
+        head = [mix(pts[i][0], pts[i + 1][0], u), mix(pts[i][1], pts[i + 1][1], u)]
+        dir = Math.atan2(pts[i + 1][1] - pts[i][1], pts[i + 1][0] - pts[i][0])
+        pen.lineTo(...head)
+        rest -= d
+      })
+      pen.stroke()
+      pen.save()
+      pen.translate(...head)
+      pen.rotate(dir)
+      pen.beginPath()
+      pen.moveTo(3, 0)
+      pen.lineTo(-5, -4)
+      pen.lineTo(-5, 4)
+      pen.fill()
+      pen.restore()
+    })
+  }
+
+  const CAPTIONS = [
+    [0, 'P001의 리드를 참조 서열에 정렬하면 43106487번 위치에 16개가 겹친다. 그 위치의 염기를 한 줄씩 센다.'],
+    [CALL - 0.2, '참조 염기 A가 9개, C가 7개이므로 이형접합(0/1)으로 정한다. 리드 16개가 VCF의 한 줄로 줄어든다.'],
+    [9.1, '변이를 가진 샘플마다 테이블에 행이 하나씩 생긴다. 행에는 어느 run에서 나왔는지도 적는다.'],
+    [12.5, '다음 run의 P004를 더하면 새 snapshot이 생긴다. 위치가 같아도 ALT가 다르면 다른 변이다.'],
+    [SQL - 0.4, 'SQL로 annotation을 결합하고 p.Cys61Gly를 가진 샘플을 센다. P001과 P003, 두 명이다.'],
+    [REPORT - 0.5, '질의 결과와 ClinVar의 분류를 보고서에 옮기고, 질의한 테이블의 snapshot ID를 함께 적는다.'],
+    [BACK[0] - 0.2, '검토하는 사람은 거꾸로 따라간다. 보고서의 snapshot ID로 그때의 테이블을 다시 연다.'],
+    [BACK[1] - 0.1, '행의 run ID로 그 run이 만든 VCF와 CRAM을 찾는다.'],
+    [SEEN - 0.1, 'CRAM에서 C를 가진 리드를 확인하고, run의 입력에 적힌 read set ID로 FASTQ까지 찾은 뒤 서명한다.'],
+  ]
+
+  conceptAnimation({
+    seconds: END,
+    size: (view) => {
+      setup(view)
+      return [P.W, P.H]
+    },
+    setup: (view) => {
+      setup(view)
+      P.font = view.font
+    },
+    paint(pen, time) {
+      pen.fillStyle = '#e9eeee'
+      pen.fillRect(0, 0, P.W, P.H)
+      drawReads(pen, time)
+      drawVcf(pen, time)
+      drawSql(pen, time)
+      drawTable(pen, time)
+      drawReport(pen, time)
+      drawCall(pen, time)
+      drawTrail(pen, time)
+    },
+    caption: (time) => CAPTIONS.findLast(([at]) => time >= at)[1],
+    alt: () => 'BRCA1 변이 하나가 겹친 리드에서 VCF 한 줄, 변이 테이블의 행, 보고서의 문장으로 옮겨지고, snapshot ID와 run ID를 따라 CRAM의 리드와 처음 받은 FASTQ까지 되돌아가는 과정',
+  })
+})()
+</script>
+</body>
+</html>
