@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference block의 생성과 조회</title>
+</head>
+<body>
+<noscript><img src="ch08-reference-block.png" alt="위치별 참조 기록이 reference block으로 묶이고 다른 샘플의 변이 위치를 block에서 찾는 과정" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 8장. Reference block이 만들어지고 조회되는 과정.
+ *
+ * S1과 S3의 block과 변이는 그림 8-2와 같은 가상의 예이고, Hail combiner가 만든 VDS의 값과 같다.
+ * 위치마다 적은 0/0 기록이 GQ가 같은 이웃끼리 한 block으로 묶이고 변이는 variant_data로 나뉜다.
+ * S3의 변이가 있는 9번 위치에서 S1의 유전형을 알려면 앞쪽으로 거슬러 가며 그 위치를 덮는 block을 찾는다.
+ */
+(() => {
+  const { clamp, mix, phase, flash } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const BASE = { A: [58, 142, 128], C: [92, 126, 178], G: [214, 150, 20], T: [214, 106, 84] }
+  const MONO = "ui-monospace, Menlo, Consolas, 'PyeojinGothic', 'Apple SD Gothic Neo', monospace"
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+
+  const REF = 'GACTTGCAGTAC'
+  const N = REF.length
+  const S1 = { blocks: [{ from: 1, end: 3, gq: 60 }, { from: 5, end: 12, gq: 60 }], variant: { at: 4, gt: '0/1' } }
+  const S3 = { blocks: [{ from: 1, end: 8, gq: 60 }, { from: 10, end: 12, gq: 60 }], variant: { at: 9, gt: '0/1' } }
+  const ASK = S3.variant.at
+  const HIT = S1.blocks.find((b) => b.from <= ASK && ASK <= b.end)
+  // S1의 리드 일부. alt는 4번 위치에서 C를 읽은 리드다.
+  const READS = [[1, 12, 0], [1, 12, 1], [1, 9, 1], [2, 12, 0], [1, 12, 1], [1, 12, 0]]
+
+  // 시각(초)
+  const READ = [0.6, 6]
+  const MERGE = 7
+  const SPLIT = 11
+  const OTHER = 15.2
+  const LOOK = 19.2
+  const STEP = 1
+  const FOUND = LOOK + STEP * (ASK - HIT.from) + 0.8
+  const FILL = FOUND + 1.8
+  const END = 31
+  const readAt = (p) => mix(READ[0], READ[1], (p - 1) / N)
+
+  let P
+  function setup({ narrow, font }) {
+    P = narrow
+      ? { narrow, font, W: 350, x: 25, cw: 26.8, pos: 15, ref: 22, reads: 46, rowH: 14, lane: 162, h: 34, gap: 8, vlane: 272, vh: 24, dense: 362, H: 410 }
+      : { narrow, font, W: 722, x: 82, cw: 52, pos: 18, ref: 26, reads: 52, rowH: 15, lane: 170, h: 34, gap: 8, vlane: 280, vh: 26, dense: 370, H: 420 }
+  }
+  const X = (p) => P.x + (p - 1) * P.cw
+  const laneY = (s) => P.lane + s * (P.h + P.gap)
+  const varY = (s) => P.vlane + s * (P.vh + 6)
+
+  function text(pen, x, y, str, alpha, { size = 12, weight = 400, align = 'left', color = INK, mono = false } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${mono ? MONO : P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+  function box(pen, x, y, w, h, { fill = [255, 255, 255], alpha = 1, stroke = INK, line = 0.28, r = 3 } = {}) {
+    if (alpha <= 0 || w <= 0) return
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fillStyle = rgba(fill, alpha)
+    pen.fill()
+    pen.strokeStyle = rgba(stroke, line * alpha)
+    pen.lineWidth = 0.9
+    pen.stroke()
+  }
+  function tile(pen, cx, cy, base, w, h, size, alpha = 1) {
+    pen.beginPath()
+    pen.roundRect(cx - w / 2, cy - h / 2, w, h, 2)
+    pen.fillStyle = rgba(BASE[base], alpha)
+    pen.fill()
+    text(pen, cx, cy + size * 0.36, base, alpha, { size, weight: 700, align: 'center', color: [255, 255, 255] })
+  }
+  const PALE = [214, 231, 229]
+
+  function block(pen, b, y, alpha, lit) {
+    const x = X(b.from) + 2
+    const w = (b.end - b.from + 1) * P.cw - 4
+    box(pen, x, y, w, P.h, { fill: PALE, alpha, stroke: TEAL, line: 0.8, r: 5 })
+    if (lit > 0) box(pen, x, y, w, P.h, { fill: MARK, alpha: 0.75 * lit, stroke: TEAL, line: 0.8, r: 5 })
+    const size = 11.5
+    const long = w > 100
+    const str = [`END ${b.end}`, `GQ ${b.gq}`]
+    if (long) text(pen, x + w / 2, y + P.h / 2 + 4, str.join(', '), alpha, { size, weight: 600, align: 'center' })
+    else str.forEach((t, i) => text(pen, x + w / 2, y + 14 + i * 14, t, alpha, { size, weight: 600, align: 'center' }))
+  }
+
+  function paint(pen, time) {
+    const { narrow, W, H, x, cw, pos, ref, reads, rowH, h, vh } = P
+    pen.globalAlpha = 1
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+    const lab = narrow ? 4 : 14
+    const other = phase(time, OTHER, OTHER + 0.8)
+    const split = phase(time, SPLIT, SPLIT + 1.2)
+    const merge = phase(time, MERGE, MERGE + 1.6)
+    const right = X(N + 1)
+
+    // 묻는 위치의 세로 띠
+    const ask = phase(time, OTHER + 1.6, OTHER + 2.3)
+    if (ask > 0) {
+      pen.fillStyle = rgba(MARK, 0.3 * ask)
+      pen.fillRect(X(ASK), pos - 12, cw, P.dense - pos + 6)
+    }
+
+    // 위치와 참조 서열
+    if (!narrow) {
+      text(pen, lab, pos, '위치', 1, { size: 12 })
+      text(pen, lab, ref + 13, '참조 서열', 1, { size: 12 })
+      text(pen, lab, reads + 3 * rowH, 'S1 리드', 1, { size: 12, weight: 600 })
+      text(pen, lab, reads + 3 * rowH + 15, '(일부)', 1, { size: 11.5 })
+    }
+    for (let p = 1; p <= N; p++) {
+      text(pen, X(p) + cw / 2, pos, String(p), 1, { size: 11.5, align: 'center' })
+      tile(pen, X(p) + cw / 2, ref + 9, REF[p - 1], narrow ? 18 : 22, 17, 12)
+    }
+    // 읽는 위치
+    const now = time < READ[1] + 0.3 ? N * clamp((time - READ[0]) / (READ[1] - READ[0])) : -1
+    if (now > 0 && now < N) {
+      pen.fillStyle = rgba(MARK, 0.8)
+      pen.fillRect(X(Math.floor(now) + 1) + 1, reads - 4, cw - 2, rowH * READS.length + 6)
+    }
+    READS.forEach(([a, b, alt], i) => {
+      const y = reads + i * rowH
+      box(pen, X(a) + 1, y, (b - a + 1) * cw - 2, rowH - 3, { alpha: 0.88, line: 0.4 })
+      for (let p = a; p <= b; p++) {
+        const letter = p === S1.variant.at && alt ? 'C' : REF[p - 1]
+        if (p === S1.variant.at) tile(pen, X(p) + cw / 2, y + rowH / 2 - 1.5, letter, 15, rowH - 3, 11)
+        else text(pen, X(p) + cw / 2, y + rowH / 2 + 2.6, letter, 0.62, { size: 11, align: 'center', mono: true })
+      }
+    })
+
+    // 저장 위치의 이름
+    const names = phase(time, SPLIT - 0.2, SPLIT + 0.6)
+    const before = 1 - phase(time, SPLIT - 0.8, SPLIT - 0.2)
+    text(pen, x + 2, P.lane - 6, 'S1의 위치별 기록', before * phase(time, 0.4, 1), { size: 12, weight: 600 })
+    text(pen, x + 2, P.lane - 6, 'reference_data', names, { size: 12, weight: 600 })
+    text(pen, x + 2, P.vlane - 6, 'variant_data', names, { size: 12, weight: 600 })
+    const sx = narrow ? lab : x - 26
+    text(pen, sx, laneY(0) + h / 2 + 4, 'S1', 1, { size: 12, weight: 600 })
+    text(pen, sx, varY(0) + vh / 2 + 4, 'S1', names, { size: 12, weight: 600 })
+    text(pen, sx, laneY(1) + h / 2 + 4, 'S3', other, { size: 12, weight: 600 })
+    text(pen, sx, varY(1) + vh / 2 + 4, 'S3', other, { size: 12, weight: 600 })
+    if (names > 0) {
+      pen.fillStyle = rgba(INK, 0.05 * names)
+      pen.fillRect(x, laneY(0) - 1, right - x, 2 * h + P.gap + 2)
+      pen.fillRect(x, varY(0) - 1, right - x, 2 * vh + 8)
+    }
+
+    // S1: 위치마다 적은 기록이 block이 된다
+    for (const b of S1.blocks) {
+      const solid = clamp((merge - 0.55) / 0.45)
+      const pad = mix(2, 0, clamp(merge / 0.5))
+      if (solid < 1)
+        for (let p = b.from; p <= b.end; p++) {
+          const a = phase(time, readAt(p), readAt(p) + 0.35)
+          box(pen, X(p) + pad, laneY(0), cw - 2 * pad, h, { alpha: a, fill: [255, 255, 255].map((v, i) => mix(v, PALE[i], merge)), line: 0.5 * (1 - merge) + 0.05, r: mix(3, 0, merge) })
+          const t = a * (1 - clamp(merge / 0.55))
+          text(pen, X(p) + cw / 2, laneY(0) + 14, '0/0', t, { size: 11.5, align: 'center', mono: true })
+          text(pen, X(p) + cw / 2, laneY(0) + 28, narrow ? '60' : 'GQ 60', t, { size: 11, align: 'center' })
+        }
+      if (solid > 0) block(pen, b, laneY(0), solid, b === HIT ? phase(time, FOUND - 0.3, FOUND + 0.2) : 0)
+    }
+    // S1의 변이는 variant_data로 옮긴다
+    const va = phase(time, readAt(4), readAt(4) + 0.35)
+    const vy = mix(laneY(0), varY(0), split)
+    const vhh = mix(h, vh, split)
+    const vcol = [250, 226, 217]
+    box(pen, X(4) + 2, vy, cw - 4, vhh, { alpha: va, fill: vcol, stroke: BASE.T, line: 0.8 })
+    text(pen, X(4) + cw / 2, mix(laneY(0) + 14, varY(0) + vh / 2 + 4, split), '0/1', va, { size: 11.5, weight: 700, align: 'center', mono: true })
+    text(pen, X(4) + cw / 2, laneY(0) + 28, narrow ? '99' : 'GQ 99', va * (1 - clamp(split * 4)), { size: 11, align: 'center' })
+
+    // S3
+    if (other > 0) {
+      for (const b of S3.blocks) block(pen, b, laneY(1), other, 0)
+      box(pen, X(ASK) + 2, varY(1), cw - 4, vh, { alpha: other, fill: vcol, stroke: BASE.T, line: 0.8 })
+      text(pen, X(ASK) + cw / 2, varY(1) + vh / 2 + 4, '0/1', other, { size: 11.5, weight: 700, align: 'center', mono: true })
+    }
+
+    // 9번에서 앞쪽으로 거슬러 block의 시작을 찾는다
+    if (time > LOOK - 0.4) {
+      const k = clamp((time - LOOK) / STEP / (ASK - HIT.from)) * (ASK - HIT.from)
+      const at = ASK - (Math.floor(k) + phase(k % 1, 0.45, 1))
+      const a = phase(time, LOOK - 0.4, LOOK)
+      const y = laneY(0) - 5
+      pen.strokeStyle = rgba(INK, a)
+      pen.lineWidth = 1.6
+      pen.beginPath()
+      pen.moveTo(X(ASK) + cw / 2, y)
+      pen.lineTo(X(at) + 8, y)
+      pen.stroke()
+      pen.fillStyle = rgba(INK, a)
+      pen.beginPath()
+      pen.moveTo(X(at) + 3, y)
+      pen.lineTo(X(at) + 11, y - 4.5)
+      pen.lineTo(X(at) + 11, y + 4.5)
+      pen.fill()
+    }
+
+    // dense 행
+    const da = phase(time, OTHER + 2, OTHER + 2.7)
+    const dw = narrow ? 46 : 60
+    const dx = X(ASK) + cw / 2 - dw
+    const dy = P.dense
+    text(pen, dx - 8, dy + 24, '9번 위치의 유전형', da, { size: 12, weight: 600, align: 'right' })
+    ;['S1', 'S3'].forEach((s, i) => {
+      box(pen, dx + i * dw, dy, dw, 38, { alpha: da, r: 0, line: 0.5 })
+      text(pen, dx + (i + 0.5) * dw, dy + 14, s, da, { size: 11.5, align: 'center' })
+      const g = i ? da : phase(time, FILL, FILL + 0.5)
+      const f = i ? 0 : flash(time, FILL, 2.5)
+      if (f > 0.02) box(pen, dx + 3, dy + 18, dw - 6, 17, { fill: MARK, alpha: 0.8 * f, line: 0, r: 2 })
+      text(pen, dx + (i + 0.5) * dw, dy + 31, i ? '0/1' : '0/0', g, { size: 12.5, weight: 700, align: 'center', mono: true })
+    })
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: () => [innerWidth < 560 ? 350 : 722, innerWidth < 560 ? 410 : 420],
+    setup,
+    paint,
+    caption(time) {
+      if (time < MERGE - 0.4) return 'S1의 리드를 위치마다 확인해 유전형과 GQ를 적는다. 4번 위치에서는 T와 C가 함께 나와 0/1이다.'
+      if (time < SPLIT - 0.2) return 'GQ가 같은 이웃한 0/0 기록은 시작 위치와 END를 적은 reference block 하나로 묶인다.'
+      if (time < OTHER) return 'Block은 reference_data에, 4번 위치의 변이는 variant_data에 저장된다. 열두 위치의 정보를 기록 세 개로 저장했다.'
+      if (time < LOOK - 0.4) return 'S3에는 9번 위치에 변이가 있다. 이 위치를 dense 행으로 바꾸려면 S1의 유전형도 필요하다.'
+      if (time < FOUND - 0.3) return 'S1에는 9번에서 시작하는 block이 없으므로 앞쪽 위치로 거슬러 가며 block의 시작을 찾는다.'
+      return '5번에서 시작한 block의 END가 12이므로 9번 위치도 이 block에 들어 있다. S1의 유전형을 0/0으로 채운다.'
+    },
+    alt: () => 'S1의 열두 위치 기록이 reference block 두 개와 변이 하나로 저장되고, S3의 변이가 있는 9번 위치의 S1 유전형을 5번에서 시작한 block에서 찾아 0/0으로 채우는 과정',
+  })
+})()
+</script>
+</body>
+</html>
