@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chunk의 모양과 조회 방향에 따른 읽기 횟수</title>
+</head>
+<body>
+<noscript><img src="ch13-chunk-reads.png" alt="세포 24개와 유전자 24개의 행렬을 chunk 36개로 나누고 9개씩 shard 객체 4개로 묶은 S3 버킷에서, 유전자 하나를 볼 때 읽는 chunk 6개" style="width:100%"></noscript>
+<script src="player.js"></script>
+<script>
+/*
+ * 13장 Zarr의 chunk와 sharding.
+ *
+ * 같은 24 x 24 행렬을 chunk 모양만 바꾸어 저장한다. 유전자(열)나 세포(행) 하나를 고르면 그 값이 든 chunk가
+ * S3 버킷에서 메모리의 행렬로 옮겨 온다. 마지막에는 4 x 4 chunk 36개를 9개씩 shard 객체로 묶는다.
+ * 읽는 chunk는 고른 행이나 열과 chunk 격자가 겹치는지 계산해 정한다. 행렬의 값은 지어낸 예다.
+ */
+(() => {
+  const { mix, phase, seeded } = motion
+  const INK = [38, 56, 58]
+  const TEAL = [45, 106, 106]
+  const MARK = [255, 205, 72]
+  const DEEP = [214, 150, 20]
+  const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
+  const N = 24
+  const B = 4 // 작은 조각의 한 변. 행렬은 6 x 6 조각이다
+  const K = N / B
+
+  const random = seeded(13)
+  const rate = Array.from({ length: N }, () => 0.25 + 0.6 * random())
+  const value = Array.from({ length: N }, () => Array.from({ length: N }, (_, g) => (random() < rate[g] ? 0.25 + 0.75 * random() : 0)))
+
+  // chunk의 크기는 조각 단위 [행, 열]
+  const ROW = [1, K]
+  const COLUMN = [K, 1]
+  const SQUARE = [1, 1]
+  const GENE = 9
+  const CELL = 14
+  const ACTS = [
+    { from: 0, chunk: ROW, gene: GENE, ask: 1.4, read: 2.8, step: 0.42 },
+    { from: 7.6, chunk: COLUMN, gene: GENE, ask: 9.2, read: 10.2, step: 0.42 },
+    { from: 13.4, chunk: COLUMN, cell: CELL, ask: 14.2, read: 15.2, step: 0.42 },
+    { from: 20, chunk: SQUARE, gene: GENE, ask: 21.6, read: 22.5, step: 0.2 },
+    { from: 26.4, chunk: SQUARE, shard: 3, gene: GENE, ask: 28.4, read: 30, step: 0.2 },
+  ]
+  const FLY = 1
+  const END = 34
+  for (const act of ACTS) {
+    const [h, w] = act.chunk
+    act.objects = []
+    for (let r = 0; r < K; r += h) for (let c = 0; c < K; c += w) act.objects.push({ r, c, h, w })
+    act.hits = act.objects.filter((o) => (act.gene != null ? act.gene >= o.c * B && act.gene < (o.c + o.w) * B : act.cell >= o.r * B && act.cell < (o.r + o.h) * B))
+  }
+  const LABEL = ['세포 4 x 유전자 24', '세포 24 x 유전자 4', '세포 24 x 유전자 4', '세포 4 x 유전자 4', '세포 4 x 유전자 4']
+  const SAY = [
+    [0, '세포 24개와 유전자 24개의 행렬을 세포 4개씩 잘라 chunk 6개로 S3에 저장했다.'],
+    [1.4, '유전자 하나의 값은 모든 chunk에 나뉘어 있어 6개를 모두 읽는다.'],
+    [7.6, '같은 행렬을 유전자 4개씩 잘라 다시 저장하면, 이 유전자의 값은 chunk 1개에 모인다.'],
+    [13.4, '같은 chunk에서 세포 하나를 보려면 이번에는 6개를 모두 읽는다.'],
+    [20, '세포와 유전자를 모두 4개씩 나누면 어느 쪽을 조회해도 36개 가운데 6개만 읽는다. S3의 객체는 36개로 늘어난다.'],
+    [26.4, 'Sharding은 chunk 9개를 객체 하나에 묶는다. 객체는 4개로 줄고 chunk의 크기는 그대로다.'],
+    [28.4, 'Shard의 끝에 있는 색인에서 위치를 찾은 뒤 필요한 chunk 6개만 읽는다.'],
+  ]
+
+  let P
+  function setup(view) {
+    P = view.narrow
+      ? { W: 350, H: 640, s: 9.6, x: 78, y: 66, m: 6.6, bx: 175, by: 481, panel: [10, 366, 330, 264], count: [78, 324] }
+      : { W: 722, H: 424, s: 12.6, x: 58, y: 74, m: 8.4, bx: 550, by: 220, panel: [396, 46, 308, 360], count: [58, 402] }
+    P.font = view.font
+  }
+
+  const actAt = (time) => ACTS.reduce((k, a, i) => (time >= a.from ? i : k), 0)
+
+  /** 버킷 안 조각의 위치. chunk 경계와 shard 경계만큼 사이를 띄운다. */
+  function gaps(act, axis) {
+    const size = act.chunk[axis]
+    return Array.from({ length: K }, (_, i) => {
+      let g = 0
+      for (let k = 1; k <= i; k++) if (k % size === 0) g += act.shard ? (k % act.shard === 0 ? (axis ? 24 : 34) : 2.5) : 9
+      return g
+    })
+  }
+  for (const act of ACTS) act.gap = [gaps(act, 0), gaps(act, 1)]
+  function slot(time, r, c) {
+    const k = actAt(time)
+    const now = ACTS[k]
+    const old = ACTS[Math.max(0, k - 1)]
+    const u = phase(time, now.from + 0.1, now.from + 1.2)
+    const cell = P.m * B
+    const at = (axis, i) => {
+      const a = old.gap[axis]
+      const b = now.gap[axis]
+      return cell * i + mix(a[i] - a[K - 1] / 2, b[i] - b[K - 1] / 2, u) - (cell * K) / 2
+    }
+    return [P.bx + at(1, c), P.by + at(0, r)]
+  }
+
+  function text(pen, x, y, str, alpha = 1, { size = 13, weight = 400, align = 'left', color = INK } = {}) {
+    if (alpha <= 0) return
+    pen.font = `${weight} ${size}px ${P.font}`
+    pen.textAlign = align
+    pen.fillStyle = rgba(color, alpha)
+    pen.fillText(str, x, y)
+  }
+  function paper(pen, x, y, w, h, r = 5) {
+    pen.save()
+    pen.shadowColor = 'rgba(28,52,56,0.2)'
+    pen.shadowBlur = 10
+    pen.shadowOffsetY = 2.5
+    pen.fillStyle = '#fff'
+    pen.beginPath()
+    pen.roundRect(x, y, w, h, r)
+    pen.fill()
+    pen.restore()
+  }
+  /** 조각 하나의 값. lit이면 고른 유전자나 세포의 칸을 노랗게 칠한다. */
+  function block(pen, r, c, x, y, s, alpha, act, lit) {
+    for (let i = 0; i < B; i++)
+      for (let j = 0; j < B; j++) {
+        const row = r * B + i
+        const col = c * B + j
+        const on = lit > 0 && (act.gene != null ? col === act.gene : row === act.cell)
+        if (on) {
+          pen.fillStyle = rgba(MARK, alpha * lit)
+          pen.fillRect(x + j * s, y + i * s, s, s)
+        }
+        const v = value[row][col]
+        if (!v) continue
+        pen.fillStyle = rgba(TEAL, alpha * (0.2 + 0.75 * v))
+        pen.fillRect(x + j * s + s * 0.12, y + i * s + s * 0.12, s * 0.76, s * 0.76)
+      }
+  }
+
+  function paint(pen, time) {
+    const { W, H, s, x, y, m, panel, count } = P
+    const k = actAt(time)
+    const act = ACTS[k]
+    const big = s * N
+    pen.globalAlpha = 1
+    pen.fillStyle = '#e9eeee'
+    pen.fillRect(0, 0, W, H)
+
+    /* 왼쪽: 메모리에 올린 행렬 */
+    const ask = phase(time, act.ask, act.ask + 0.5)
+    const leave = k < ACTS.length - 1 ? 1 - phase(time, ACTS[k + 1].from - 0.45, ACTS[k + 1].from) : 1
+    text(pen, x, P.W > 500 ? panel[1] - 12 : 26, '메모리에 올린 행렬', 1, { size: 14, weight: 600 })
+    paper(pen, x - 4, y - 4, big + 8, big + 8, 3)
+    pen.strokeStyle = rgba(INK, 0.12)
+    pen.lineWidth = 0.7
+    pen.beginPath()
+    for (let i = 0; i <= N; i++) {
+      pen.moveTo(x + i * s, y)
+      pen.lineTo(x + i * s, y + big)
+      pen.moveTo(x, y + i * s)
+      pen.lineTo(x + big, y + i * s)
+    }
+    pen.stroke()
+    if (act.gene != null) {
+      const gx = x + act.gene * s
+      pen.fillStyle = rgba(MARK, 0.45 * ask * leave)
+      pen.fillRect(gx, y, s, big)
+      text(pen, gx + s / 2, y - 11, '유전자 1개', ask * leave, { align: 'center', size: 13 })
+      text(pen, x - 12, y + big / 2 + 4, '세포', 1, { align: 'right' })
+      text(pen, x + big, y - 11, '유전자', 1, { align: 'right' })
+    } else {
+      const gy = y + act.cell * s
+      pen.fillStyle = rgba(MARK, 0.45 * ask * leave)
+      pen.fillRect(x, gy, big, s)
+      text(pen, x - 12, y + big / 2 + 4, '세포', 1 - ask * leave, { align: 'right' })
+      text(pen, x - 9, gy + s / 2 - 3, '세포', ask * leave, { align: 'right' })
+      text(pen, x - 9, gy + s / 2 + 12, '1개', ask * leave, { align: 'right' })
+      text(pen, x + big, y - 11, '유전자', 1, { align: 'right' })
+    }
+
+    /* 오른쪽: S3 버킷의 객체 */
+    text(pen, panel[0] + 2, panel[1] - 12, 'S3 버킷', 1, { size: 14, weight: 600 })
+    pen.fillStyle = 'rgba(255,255,255,0.55)'
+    pen.strokeStyle = rgba(TEAL, 0.55)
+    pen.lineWidth = 1.2
+    pen.beginPath()
+    pen.roundRect(...panel, 8)
+    pen.fill()
+    pen.stroke()
+    const same = k > 0 && act.chunk === ACTS[k - 1].chunk && act.shard === ACTS[k - 1].shard
+    const settled = k === 0 || same ? 1 : phase(time, act.from + 0.9, act.from + 1.3)
+    const objects = act.shard ? act.objects.length / act.shard ** 2 : act.objects.length
+    text(pen, panel[0] + panel[2] - 2, panel[1] - 12, `객체 ${objects}개`, k ? settled : 1, { align: 'right', size: 14, weight: 600 })
+    text(pen, panel[0] + panel[2] / 2, panel[1] + panel[3] - 13, `chunk: ${LABEL[k]}`, k ? settled : 1, { align: 'center' })
+
+    const cell = m * B
+    if (act.shard) {
+      // shard 하나는 객체 하나다. 아래 끝에 색인이 있다
+      for (let r = 0; r < K; r += act.shard)
+        for (let c = 0; c < K; c += act.shard) {
+          const [ax, ay] = slot(time, r, c)
+          const [ex, ey] = slot(time, r + act.shard - 1, c + act.shard - 1)
+          const w = ex + cell - ax
+          pen.save()
+          pen.globalAlpha = settled
+          paper(pen, ax - 5, ay - 5, w + 10, ey + cell - ay + 20, 4)
+          const need = act.hits.some((o) => o.r >= r && o.r < r + act.shard && o.c >= c && o.c < c + act.shard)
+          const lit = need ? phase(time, act.ask + 0.5, act.ask + 0.9) : 0
+          pen.fillStyle = '#dfe6e6'
+          pen.fillRect(ax, ey + cell + 3, w, 9)
+          pen.fillStyle = rgba(MARK, lit)
+          pen.fillRect(ax, ey + cell + 3, w, 9)
+          if (need) {
+            pen.strokeStyle = rgba(DEEP, lit)
+            pen.lineWidth = 1.4
+            pen.strokeRect(ax, ey + cell + 3, w, 9)
+          }
+          pen.restore()
+        }
+      const [ax] = slot(time, 0, 0)
+      const [, ey] = slot(time, K - 1, 0)
+      text(pen, ax - 8, ey + cell + 12, '색인', settled, { align: 'right', size: 12 })
+    }
+    for (const o of act.objects) {
+      const [ax, ay] = slot(time, o.r, o.c)
+      const [ex, ey] = slot(time, o.r + o.h - 1, o.c + o.w - 1)
+      const w = ex + cell - ax
+      const h = ey + cell - ay
+      const n = act.hits.indexOf(o)
+      const start = act.read + n * act.step
+      const lit = n < 0 ? 0 : phase(time, start - 0.35, start) * leave
+      if (!act.shard) {
+        pen.globalAlpha = k ? settled : 1
+        paper(pen, ax - 2, ay - 2, w + 4, h + 4, 3)
+        pen.globalAlpha = 1
+      }
+      if (lit > 0) {
+        pen.fillStyle = rgba(MARK, 0.55 * lit)
+        pen.fillRect(ax - 1, ay - 1, w + 2, h + 2)
+      }
+      for (let r = o.r; r < o.r + o.h; r++)
+        for (let c = o.c; c < o.c + o.w; c++) {
+          const [px, py] = slot(time, r, c)
+          block(pen, r, c, px, py, m, 1, act, 0)
+        }
+      pen.strokeStyle = lit > 0 ? rgba(DEEP, Math.max(0.3, lit)) : rgba(INK, act.shard ? 0.35 : 0.3 * (k ? settled : 1))
+      pen.lineWidth = lit > 0 ? 1.6 : 0.8
+      pen.strokeRect(ax - 1, ay - 1, w + 2, h + 2)
+    }
+
+    /* 버킷에서 행렬로 옮겨 오는 chunk */
+    const done = act.hits.filter((o, n) => phase(time, act.read + n * act.step, act.read + n * act.step + FLY) >= 1).length
+    text(pen, count[0], count[1], `읽은 chunk ${done}개 / ${act.objects.length}개`, ask * leave, { size: 15, weight: 600 })
+    text(pen, count[0] + big, count[1], `행렬의 ${Math.round((100 * done) / act.objects.length)}%`, ask * leave, { size: 13, align: 'right' })
+    act.hits.forEach((o, n) => {
+      const start = act.read + n * act.step
+      const u = phase(time, start, start + FLY)
+      if (u <= 0 || leave <= 0) return
+      const [ax, ay] = slot(time, o.r, o.c)
+      const size = mix(m, s, u)
+      const px = mix(ax, x + o.c * B * s, u)
+      const py = mix(ay, y + o.r * B * s, u) - 16 * Math.sin(Math.PI * u)
+      const w = o.w * B * size
+      const h = o.h * B * size
+      pen.globalAlpha = leave
+      if (u < 1) paper(pen, px, py, w, h, 2)
+      else {
+        pen.fillStyle = '#fff'
+        pen.fillRect(px, py, w, h)
+      }
+      for (let r = 0; r < o.h; r++) for (let c = 0; c < o.w; c++) block(pen, o.r + r, o.c + c, px + c * B * size, py + r * B * size, size, 1, act, 1)
+      pen.strokeStyle = rgba(DEEP, 0.9)
+      pen.lineWidth = 1.5
+      pen.strokeRect(px, py, w, h)
+      pen.globalAlpha = 1
+    })
+  }
+
+  conceptAnimation({
+    seconds: END,
+    size: ({ narrow }) => (narrow ? [350, 640] : [722, 424]),
+    setup,
+    paint,
+    caption: (time) => SAY.reduce((now, [at, str]) => (time >= at ? str : now), ''),
+    alt: () => '같은 행렬을 여러 모양의 chunk로 저장하고 유전자나 세포 하나를 볼 때 읽는 chunk의 수를 비교하는 애니메이션. 세포 4개씩 자르면 유전자 하나에 6개, 유전자 4개씩 자르면 1개를 읽고, 4 x 4로 자른 36개를 9개씩 묶으면 객체는 4개가 된다.',
+  })
+})()
+</script>
+</body>
+</html>
