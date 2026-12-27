@@ -12,7 +12,7 @@ Single-cell RNA-seq의 정량 결과는 세포를 행으로, 유전자를 열로
 
 `h5ad`는 AnnData를 HDF5 파일 하나로 저장한 형식이다. 로컬 디스크에 있는 `h5ad`는 `backed="r"` 옵션으로 열어 행렬 `X`를 메모리에 모두 올리지 않고 쓸 수 있다([AnnData 2026, read_h5ad](https://anndata.readthedocs.io/en/latest/generated/anndata.io.read_h5ad.html)). S3에 있는 `h5ad`를 이 함수로 열려면 먼저 파일을 내려받아야 한다. **그림16-1**은 앞의 COVID-19 자료를 파일 전체로 받을 때와 조각으로 읽을 때를 비교한다. Google Cloud Storage에 있는 이 자료의 공개 저장소에는 유전자별로 정렬한 희소 행렬이 있고 압축한 크기는 3,054.9 MB다. 행렬은 여러 조각으로 나뉘어 조각마다 객체 하나로 저장되어 있으며 이 조각을 chunk라고 부른다. S3에서도 같은 방식으로 저장하고 읽는다. `MUC5AC`, `FOXP3`, `CTLA4`의 발현량을 읽을 때 요청하는 chunk는 값 3개, 세포 번호 3개, 시작 위치 1개로 모두 7개이고 합한 크기는 10.4 MB로 전체의 약 0.34%다. 메타데이터와 세포, 유전자 이름을 읽는 요청은 이 값에 넣지 않았다. 필요한 chunk만 메모리에 올리므로 노트북의 디스크 공간을 덜 쓰고 내려받는 시간도 줄어든다.
 
-![그림 16-1. 파일 전체 다운로드와 chunk 단위 읽기](../assets/figures/ch16_fig01_whole-file-and-chunks.png)
+![그림 16-1. 파일 전체 다운로드와 chunk 단위 읽기](../assets/figures/ch16_fig01_whole-file-and-chunks_v2.png)
 
 **그림 16-1. 파일 전체 다운로드와 chunk 단위 읽기.** (a) 파일 하나로 저장한 행렬은 유전자 세 개를 볼 때도 전체를 내려받는다. (b) Chunk로 나누어 저장한 행렬에서는 유전자 세 개의 값이 든 chunk만 요청한다. 파란 칸은 0이 아닌 값이고 노란색은 고른 유전자의 열과 (b)의 버킷에서 읽는 chunk다. 값과 세포 번호는 따로 저장되지만 (b)의 버킷에는 두 chunk를 한 칸으로 합쳐 그렸고 시작 위치의 chunk는 그리지 않았다. 노란 칸 3개가 객체 6개이고 여기에 시작 위치의 객체 1개를 더하면 7개다. 크기는 Google Cloud Storage에 공개된 COVID-19 자료의 `layers/X_csc`에서 2026년 12월에 객체 크기를 확인해 합한 값이며 같은 자료를 S3에 둔 것으로 그렸다. (a)의 파일 크기는 모든 객체를 합한 값으로 대신했다. 행렬의 값과 chunk 수는 가상의 예다.
 
@@ -44,7 +44,7 @@ AnnData는 발현 행렬과 그 설명을 한 객체에 담는 Python 데이터 
 
 발현 행렬이 희소 행렬이면 `X`는 1차원 배열 `data`, `indices`, `indptr`로 나뉘어 저장된다. `data`에는 0이 아닌 값이, `indices`에는 그 값의 열이나 행 번호가, `indptr`에는 행이나 열마다 값이 시작하는 위치가 들어 있다. CSR(compressed sparse row)은 세포 순서로, CSC(compressed sparse column)는 유전자 순서로 값을 이어 적는다. **그림16-2b**에서 유전자 하나의 값은 CSR에서 배열 여러 곳에 흩어져 있고 CSC에서 한 구간에 모여 있다. Chunk는 이 1차원 배열을 앞에서부터 일정한 길이로 자른 조각이다. 유전자 하나를 CSR에서 찾으려면 `indices`의 chunk를 모두 읽어야 하고 CSC에서는 `indptr`로 구간을 찾아 그 구간의 chunk만 읽으면 된다. 세포를 골라 읽는 모델 학습에는 CSR을, 유전자를 골라 그리는 그래프에는 CSC를 쓴다. 두 조회가 모두 많으면 `X`를 CSR로 두고 `layers`에 CSC를 하나 더 저장할 수 있으며 이때 저장 용량은 행렬 하나만큼 늘어난다.
 
-![그림 16-2. AnnData와 Zarr 저장 구조](../assets/figures/ch16_fig02_anndata-to-zarr.png)
+![그림 16-2. AnnData와 Zarr 저장 구조](../assets/figures/ch16_fig02_anndata-to-zarr_v2.png)
 
 **그림 16-2. AnnData와 Zarr 저장 구조.** (a) AnnData의 요소와 Zarr 저장소의 경로. 행렬의 행은 세포, 열은 유전자이고 같은 색은 같은 요소다. `c/0`과 `c/1`은 chunk나 shard의 번호이며 배열마다 있는 `zarr.json`을 비롯한 일부 경로는 생략했다. (b) 세포 4개와 유전자 5개로 만든 가상의 예를 CSR과 CSC로 저장한 모습. 굵은 선은 값 3개씩 나눈 chunk의 경계이고 `indptr`는 chunk 하나에 들어 있다. 노란색은 유전자 g3의 값과 위치, 연한 노란색은 읽는 chunk의 나머지 칸이다. CSR에서는 `indices`의 chunk 3개를 모두 읽어 g3을 찾고 `data`의 chunk 2개를 읽으며 세포 번호는 `indptr`로 알아낸다. CSC에서는 `indptr`로 위치를 찾아 `data`와 `indices`의 chunk를 1개씩 읽는다. `indptr`의 마지막 값은 0이 아닌 값의 전체 개수다.
 
@@ -78,7 +78,7 @@ S3에 올린 Zarr는 웹 브라우저에서도 읽을 수 있다. Vitessce는 si
 
 발현 행렬과 이미지를 함께 분석하려면 두 자료의 위치를 맞춰야 한다. SpatialData는 공간오믹스 자료를 `Images`, `Labels`, `Points`, `Shapes`, `Tables`의 다섯 요소로 나누어 담는 데이터 구조이자 저장 형식이다. `Images`는 조직 사진, `Labels`는 cell segmentation 결과, `Points`는 전사체 분자의 좌표, `Shapes`는 세포 경계나 측정 지점(spot)의 도형이다. `Tables`는 AnnData로 저장한 발현 행렬이며 좌표 대신 어느 요소의 몇 번 세포나 spot에 해당하는지를 적는다([SpatialData 2026, Data model](https://spatialdata-spec.scverse.org/data-model.html)). 저장할 때 이미지와 분할 결과는 OME-Zarr 배열로, 분자의 좌표와 도형은 표 형식인 Parquet 파일로, 발현 행렬은 AnnData의 Zarr로 한 폴더에 들어간다([SpatialData 2026, Storage format](https://spatialdata-spec.scverse.org/storage-format.html)). 이미지, 분할 결과, 좌표, 도형에는 저마다 고유한 좌표계가 있고 이동, 확대, 회전 같은 변환을 적어 공통 좌표계로 옮긴다. **그림16-3b**에서 세포 경계와 분자의 좌표는 변환을 거쳐 조직 이미지 위에 겹치고 표의 행은 세포 번호로 경계와 연결된다. 유방암 조직의 연속 절편을 Xenium으로 두 번, Visium으로 한 번 측정해 SpatialData의 공통 좌표계에서 비교한 사례가 있다. Xenium은 전사체 분자의 위치를 하나씩 찾는 기술이고 Visium은 지름 55 μm인 spot마다 전사체를 모아 시퀀싱하는 기술이다([Gaspard-Boulinc 2025, Nature Reviews Genetics](https://doi.org/10.1038/s41576-025-00845-y)). Visium spot의 위치에서 집계한 세포 유형 비율의 Pearson 상관계수 중앙값은 Xenium 반복 실험 사이에서 0.88이었고 Visium의 발현량에서 cell2location으로 추정한 비율과 Xenium에서 집계한 비율 사이에서 0.69였다([Marconato 2025, Nature Methods](https://doi.org/10.1038/s41592-024-02212-x)).
 
-![그림 16-3. OME-Zarr와 SpatialData](../assets/figures/ch16_fig03_ome-zarr-spatialdata.png)
+![그림 16-3. OME-Zarr와 SpatialData](../assets/figures/ch16_fig03_ome-zarr-spatialdata_v2.png)
 
 **그림 16-3. OME-Zarr와 SpatialData.** (a) OME-Zarr의 해상도별 배열. 분홍색은 조직, 보라색 원은 핵이다. 배열 0의 해상도가 가장 높고 다음 배열로 갈수록 가로와 세로의 화소 수가 반으로 준다. 격자는 chunk이고 노란색은 화면에 보이는 부위를 그리려고 읽는 chunk다. 배열 2에서는 핵이 흐려져 조직의 모양만 구분된다. (b) SpatialData의 다섯 요소. Cell segmentation 결과의 색은 이웃한 세포를 구분하려고 칠했으며 공통 좌표계에서는 조직의 색과 섞여 보인다. 이미지, cell segmentation 결과, 분자의 좌표, 도형은 변환을 거쳐 공통 좌표계에 겹치고 표는 세포 번호로 연결된다. 점의 색은 유전자 g1, g2, g3의 전사체이고 표에는 세포 5개의 경계 안에 있는 점을 센 값만 적었다. 굵은 테두리는 표에서 칠한 행의 세포다. 조직, 세포, 표의 값은 가상의 예다.
 

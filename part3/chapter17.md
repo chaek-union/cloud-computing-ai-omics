@@ -14,7 +14,7 @@ AI 코딩 도구는 입력과 출력이 분명하고 결과를 바로 확인할 
 
 오믹스 분석 코드는 작은 작업 하나를 끝까지 해 보면서 만든다. `샘플 시트 -> FASTQ QC 스크립트 -> 요약표 -> README`나 `VCF -> 필터링 스크립트 -> 변이 요약 -> 그림`처럼 입력 파일에서 결과까지 하루 안에 확인할 수 있는 크기가 적당하다. **그림17-1**은 샘플마다 rare variant를 세는 작업을 예로 들어 그 순서를 보인다. 먼저 입력, 기준, 출력, 예외를 문장으로 적는다. AI는 이 문서를 읽고 작업을 나눈 뒤 코드의 초안을 쓴다. 코드는 답을 미리 세어 둔 작은 자료로 먼저 실행한다. 결과가 정답과 다르면 코드가 요구사항을 어겼는지, 요구사항에 그 경우가 빠졌는지 본다. 앞의 경우에는 코드를 고치고 뒤의 경우에는 연구자가 기준을 정해 문서에 더한 다음 코드를 다시 쓰게 한다. 시험을 통과한 코드로 실제 자료를 분석하고 요구사항, 코드, 시험 자료를 같은 저장소에 커밋한다.
 
-![그림 17-1. 요구사항, 코드, 검증의 반복](../assets/figures/ch17_fig01_spec-code-check.png)
+![그림 17-1. 요구사항, 코드, 검증의 반복](../assets/figures/ch17_fig01_spec-code-check_v2.png)
 
 **그림 17-1. 요구사항, 코드, 검증의 반복.** 번호가 같은 요구사항, 코드, 시험 자료의 줄이 서로 대응한다. 붉은 칸은 사람이 센 값과 다른 수다. 시험 결과가 사람이 센 값과 다르면 코드를 고치거나 요구사항에 빠진 기준을 연구자가 정해 더한다. 통과한 코드만 실제 자료에 쓰고 커밋에는 실제 자료를 넣지 않는다. 변이와 genotype은 가상의 예다.
 
@@ -47,7 +47,7 @@ Amazon Bedrock은 Claude처럼 많은 자료로 미리 학습한 모델(foundati
 
 Bedrock에 보낸 입력과 출력은 모델을 만든 회사와 공유되지 않고 기본 모델을 개선하는 데 쓰이지 않는다 ([AWS 2026, Amazon Bedrock FAQs](https://aws.amazon.com/bedrock/faqs/)). 입력을 처리하는 리전은 호출할 때 적는 ID에 따라 달라진다. 호출한 리전에서 In-Region 처리를 지원하는 모델은 `anthropic.`으로 시작하는 모델 ID를 그대로 적으면 그 리전 안에서 처리한다. Inference profile은 모델과 요청을 처리할 수 있는 리전의 범위를 묶은 설정이다. ID 앞에 `apac.`(아시아 태평양)이나 `global.`(전 세계) 같은 접두사로 범위를 적는다. Global profile을 고르면 요청이 전 세계의 상용 리전 가운데 한 곳에서 처리될 수 있다 ([AWS 2026, Regional availability](https://docs.aws.amazon.com/bedrock/latest/userguide/models-region-compatibility.html)). 2026년 12월 현재 서울 리전에서 호출할 수 있는 Claude 모델에는 Global profile만 지원하는 것이 많다. 일부 모델은 오용을 찾기 위해 입력과 출력을 AWS 안에 최대 30일 보관하며 자동 검사에서 표시된 내용은 AWS 담당자가 읽을 수 있다 ([AWS 2026, Abuse detection](https://docs.aws.amazon.com/bedrock/latest/userguide/abuse-detection.html)). 이런 모델 가운데 일부는 계정의 데이터 보관 설정을 바꾸어 동의해야 호출된다 ([AWS 2026, Data retention](https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html)). 지원하는 리전과 보관 조건은 모델마다 다르고 자주 바뀌므로 모델을 정할 때마다 이 문서들을 확인한다. 데이터를 국내에서만 처리하기로 연구 계획이나 데이터 이용 계약에 정했다면 Regional availability 문서에서 서울 리전의 In-Region 처리를 지원하는 모델만 고른다. **그림17-2a**는 연구실 계정에서 Claude를 호출한 요청이 지나는 곳을, **그림17-2b**는 Kiro에 보낸 요청이 가는 곳을 보인다.
 
-![그림 17-2. AI 코딩 도구의 요청이 지나는 계정 경계](../assets/figures/ch17_fig02_bedrock-boundary.png)
+![그림 17-2. AI 코딩 도구의 요청이 지나는 계정 경계](../assets/figures/ch17_fig02_bedrock-boundary_v2.png)
 
 **그림 17-2. AI 코딩 도구의 요청이 지나는 계정 경계.** (a) Claude Code를 Amazon Bedrock에 연결한 경우. 요청은 연구실 계정의 IAM Role로 권한을 확인받은 뒤 Bedrock에 도착한다. Global profile을 고르면 다른 리전에서 처리될 수 있고 그때도 호출 기록은 연구실 계정에 저장된다. 일부 모델의 입력과 출력은 오용을 찾기 위해 AWS에 최대 30일 보관된다. (b) Kiro를 개인으로 쓰는 경우. 요청은 연구실 계정을 지나지 않고 Kiro 서비스로 가며 질문과 답변은 미국 동부(버지니아 북부) 리전에 저장된다. 개인 기본 계정의 입력은 오용을 찾기 위해 따로 최대 60일 보관될 수 있다. 두 경우 모두 AI가 읽은 파일의 내용이 요청에 들어간다. 오용을 찾기 위한 보관은 그림에 그리지 않았다.
 

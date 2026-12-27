@@ -28,7 +28,7 @@ aws s3 cp s3://sra-pub-run-odp/sra/SRR10173704/SRR10173704 \
 
 공개 버킷은 AWS Open Data로 제공되어 AWS 계정이 없어도 서명 없는 요청으로 바로 읽는다. 다른 리전의 EC2에서도 S3 URL로 읽을 수 있으나 네트워크 지연이 커진다. 그래서 NCBI는 데이터가 있는 `us-east-1`에 EC2 인스턴스를 만들도록 권한다 ([NCBI 2026, Download SRA sequence data using Amazon Web Services (AWS)](https://www.ncbi.nlm.nih.gov/sra/docs/sra-aws-download/)). EC2와 AWS Batch의 작업은 연구실 버킷에 사본을 두지 않고 각자 필요한 run만 이 버킷에서 바로 읽는다. 원본 버킷의 FASTQ와 BAM은 형식을 바꾸지 않고 분석 도구에 넣을 수 있다. 다만 객체 이름이 `sample.bam.1`처럼 번호로 끝나므로 받을 때 번호를 떼고 저장한다. `sra-pub-run-odp`에서 받은 파일은 SRA 고유 형식이어서 정렬 도구에 넣기 전에 SRA Toolkit으로 FASTQ나 SAM으로 바꾼다. 공개 버킷에 없는 제출 원본은 Cloud Data Delivery로 신청한다. **그림12-1**에 공개 버킷을 직접 읽는 경로, SRA Toolkit으로 변환하는 경로, 연구실 버킷으로 전달받는 경로를 함께 그렸다.
 
-![그림 12-1. SRA 데이터를 읽는 세 경로](../assets/figures/ch12_fig01_sra-access-routes.png)
+![그림 12-1. SRA 데이터를 읽는 세 경로](../assets/figures/ch12_fig01_sra-access-routes_v2.png)
 
 **그림 12-1. SRA 데이터를 읽는 세 경로.** (a) 원본 버킷의 FASTQ와 BAM은 EC2로 복사해 변환 없이 분석 도구에 넣는다. 정렬 그림의 맨 위 막대는 참조 서열, 아래 막대는 리드, 분홍색 칸은 참조 서열과 다른 염기다. (b) SRA Normalized Format 파일은 `prefetch`로 받고 `fasterq-dump`로 read 1과 read 2의 FASTQ를 만든다. FASTQ의 서열과 quality score는 가상의 예이고 이름 줄은 줄여 적었다. (c) 공개 버킷에 없는 제출 원본은 Run Selector에서 신청하면 최대 48시간 안에 `us-east-1`의 연구실 버킷으로 복사된다.
 
@@ -61,7 +61,7 @@ WHERE organism = 'Homo sapiens'
 
 Athena는 질의를 실행할 때 필요한 열과 파일만 S3에서 읽어 들인다. Parquet은 같은 열의 값을 모아 저장하므로 질의에 적은 열만 선택해 스캔한다. `metadata` 테이블에서는 제출자가 적은 항목을 배열과 JSON으로 담은 `attributes`와 `jattr` 두 열이 전체 크기의 81%를 차지한다(**그림12-2**). 위 질의에 나온 아홉 열의 크기를 더하면 0.57 GB로 전체 14.4 GB의 약 4%에 불과해 스캔량을 96% 줄인다. 반대로 `SELECT *`로 모든 열을 읽으면 불필요한 열까지 포함한 14.4 GB 전체를 스캔하므로 응답 시간과 읽기량이 크게 늘어난다. 고른 run의 파일이 어디에 있는지는 `datastore_region` 열로 확인한다. 17,362개 가운데 17,350개에 `s3.us-east-1`이 적혀 있어 같은 리전의 계산 작업이 바로 읽을 수 있다. 나머지 12개는 ENA에만 CRAM 파일이 있어 SRA 버킷에서 읽을 수 없다. 저장한 `acc` 목록은 다음 단계의 입력 파일이 된다. 목록의 한 줄을 작업 하나에 맡기면 run마다 독립적으로 내려받고 변환할 수 있으며 이런 작업 묶음을 실행하는 방법은 7장과 8장에서 설명한다.
 
-![그림 12-2. SRA 메타데이터 질의와 분석 작업의 연결](../assets/figures/ch12_fig02_metadata-query-to-jobs.png)
+![그림 12-2. SRA 메타데이터 질의와 분석 작업의 연결](../assets/figures/ch12_fig02_metadata-query-to-jobs_v2.png)
 
 **그림 12-2. SRA 메타데이터 질의와 분석 작업의 연결.** (a) `metadata` 테이블의 열별 크기. 막대 길이는 2026년 12월 24일 배포본 Parquet 파일의 압축 크기에 비례하고 남색은 본문의 질의가 읽는 아홉 열이다. 아래 막대는 위 막대의 남색 구간을 약 23배로 확대한 것이다. (b) Athena가 돌려준 `acc` 목록의 한 줄이 계산 작업 하나의 입력이 되고 각 작업은 `sra-pub-run-odp`에서 자기 run만 읽는다.
 
@@ -115,7 +115,7 @@ aws datasync create-task \
   --schedule "ScheduleExpression=cron(0 17 * * ? *)"
 ```
 
-![그림 12-3. DataSync의 증분 전송과 검증](../assets/figures/ch12_fig03_datasync-incremental.png)
+![그림 12-3. DataSync의 증분 전송과 검증](../assets/figures/ch12_fig03_datasync-incremental_v2.png)
 
 **그림 12-3. DataSync의 증분 전송과 검증.** (a) 연구실에 설치한 agent가 NFS 서버의 파일을 읽어 TLS로 암호화된 연결로 보내고 DataSync가 이 파일을 S3에 쓴다. (b) 첫 실행은 모든 파일을 보낸다. 둘째 실행은 원본과 대상을 비교해 그 사이에 추가된 파일만 보낸다. 남색은 그 실행에서 보낸 파일이고 보낸 파일은 원본과 대상의 체크섬을 비교한다. 파일 이름과 크기는 가상의 예다.
 

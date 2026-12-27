@@ -81,7 +81,7 @@ FASTQ, BAM, CRAM, VCF는 파일 하나가 크고 정렬, base quality recalibrat
 
 고객 관리형 키를 쓰는 SSE-KMS로 암호화한 객체를 읽을 때 S3의 `s3:GetObject`와 키의 `kms:Decrypt`가 모두 필요하다. 객체를 쓸 때는 `kms:GenerateDataKey`가 필요하다. 큰 파일을 나누어 올릴 때는 `kms:Decrypt`도 필요하다. SSE-KMS는 S3 버킷 권한 외에 KMS 키 정책과 키 호출 한도를 함께 관리한다 ([AWS 2026, Using server-side encryption with AWS KMS keys](https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html)). **그림19-1a**는 같은 FASTQ를 요청한 세 주체의 결과를 비교한다. 다른 프로젝트의 Role이 실수로 버킷 읽기 권한을 받아도 키를 쓸 권한이 없으면 S3가 요청을 거부한다. 프로젝트마다 고객 관리형 키를 따로 만들면 프로젝트가 끝났을 때 그 키의 사용 권한을 거두어 데이터 읽기를 막을 수 있다. 키를 삭제하면 그 키로 암호화한 데이터를 다시는 풀 수 없으므로 보관할 원본이 있는 동안에는 키를 삭제하지 않는다 ([AWS 2026, Delete an AWS KMS key](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html)).
 
-![그림 19-1. 원본 데이터 요청이 지나는 권한 검사와 접근 기록](../assets/figures/ch19_fig01_access-boundary.png)
+![그림 19-1. 원본 데이터 요청이 지나는 권한 검사와 접근 기록](../assets/figures/ch19_fig01_access-boundary_v2.png)
 
 **그림 19-1. 원본 데이터 요청이 지나는 권한 검사와 접근 기록.** (a) 고객 관리형 키를 쓰는 SSE-KMS로 암호화한 FASTQ를 세 주체가 요청한 결과. S3 읽기 권한(`s3:GetObject`)과 KMS 키 권한(`kms:Decrypt`)을 모두 가진 Role만 염기서열을 읽는다. (b) 분석 작업은 인터넷을 거치지 않고 S3에 접근하는 S3 gateway endpoint를 통해 `raw/`를 읽고 `results/`에 쓴다. `raw/`에 쓰려는 요청은 거부된다. CloudTrail에서 data event를 켜면 허용한 요청과 거부한 요청이 함께 기록된다. 버킷 구성, 파일 이름, 기록은 가상의 예다.
 
@@ -112,7 +112,7 @@ aws ecr get-login-password --region ap-northeast-2 |
 docker pull "$REGISTRY/wgs-tools@$DIGEST"
 ```
 
-![그림 19-2. 컨테이너 태그와 digest, 실행 기록의 구성](../assets/figures/ch19_fig02_pinned-run.png)
+![그림 19-2. 컨테이너 태그와 digest, 실행 기록의 구성](../assets/figures/ch19_fig02_pinned-run_v2.png)
 
 **그림 19-2. 컨테이너 태그와 digest, 실행 기록의 구성.** (a) 새 이미지에 `latest` 태그를 붙여 올리면 태그는 새 이미지로 옮겨 가지만 digest는 처음 이미지를 계속 가리킨다. (b) 실행 기록 한 장이 입력 FASTQ, 참조 유전체, 워크플로, 이미지, 매개변수를 각각 가리킨다. 이 다섯 가지로 다시 실행해 VCF를 만든다. 실행 날짜, 이미지의 구성, digest, 파일 이름과 내용은 가상의 예다.
 
@@ -156,7 +156,7 @@ diff <(bcftools query -f "$GT" isec_out/0002.vcf) \
   grep -c '^<'
 ```
 
-![그림 19-3. 변이 목록의 비교와 파일 내용의 비교](../assets/figures/ch19_fig03_equivalence.png)
+![그림 19-3. 변이 목록의 비교와 파일 내용의 비교](../assets/figures/ch19_fig03_equivalence_v2.png)
 
 **그림 19-3. 변이 목록의 비교와 파일 내용의 비교.** (a) 같은 샘플을 EC2의 F1 인스턴스와 F2 인스턴스에서 처리해 얻은 두 VCF를 `bcftools isec`로 나눈 결과. `0003.vcf`에는 양쪽에 있는 변이가 F2의 줄로 들어가며 그림에서는 생략했다. 변이 수는 AWS HPC Blog에 실린 샘플 하나의 값이고 변이 행은 가상의 예다. (b) 같은 리드를 다른 압축 수준으로 저장한 두 FASTQ. 파일의 MD5는 다르고 압축을 푼 내용의 MD5는 같다. 리드와 MD5 값은 가상의 리드 2,000개를 파일 이름과 시각을 넣지 않는 `gzip -n` 옵션으로 압축해 계산한 예이며 압축 파일의 크기와 MD5는 gzip 프로그램에 따라 달라질 수 있다.
 

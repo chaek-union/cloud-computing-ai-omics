@@ -42,7 +42,7 @@ aws service-quotas get-service-quota \
   --query 'Quota.Value'
 ```
 
-![그림 8-1. Spot vCPU quota에 따른 동시 실행 수와 전체 계산 시간](../assets/figures/ch08_fig01_vcpu-quota.png)
+![그림 8-1. Spot vCPU quota에 따른 동시 실행 수와 전체 계산 시간](../assets/figures/ch08_fig01_vcpu-quota_v2.png)
 
 **그림 8-1. Spot vCPU quota에 따른 동시 실행 수와 전체 계산 시간.** Quota는 한 계정이 한 리전에서 동시에 쓸 수 있는 Spot vCPU의 합계다. (a) `c7i.large`(vCPU 2개)에서 vCPU 하나를 쓰는 샤드를 실행할 때 동시에 도는 샤드의 수. 칸 하나가 vCPU 하나이고 초록색 칸이 샤드를 계산한다. 점선 상자 하나는 더 띄울 수 있는 서버 한 대다. (b) 샤드 200개를 모두 끝내는 데 걸리는 시간. 색 띠 하나가 동시에 실행된 샤드 묶음 하나이며 묶음마다 1,000초가 걸린다. Quota 64의 마지막 묶음은 샤드 8개다. 샤드의 수와 계산 시간은 가상의 예이고 quota 안에서 띄울 수 있는 서버를 필요한 만큼 모두 띄운다고 보았다. 인스턴스를 시작하는 시간, Spot 중단, Batch의 `maxvCpus` 설정은 계산에 넣지 않았다. Standard 그룹의 기본 quota 5는 AWS 문서의 값이다.
 
@@ -66,7 +66,7 @@ Quota가 충분해도 AWS에 빈 용량이 없으면 인스턴스를 받지 못�
 
 AWS Batch의 array job은 같은 작업 정의를 쓰는 작업 여러 개를 요청 한 번으로 제출한다. Array 크기는 2에서 10,000까지 정할 수 있고 크기를 200으로 정하면 하위 작업(child job) 200개가 생긴다. 각 하위 작업은 환경 변수 `AWS_BATCH_JOB_ARRAY_INDEX`로 0부터 199까지 서로 다른 번호를 받는다 ([AWS 2026, Array jobs](https://docs.aws.amazon.com/batch/latest/userguide/array_jobs.html)). 번호를 seed로 바로 쓸 수도 있지만 manifest에서 번호에 맞는 행을 읽으면 샘플 목록이나 유전체 구간도 같은 스크립트로 처리할 수 있다. **그림8-2**에서 37번 하위 작업은 manifest의 38번째 행을 읽고 seed 1037로 라벨을 500번 섞는다. 번호는 0부터, 파일의 행은 1부터 세므로 하나 차이가 난다. 샤드가 10,000개를 넘으면 manifest와 array job을 함께 여러 개로 나누거나 한 샤드의 반복 횟수를 늘린다. 한 하위 작업이 실패해도 다른 하위 작업은 계속 실행되고 모두 끝난 뒤 상위 작업이 `FAILED`로 표시된다. 결과를 합치는 작업은 `--depends-on jobId=<array job의 ID>`를 넣어 제출하면 모든 하위 작업이 성공한 뒤 시작한다. 하위 작업이 하나라도 끝내 실패하면 합치는 작업도 실행되지 않고 `FAILED`가 된다 ([AWS 2026, Job dependencies](https://docs.aws.amazon.com/batch/latest/userguide/job_dependencies.html)).
 
-![그림 8-2. Permutation 100,000회를 샤드 200개로 나눈 array job](../assets/figures/ch08_fig02_array-job.png)
+![그림 8-2. Permutation 100,000회를 샤드 200개로 나눈 array job](../assets/figures/ch08_fig02_array-job_v2.png)
 
 **그림 8-2. Permutation 100,000회를 샤드 200개로 나눈 array job.** (a) Manifest의 한 행이 샤드 하나이고 하위 작업은 자기 번호에 1을 더한 행을 읽는다. (b) 37번 하위 작업은 환자군과 대조군 라벨을 섞어 통계량을 구하는 일을 500번 되풀이한다. (c) 샤드마다 결과 파일 하나를 S3에 저장하고 마지막 작업이 200개 파일을 모아 null distribution을 만든 뒤 관측값과 비교한다. 막대의 높이는 통계량의 개수다. 행 번호와 열 이름은 설명을 위해 적었으며 파일에는 넣지 않는다. 샘플의 점수와 라벨은 가상의 예이고 분포는 그 값으로 라벨을 100,000번 섞어 계산했다.
 
@@ -144,7 +144,7 @@ aws batch submit-job \
   --container-overrides 'environment=[{name=BUCKET,value=my-lab-bucket},{name=MANIFEST,value=manifest.tsv}]'
 ```
 
-![그림 8-3. 실패 원인에 따른 재시도와 종료](../assets/figures/ch08_fig03_retry-timeout.png)
+![그림 8-3. 실패 원인에 따른 재시도와 종료](../assets/figures/ch08_fig03_retry-timeout_v2.png)
 
 **그림 8-3. 실패 원인에 따른 재시도와 종료.** 가로 방향은 첫 시도를 시작한 뒤의 시간이고 빨간 막대는 시도가 중단되거나 실패한 때다. 샤드 012는 한 번에 끝난다. 샤드 037은 7분에 중단 알림을 받고 9분에 멈춘 뒤, 3분을 기다려 다른 서버에서 처음부터 다시 계산한다. 샤드 081은 분석 코드가 종료 코드 1을 내어 재시도하지 않는다. 샤드 144는 반복에 빠져 40분 timeout에서 끝나고 재시도하지 않는다. 앞의 두 샤드만 S3에 결과 파일이 있다. 샤드 번호와 시각은 가상의 예다.
 

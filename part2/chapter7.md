@@ -22,7 +22,7 @@
 
 Ansible은 서버가 갖추어야 할 상태를 YAML 파일인 playbook에 적고 그 내용을 여러 서버에 똑같이 적용하는 도구다 ([Ansible 2026, Introduction to Ansible](https://docs.ansible.com/ansible/latest/getting_started/introduction.html)). 관리할 서버에 전용 프로그램을 설치하지 않고 SSH로 접속해 작업한다. Playbook에는 작업(task)을 실행할 순서대로 적으며 작업마다 패키지 설치나 파일 복사 같은 일을 하는 module을 하나씩 부른다. Ansible은 한 작업을 모든 서버에서 마친 뒤 다음 작업으로 넘어간다. 대부분의 module은 서버가 이미 적어 둔 상태인지 먼저 확인하고 같으면 아무것도 바꾸지 않는다 ([Ansible 2026, Ansible playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_intro.html)). **그림7-1a**는 사람이 하나씩 설정한 서버 네 대다. R이나 분석 폴더, 스크립트가 없는 서버도 있고 옛 스크립트가 들어 있는 서버도 있다. 여기에 playbook을 실행하면 서버마다 부족한 항목만 바뀌어 네 대가 같은 상태가 된다(**그림7-1b**). 서버를 몇 대 더 만든 뒤 같은 playbook을 다시 실행해도 이미 설정한 서버는 그대로이고 새 서버만 바뀐다.
 
-![사람이 설정해 상태가 서로 다른 서버 네 대와 playbook을 실행해 상태가 같아진 서버 네 대](../assets/figures/ch07_fig01_ansible-playbook.png)
+![사람이 설정해 상태가 서로 다른 서버 네 대와 playbook을 실행해 상태가 같아진 서버 네 대](../assets/figures/ch07_fig01_ansible-playbook_v2.png)
 
 **그림 7-1. Playbook을 이용한 서버 환경의 통일.** (a) 사람이 하나씩 설정한 서버 네 대. R이 없는 서버, 분석 폴더와 스크립트가 없는 서버, 옛 스크립트가 들어 있는 서버가 섞여 있다. (b) 같은 서버에 playbook을 실행한 결과. `changed`는 Ansible이 바꾼 항목이고 `ok`는 이미 맞아서 그대로 둔 항목이다. 서버의 상태와 스크립트 버전은 가상의 예다.
 
@@ -75,7 +75,7 @@ Ansible은 기본 설정에서 한 번에 서버 5대씩 작업하므로 서버�
 
 AWS Batch는 컨테이너로 만든 작업을 대기열에 받아 계산 자원을 배정하고 실행하는 관리형 서비스다 ([AWS 2026, What is AWS Batch?](https://docs.aws.amazon.com/batch/latest/userguide/what-is-batch.html)). 사용자는 작업 정의(job definition), 작업 대기열(job queue), 컴퓨팅 환경(compute environment)을 만들어 두고 작업(job)을 제출한다(**그림7-2**). 작업 정의에는 컨테이너 이미지, 실행할 명령, 필요한 vCPU와 메모리, 작업이 S3를 읽고 쓸 때 사용할 IAM Role을 적는다. 작업 대기열은 제출한 작업이 자원을 배정받을 때까지 기다리는 곳이다. 대기열 하나에 컴퓨팅 환경을 세 개까지 순서를 정해 연결할 수 있고 따로 정하지 않으면 먼저 제출한 작업부터 실행한다. 급한 작업을 넣는 대기열에는 높은 우선순위를 줄 수 있다 ([AWS 2026, Components of AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/batch_components.html); [AWS 2026, AWS Batch service quotas](https://docs.aws.amazon.com/batch/latest/userguide/service_limits.html)). 컴퓨팅 환경에는 On-Demand와 Spot 가운데 무엇을 쓸지, 어떤 인스턴스 타입을 허용할지, vCPU를 최소 몇 개에서 최대 몇 개까지 쓸지 적는다. EC2 인스턴스 외에 서버를 직접 관리하지 않고 컨테이너를 실행하는 AWS Fargate와 Amazon ECS Managed Instances에서도 작업을 실행할 수 있다. Batch 자체는 별도 관리 서버를 상시 띄우지 않으며 작업을 실행하는 동안 배정된 EC2나 Fargate 계산 자원만 사용한다 ([AWS 2026, What is AWS Batch?](https://docs.aws.amazon.com/batch/latest/userguide/what-is-batch.html)).
 
-![작업 정의와 작업 대기열, 컴퓨팅 환경을 거쳐 컨테이너가 실행되고 결과가 S3에 저장되는 AWS Batch의 구성](../assets/figures/ch07_fig02_batch-components.png)
+![작업 정의와 작업 대기열, 컴퓨팅 환경을 거쳐 컨테이너가 실행되고 결과가 S3에 저장되는 AWS Batch의 구성](../assets/figures/ch07_fig02_batch-components_v2.png)
 
 **그림 7-2. AWS Batch의 구성 요소.** (a) 작업 정의에는 컨테이너 이미지, 명령, vCPU와 메모리, IAM Role을 적고 작업을 제출하는 명령에서 작업 정의와 대기열의 이름을 지정한다. (b) 제출한 작업은 작업 대기열에서 순서를 기다린다. (c) 컴퓨팅 환경의 인스턴스에서 vCPU가 비면 Batch가 다음 작업의 컨테이너를 실행한다. 결과 파일은 작업이 S3에 저장하고 화면에 출력한 내용은 CloudWatch Logs에 저장된다. 이름과 수치는 가상의 예다.
 
@@ -122,7 +122,7 @@ AWS Lambda는 서버를 만들지 않고 짧은 코드를 실행하는 서비스
 
 시퀀싱 센터가 S3 버킷에 FASTQ를 올리는 경우를 예로 들 수 있다(**그림7-3**). S3의 알림은 객체가 하나 생길 때마다 발생하므로 FASTQ에 연결하면 샘플 네 개의 R1과 R2에 함수가 여덟 번 실행되고 먼저 실행된 함수는 아직 올라오지 않은 파일을 찾지 못한다. 그래서 센터가 모든 FASTQ를 올린 뒤 마지막에 샘플 이름과 FASTQ 파일 이름을 적은 표인 sample sheet를 올리기로 정하고 이름이 `samplesheet.csv`로 끝나는 객체에만 알림을 연결한다. S3 알림은 객체 이름의 앞부분(prefix)과 뒷부분(suffix)으로 대상을 고를 수 있다 ([AWS 2026, Configuring event notifications using object key name filtering](https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-how-to-filtering.html)). 함수는 sample sheet를 읽어 적혀 있는 FASTQ가 모두 S3에 있는지 확인한다. 모두 있으면 샘플 수만큼의 array job을 Batch에 제출하고 빠진 파일이 있으면 오류를 내고 끝난다. 각 하위 작업은 sample sheet에서 자기 번호에 해당하는 줄을 읽어 샘플 하나를 정렬한다. 머리글 다음 줄이 0번이다. Batch는 작업의 상태가 바뀔 때마다 Amazon EventBridge에 이벤트를 보낸다. EventBridge는 이벤트를 다른 서비스로 전달하므로 `FAILED` 이벤트를 알림 발송 서비스인 Amazon SNS에 연결하면 실패한 작업을 메일로 알릴 수 있다 ([AWS 2026, Sending Amazon SNS alerts for failed job events](https://docs.aws.amazon.com/batch/latest/userguide/batch_sns_tutorial.html)).
 
-![시퀀싱 센터의 업로드에서 Lambda의 검사와 Batch 작업 제출, 실패 알림까지의 과정](../assets/figures/ch07_fig03_s3-lambda-batch.png)
+![시퀀싱 센터의 업로드에서 Lambda의 검사와 Batch 작업 제출, 실패 알림까지의 과정](../assets/figures/ch07_fig03_s3-lambda-batch_v2.png)
 
 **그림 7-3. S3 업로드로 시작하는 정렬 작업.** (a) 시퀀싱 센터가 FASTQ를 모두 올린 뒤 sample sheet를 올린다. (b) Sample sheet가 생기면 Lambda 함수가 실행되어 적혀 있는 FASTQ가 모두 있는지 확인한다. `P4_R2.fastq.gz`가 빠진 아래쪽에서는 작업을 제출하지 않는다. (c) 모두 있으면 샘플마다 하위 작업이 하나인 array job을 제출한다. 정렬 결과인 BAM은 S3에 저장한다. 실패한 작업은 EventBridge와 SNS를 거쳐 연구자에게 메일로 알린다. 샘플과 버킷의 이름은 가상의 예다.
 

@@ -8,7 +8,7 @@
 
 예전에는 공개 유전체 데이터를 쓰려면 FTP나 Globus로 파일을 기관 서버에 내려받고 그 복사본으로 분석했다. 파일이 작고 새 버전이 드물게 나오면 이 방식으로 충분하다. 코호트가 수십만 명으로 커지면 내려받는 시간과 기관 저장 공간 점유가 함께 늘고 연구실마다 받은 때가 달라 서로 다른 버전으로 분석하는 일도 생긴다. 2020년 10월에 gnomAD 팀은 AWS, Microsoft Azure, Google Cloud의 공개 저장소에서 누구나 전체 데이터를 직접 읽을 수 있게 공개했다. 클라우드 안에 연구실별 복사본을 따로 쌓지 않아 중복 저장과 반복 전송을 줄이고 같은 클라우드에 있는 다른 유전체 데이터와 함께 분석하기도 쉽다는 이유였다 ([gnomAD 2020, Open access to gnomAD data on multiple cloud providers](https://gnomad.broadinstitute.org/news/2020-10-open-access-to-gnomad-data-on-multiple-cloud-providers/)). Azure에서는 2025년 8월 15일에 제공이 끝났고 지금은 AWS와 Google Cloud에서 읽을 수 있다 ([gnomAD 2025, Deprecation of gnomAD Data on Azure Open Datasets](https://gnomad.broadinstitute.org/news/2025-07-azure-open-datasets-deprecation/)). AWS에서는 Open Data Sponsorship Program이 공개 버킷의 호스팅과 데이터 배포를 운영한다 ([AWS 2026, AWS Open Data Sponsorship Program FAQs](https://aws.amazon.com/opendata/faqs/)). 연구자는 자기 계정에서 실행한 분석 서버와 저장한 조회 결과만 관리한다. **그림11-1**은 세 연구실이 각자 파일을 내려받을 때와 같은 S3 경로를 읽을 때를 비교한다.
 
-![연구실마다 내려받은 복사본과 여러 계정이 함께 읽는 S3 경로](../assets/figures/ch11_fig01_copy-or-read.png)
+![연구실마다 내려받은 복사본과 여러 계정이 함께 읽는 S3 경로](../assets/figures/ch11_fig01_copy-or-read_v2.png)
 
 **그림 11-1. 전체 VCF를 내려받는 방식과 S3에서 읽는 방식.** (a) 연구실이 전체 파일을 내려받는 방식. 받은 때가 다르면 서버에 있는 버전도 다르다. 화살표의 굵기는 파일 크기에 비례한다. (b) 여러 AWS 계정의 EC2 인스턴스가 같은 S3 경로에서 필요한 줄만 읽는 방식. 연구실과 계정은 가상의 예이고 (a)의 크기는 버전마다 exome과 genome VCF를 더한 값이다.
 
@@ -38,7 +38,7 @@
 
 AWS의 공개 데이터 목록에 등록된 gnomAD 버킷은 `gnomad-public-us-east-1`이고 us-east-1 리전에 있다 ([Registry of Open Data on AWS 2026, Genome Aggregation Database (gnomAD)](https://registry.opendata.aws/broad-gnomad/)). S3 경로에서 버킷 이름 뒤에 오는 문자열 전체가 객체 하나를 가리키는 키다. 키에 들어 있는 `/`를 기준으로 목록을 묶어 볼 수 있어서 폴더처럼 보인다 ([AWS 2026, Organizing objects using prefixes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-prefixes.html)). 키의 앞부분에 버전, 파일 형식, 자료 종류가 차례로 들어 있으므로 경로만 보아도 무슨 파일인지 알 수 있다. **그림11-2**는 `release/` 아래의 최근 버전과 chr1 exome VCF의 경로를 나누어 그렸다. 버전을 고를 때는 reference genome도 확인한다. 버전 2는 GRCh37, 버전 4는 GRCh38의 좌표를 쓴다. 버전 2.1에는 exome 125,748명과 genome 15,708명이 들어 있고 그 데이터의 대부분이 v4.1에도 포함되었다 ([gnomAD 2026, What's the difference between the different versions of gnomAD?](https://gnomad.broadinstitute.org/help/whats-the-difference-between-the-different-versions-of-gnomad)). 환자 데이터를 GRCh37로 정렬했다면 v2를 쓰거나 좌표를 GRCh38로 변환한 뒤 v4와 비교한다.
 
-![gnomAD 버킷의 버전별 폴더와 객체 경로의 구성](../assets/figures/ch11_fig02_bucket-paths.png)
+![gnomAD 버킷의 버전별 폴더와 객체 경로의 구성](../assets/figures/ch11_fig02_bucket-paths_v2.png)
 
 **그림 11-2. 공개 버킷의 폴더와 객체 경로.** (a) `release/` 아래의 최근 버전과 버전마다 들어 있는 주요 파일. AN은 allele number이고 constraint의 크기는 TSV 파일의 값이며 4.1.1과 4.1.2의 파일은 압축되어 있다. (b) v4.1.1의 chr1 exome VCF를 가리키는 경로. 크기는 2026년 12월에 버킷에서 조회했다.
 
@@ -81,7 +81,7 @@ bcftools query -r chr1:55039445-55064852 \
 
 여러 사람의 genotype을 변이마다 집계한 표를 사이트 표라고 한다. 앞에서 조회한 gnomAD VCF가 사이트 표이며 한 줄에 변이 하나의 위치와 빈도가 들어 있다. **그림11-3a**처럼 alternate allele의 수(allele count, AC)를 genotype이 확인된 allele의 수(allele number, AN)로 나누면 allele frequency(AF)가 된다. 해당 위치의 genotype을 읽지 못한 사람은 AN에서 빠지므로 위치마다 AN이 다르다. **그림11-3b**에 표시한 PCSK9의 p.Arg46Leu 변이는 exome에서 AC가 21,634, AN이 1,428,186이고 AF는 약 0.015다. 개인별 genotype은 gnomAD에서 제공하지 않는다 ([gnomAD 2026, Can I get access to individual-level genotype data from gnomAD?](https://gnomad.broadinstitute.org/help/can-i-get-access-to-individual-level-genotype-data-from-gnomad)). 개인별 genotype이 필요하면 gnomAD v3.1.2와 함께 공개된 Human Genome Diversity Project와 1000 Genomes Project의 callset을 쓴다. 자기 코호트의 변이를 거르거나 빈도를 비교하는 일에는 사이트 표로 충분하다.
 
-![여러 사람의 genotype이 AC, AN, AF로 집계되는 과정과 PCSK9 변이의 빈도](../assets/figures/ch11_fig03_genotypes-to-sites.png)
+![여러 사람의 genotype이 AC, AN, AF로 집계되는 과정과 PCSK9 변이의 빈도](../assets/figures/ch11_fig03_genotypes-to-sites_v2.png)
 
 **그림 11-3. 개인 genotype에서 사이트 표까지.** (a) 여섯 사람의 genotype을 위치마다 집계한 가상의 예. 원 하나가 allele 하나다. 해당 위치의 genotype을 읽지 못한 사람은 AN에서 빠지고 변이가 없는 위치의 AN은 별도 파일에 있다. (b) 앞 절의 명령으로 조회한 gnomAD v4.1.1 exome의 PCSK9 변이 가운데 `PASS`인 4,435개. 점 하나가 변이 하나이고 세로축은 로그 눈금이다. Exon은 Ensembl의 ENST00000302118에서 가져왔다. 표시한 exon 밖인 55.051 Mb 부근의 변이는 대부분 다른 transcript(ENST00000490692)의 exon에 있다.
 

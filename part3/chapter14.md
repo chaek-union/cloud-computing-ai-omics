@@ -8,7 +8,7 @@
 
 리눅스 프로그램은 `open`, `read`, `write`, `rename` 같은 시스템 호출로 커널에 파일 작업을 요청하고 커널은 그 요청을 해당 폴더의 파일시스템에 넘긴다. FUSE(Filesystem in Userspace)는 파일의 데이터와 메타데이터를 일반 프로세스가 제공할 수 있게 하는 커널 기능이다 ([Linux Kernel 2026, FUSE Overview](https://www.kernel.org/doc/html/latest/filesystems/fuse/fuse.html)). S3 마운트 도구는 이 프로세스로 실행되면서 커널이 넘겨준 호출을 S3 API 요청으로 바꾼다(**그림14-1**). 그래서 프로그램은 로컬 디스크의 파일을 읽을 때와 같은 호출로 S3의 객체를 읽는다. 프로그램이 파일의 한 부분을 `read`로 요청하면 마운트 도구는 그 부분이 든 바이트 범위를 적은 GetObject 요청을 S3에 보낸다. 바이트 범위 요청의 원리는 13장에서 설명한다. AWS가 만든 마운트 도구인 Mountpoint for Amazon S3로 마운트한 폴더에서 `ls`를 실행하면 ListObjectsV2 요청이 되고 요청 한 번은 객체를 1,000개까지 돌려준다 ([AWS 2026, ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)). S3의 키는 `ref/genome.fa`처럼 하나의 문자열이고 마운트 도구가 키를 `/`에서 나누어 `ref` 폴더 안의 `genome.fa` 파일로 보여 준다. 큰 파일을 새로 쓰면 마운트 도구는 데이터를 여러 조각으로 나누어 올리고(multipart upload) 프로그램이 파일을 닫을 때 업로드를 끝낸다.
 
-![그림 14-1. FUSE와 마운트 도구가 파일 호출을 S3 요청으로 바꾸는 경로](../assets/figures/ch14_fig01_fuse-translation.png)
+![그림 14-1. FUSE와 마운트 도구가 파일 호출을 S3 요청으로 바꾸는 경로](../assets/figures/ch14_fig01_fuse-translation_v2.png)
 
 **그림 14-1. FUSE와 마운트 도구가 파일 호출을 S3 요청으로 바꾸는 경로.** (a) EC2 인스턴스의 프로그램이 `/mnt/s3` 아래의 파일을 읽으면 커널의 FUSE가 호출을 마운트 도구에 넘기고 마운트 도구가 S3 API로 버킷에 요청한다. 검은 화살표는 요청, 남색 화살표는 데이터다. (b) 버킷의 키를 `/`에서 나누면 마운트한 폴더의 구조가 된다. (c) 파일 호출과 S3 요청의 대응. 가로 화살표는 마운트 도구가 보내는 요청이다. 남색 칸은 읽거나 쓰는 바이트이고 흰 칸과 회색 칸은 읽지 않은 부분이다. 파일의 일부를 읽으면 그 부분이 든 바이트 범위를 요청한다. 큰 새 파일은 UploadPart 요청으로 조각을 올리고 파일을 닫을 때 CompleteMultipartUpload 요청으로 객체 하나를 완성한다.
 
@@ -82,7 +82,7 @@ S3 Files에서 폴더 이름을 바꾸면 마운트한 파일시스템에는 새
 
 BAM의 한 구간을 읽을 때 `samtools`에는 S3 주소를 줄 수도 있고 마운트한 폴더의 경로를 줄 수도 있다. S3 주소를 받으면 `samtools` 안의 라이브러리 htslib가 BAM 헤더와 인덱스를 읽고 필요한 바이트 범위를 찾아 S3에 바로 요청한다(**그림14-2**). 경로를 받으면 htslib가 같은 범위를 `read`로 요청하고 커널과 마운트 도구가 그 호출을 GetObject 요청으로 바꾼다. 두 경로 모두 BAM 전체를 내려받지 않고 구간을 읽는다. 마운트 도구가 실제로 요청하는 범위는 프로그램이 읽은 범위와 조금 다를 수 있다. 예를 들어 프로그램이 파일을 앞에서부터 차례로 읽으면 Mountpoint는 처리량을 높이려고 범위를 나누어 여러 GetObject 요청을 동시에 보낸다 ([Mountpoint for Amazon S3 2026, Mountpoint configuration](https://github.com/awslabs/mountpoint-s3/blob/main/doc/CONFIGURATION.md)). 인덱스를 쓰지 않는 프로그램은 마운트한 폴더에서도 파일을 처음부터 끝까지 읽으므로 객체 전체가 전송된다. 마운트에는 인스턴스마다 도구를 설치하고 실행해 두는 준비가 필요하다. 마운트 프로세스가 멈추면 그 폴더를 쓰는 작업도 실패한다.
 
-![그림 14-2. BAM을 직접 읽는 경로와 마운트해서 읽는 경로](../assets/figures/ch14_fig02_direct-and-mount.png)
+![그림 14-2. BAM을 직접 읽는 경로와 마운트해서 읽는 경로](../assets/figures/ch14_fig02_direct-and-mount_v2.png)
 
 **그림 14-2. BAM을 직접 읽는 경로와 마운트해서 읽는 경로.** (a) `samtools`에 S3 주소를 주면 htslib가 인덱스에서 찾은 바이트 범위를 S3에 바로 요청한다. (b) 마운트한 폴더의 경로를 주면 htslib의 파일 호출이 커널의 FUSE와 마운트 도구를 거쳐 S3 요청이 된다. (c) S3를 직접 읽지 못하고 인덱스도 쓰지 않는 도구는 마운트한 파일을 처음부터 끝까지 읽는다. 점선 상자는 `samtools` 프로그램이고 htslib는 그 안의 라이브러리다. 검은 화살표는 요청, 남색 화살표는 데이터이고 요청은 여러 번 나누어 보낸다. 남색 칸은 전송되는 바이트이며 맨 앞 칸은 BAM 헤더다. (a)와 (b)의 `samtools` 아래에 있는 막대는 그 구간의 리드이고 (c)의 왼쪽 막대는 도구가 읽은 파일 전체다. BAM을 나눈 칸의 수는 가상의 예다.
 
@@ -113,7 +113,7 @@ ls /mnt/ref
 umount /mnt/ref
 ```
 
-![그림 14-3. 변이 주석 작업의 파일 배치](../assets/figures/ch14_fig03_workflow-placement.png)
+![그림 14-3. 변이 주석 작업의 파일 배치](../assets/figures/ch14_fig03_workflow-placement_v2.png)
 
 **그림 14-3. 변이 주석 작업의 파일 배치.** (a) AWS Batch의 여러 작업이 같은 reference 자료를 Mountpoint로 읽는다. 샘플의 VCF는 작업마다 EBS로 복사하고 중간 파일도 EBS에 쓴다. 완성된 주석 VCF만 결과 버킷에 올린다. 점선 화살표는 마운트, 남색 화살표는 복사와 업로드, 검은 실선 화살표는 VEP의 읽기와 쓰기다. EBS는 인스턴스에 연결한 볼륨이다. 인스턴스 하나가 작업 하나를 실행하는 경우이며 마운트는 인스턴스가 시작될 때 한다. (b) 작업 하나를 실행하는 동안 파일이 있는 기간. 연한 초록 바탕은 작업이 실행되는 동안이다. 막대의 높이는 쌓인 데이터의 양이며 같은 줄 안에서만 비교한다. Reference 자료는 S3에 계속 있고 진한 초록 띠는 VEP가 그 일부를 읽는 때다. EBS의 파일은 주석 VCF를 결과 버킷에 올린 뒤 지운다. 샘플 이름, 작업 수, 시간의 비율은 가상의 예다.
 

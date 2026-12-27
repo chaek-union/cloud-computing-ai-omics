@@ -8,7 +8,7 @@
 
 일본의 한 연구에서 기관 서버, 대학 슈퍼컴퓨터, 학술 클라우드, AWS를 함께 써서 11,238명의 WGS를 정렬부터 변이 annotation까지 분석했을 때 단계별 입력과 결과 파일은 모두 1,046.8 TB였다 ([Nagasaki et al. 2023, Human Genome Variation](https://doi.org/10.1038/s41439-023-00231-2)). **그림23-1**은 이 용량을 파일 종류별로 나눈 결과를 보인다. FASTQ가 480.2 TB로 가장 크고 CRAM이 240.4 TB, 샘플별 gVCF가 123.5 TB다. 샘플별 gVCF를 모아 만든 GenomicsDB는 186.8 TB로 gVCF보다 크다. 최종 결과인 코호트 VCF는 변이 품질 점수를 계산하기 전과 후의 파일을 합쳐 15.8 TB이고 annotation을 단 TSV는 0.1 TB다. 최종 결과는 전체의 1.5%다. 한 사람당 FASTQ가 약 44 GB, CRAM이 약 22 GB이고 모든 단계를 더하면 약 95 GB다. 같은 구성이라면 1,000명은 약 93 TB이고 1PB는 약 11,000명 규모다. 이 합계에는 정렬 도중에 생겼다가 지워진 BAM과 임시 파일이 없으므로 분석이 진행되는 동안의 최대 용량은 더 클 수 있다. 한 사람의 용량은 시퀀싱 깊이와 염기 품질값을 저장하는 방식에 따라 달라지므로 자기 프로젝트의 파일 몇 개를 재서 다시 계산한다.
 
-![11,238명 WGS 분석의 파일 종류별 용량과 파일 수](../assets/figures/ch23_fig01_files-in-1pb.png)
+![11,238명 WGS 분석의 파일 종류별 용량과 파일 수](../assets/figures/ch23_fig01_files-in-1pb_v2.png)
 
 **그림 23-1. 11,238명 WGS 분석의 파일 구성.** (a) 파일 종류별 용량. 사각형의 넓이가 용량에 비례한다. 회색은 원본, 연한 파란색은 다시 쓰는 처리 결과, 남색은 최종 결과이고 붉은색은 joint genotyping이 끝나면 다시 쓰지 않는 중간 파일이다. 사각형 안에는 파일의 내용을 단순하게 그렸다. FASTQ의 회색 막대는 염기 품질값, CRAM의 짙은 막대는 리드를 정렬한 참조 유전체, 흰 막대는 리드다. (b) 파일 종류별 파일 수. 가로축은 로그 눈금이다. 자료: Nagasaki et al. 2023.
 
@@ -136,7 +136,7 @@ EC2 인스턴스는 작업이 실제로 쓴 CPU와 메모리와 관계없이 할
 
 프라이빗 서브넷의 인스턴스에 S3 gateway endpoint를 연결하지 않으면 같은 리전의 S3 요청도 기본 경로를 따라 퍼블릭 서브넷의 NAT gateway를 거친다. 이 상태에서는 240.4 TB에 이르는 CRAM 트래픽이 전부 NAT gateway를 통과해 게이트웨이 대역폭을 포화시키고 `NatGateway-Bytes` 처리량을 폭증시킨다. VPC에 S3 gateway endpoint를 만들고 프라이빗 서브넷의 라우팅 테이블에 추가하면 같은 S3 요청이 NAT gateway를 거치지 않고 내부망으로 곧장 전달된다 ([AWS 2026, Gateway endpoints for Amazon S3](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html)). 분석 인스턴스는 항상 원본 버킷과 같은 리전에 만든다. 공동 연구자가 AWS를 쓴다면 버킷 읽기 권한이나 임시 자격 증명을 주어 같은 리전에서 직접 읽게 한다(22장). 기관 서버로 내려받아야 하는 상황이라도 CRAM 전체를 옮기기 전에 최종 VCF나 관심 유전자 영역만 잘라낸 파일로 충분한지 먼저 확인한다. 공개 데이터를 서울 리전의 인스턴스에서 읽을 때도 데이터가 실제로 저장된 리전을 먼저 확인해 불필요한 장거리 전송을 피한다. 리전과 AZ의 구조는 2장에, 공개 데이터의 위치와 현장 읽기 방법은 11장과 12장에 있다. **그림23-2**처럼 버킷 안의 미완료 part와 중간 파일, VPC 우회 경로, 외부 전송, 무기한 로그를 한 지도에 올려 두고 설계 단계에서 미리 차단한다.
 
-![서울 리전의 버킷, EC2, NAT gateway, CloudWatch Logs의 데이터 이동 경로와 비효율 경로 진단](../assets/figures/ch23_fig02_cost-leaks.png)
+![서울 리전의 버킷, EC2, NAT gateway, CloudWatch Logs의 데이터 이동 경로와 비효율 경로 진단](../assets/figures/ch23_fig02_cost-leaks_v2.png)
 
 **그림 23-2. 서울 리전의 데이터 이동 경로와 비효율 경로 진단.** 초록 선은 S3 gateway endpoint를 통한 권장 내부 경로이고 붉은 선은 NAT gateway 불필요 경유, 타 AZ 왕복 트래픽, 타 리전 외부 복사, 인터넷 대용량 다운로드, CloudWatch Logs 과다 수집 경로다. 두 프라이빗 서브넷의 라우팅 테이블이 다른 경우이며 internet gateway와 로그 경로의 NAT gateway는 생략했다. 버킷 안에서는 끊긴 업로드의 part와 규칙 없이 둔 중간 파일이 실제 점유 저장량을 계속 늘린다.
 
@@ -169,7 +169,7 @@ aws logs put-retention-policy \
 
 아카이브나 저빈도 접근 클래스로 옮길 때는 한 해에 전체 파일을 몇 번이나 다시 읽는지와 복원 대기 시간을 감당할 수 있는지를 먼저 따진다(**그림23-3b**). S3 Standard는 최소 보관 기간이 없고 매일 여러 번 읽는 분석 결과에 맞는다. Standard-IA는 최소 보관 기간이 30일이며 밀리초 단위로 즉시 읽을 수 있어 1년에 여러 차례 샘플을 추가해 joint genotyping을 다시 돌리는 gVCF에 알맞다. Glacier Instant Retrieval은 최소 보관 기간이 90일이지만 즉시 읽기를 지원하므로 새 variant caller를 시험하거나 드물게 재검증하는 CRAM 보관에 적합하다. 다만 전체 CRAM 240.4 TB를 매달 반복해 전면 스캔하는 워크로드라면 저빈도 계층의 읽기 부하가 커지므로 접근 주기에 맞추어 Standard-IA나 S3 Standard를 고른다. 특정 유전자 구간 몇 곳만 확인하는 작업은 CRAM과 BAM의 `.crai`, `.bai` 인덱스를 이용해 필요한 바이트 범위만 스트리밍하므로 전체 스캔보다 전송량과 읽기 횟수가 크게 줄어든다. FASTQ를 보관하는 Glacier Deep Archive는 최소 보관 기간이 180일이며 객체를 곧바로 읽을 수 없어 먼저 `RestoreObject` 요청으로 임시 사본을 복원해야 한다. 복원은 Standard 옵션이 보통 12시간, Bulk 옵션이 48시간 안에 끝나므로 대규모 재정렬을 계획할 때는 복원 대기 시간과 임시 사본의 유지 기간을 작업 일정에 포함해야 한다([AWS 2026, Understanding archive retrieval options](https://docs.aws.amazon.com/AmazonS3/latest/userguide/restoring-objects-retrieval-options.html)). 대규모 프로젝트의 저장소 점검은 미완료 multipart 삭제, 중간 파일 만료, 작은 객체 묶기, 접근 패턴별 계층 전환의 순서로 실행한다.
 
-![1,046.8 TB WGS 계층화 전후의 스토리지 배치와 읽기 빈도 및 복원 지연에 따른 클래스 선택](../assets/figures/ch23_fig03_cram-read-cost.png)
+![1,046.8 TB WGS 계층화 전후의 스토리지 배치와 읽기 빈도 및 복원 지연에 따른 클래스 선택](../assets/figures/ch23_fig03_cram-read-cost_v2.png)
 
 **그림 23-3. 1,046.8 TB WGS 계층화 전후의 저장소 배치와 읽기 패턴별 클래스 선택.** (a) 표 23-3의 규칙을 적용하기 전과 후의 파일별 용량 배치다. 적용 전에는 1,046.8 TB 전체가 S3 Standard에 있지만 적용 후에는 GenomicsDB 186.8 TB가 삭제되고 FASTQ, CRAM, gVCF가 각 계층으로 옮겨져 활성 S3 Standard 점유가 15.9 TB로 98.5% 줄어든다. (b) 연간 전체 스캔 횟수와 접근 지연 허용 범위에 따른 4개 스토리지 클래스 선택 기준과 CRAM, BAM 부분 구간 스트리밍 조회의 예외 조건이다.
 

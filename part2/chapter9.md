@@ -16,7 +16,7 @@ EC2에서 실행하는 EMR 클러스터는 primary, core, task라는 세 종류�
 
 Hail의 `MatrixTable`은 변이를 행, 샘플을 열로 둔 행렬이다(**그림9-1a**). 변이 데이터에서는 행을 `locus`와 `alleles`로 찾고 열을 샘플 이름 `s`로 찾는다. 각 행과 열에 대응하는 entry에는 샘플마다 다른 값이 들어간다. `GT`는 genotype, `AD`는 allele별 리드 수, `DP`는 전체 리드 수, `GQ`는 genotype의 신뢰도다. 변이의 annotation은 행 필드에, 표현형과 공변량은 열 필드에, 데이터 전체에 하나뿐인 값은 global 필드에 둔다 ([Hail 2026, MatrixTable Overview](https://hail.is/docs/0.2/overview/matrix_table.html)). 유전자별 annotation이나 샘플 정보처럼 행만 있는 표는 `Table`로 읽고 키가 같은 행이나 열에 결합한다. Hail은 MatrixTable의 행을 파티션으로 나누어 저장하고 코어들이 파티션을 동시에 읽어 계산한다(**그림9-1b**). 노드를 늘리면 동시에 계산하는 파티션이 늘어난다. 파티션이 코어보다 적으면 할 일이 없는 코어가 생기므로 코어 하나에 파티션을 적어도 2~4개 둔다 ([Hail 2026, MatrixTable.repartition](https://hail.is/docs/0.2/hail.MatrixTable.html#hail.MatrixTable.repartition)). 변이를 많이 걸러 내어 행이 얼마 없는 파티션이 늘었을 때는 파티션을 합치면 처리 시간을 줄일 수 있다.
 
-![그림 9-1. MatrixTable과 EMR 클러스터의 파티션 처리](../assets/figures/ch09_fig01_hail-partitions.png)
+![그림 9-1. MatrixTable과 EMR 클러스터의 파티션 처리](../assets/figures/ch09_fig01_hail-partitions_v2.png)
 
 **그림 9-1. MatrixTable과 EMR 클러스터의 파티션 처리.** (a) MatrixTable의 행, 열, entry, global 필드. 가로 점선은 파티션의 경계이고 파티션은 유전자와 관계없이 위치 순서로 나뉜다. `locus`에는 22번 염색체의 위치만 적었고 주황색은 참조와 다른 allele이 있는 genotype, `./.`은 판정하지 못한 genotype이다. (b) Core 노드와 task 노드에 있는 CPU 코어가 S3에 저장한 파티션을 하나씩 읽어 계산한다. 숫자는 파티션의 번호이고 초록색은 계산 중인 파티션, 회색은 대기 중인 파티션이다. (a)의 값과 (b)의 노드와 파티션 수는 가상의 예다.
 
@@ -28,7 +28,7 @@ Hail의 `MatrixTable`은 변이를 행, 샘플을 열로 둔 행렬이다(**그�
 
 **그림9-2**는 네 샘플의 같은 열두 위치를 project VCF와 VDS로 저장한 예다. Project VCF는 적어도 한 샘플에서 변이가 나온 위치만 행으로 두고 그 행에 모든 샘플의 genotype을 적는다(**그림9-2a**). 한 사람에게만 있는 변이에도 모든 샘플의 칸이 생기므로 코호트가 커질수록 `0/0`을 적은 칸이 많아진다. 행이 없는 위치에서는 모든 샘플이 참조 염기를 가졌는지, 리드가 부족해 genotype을 정하지 못했는지 알 수 없다. VDS는 `variant_data`와 `reference_data`라는 두 MatrixTable로 이루어진다(**그림9-2b**). `variant_data`에는 샘플마다 참조와 다른 genotype을 저장하고 변이를 찾는 프로그램에 따라 genotype을 정하지 못한 기록도 일부 들어간다. `reference_data`에는 reference block을 저장한다 ([Hail 2026, Variant Dataset](https://hail.is/docs/0.2/vds/index.html)). Reference block은 한 샘플에서 참조 염기로 판정된 이웃한 위치들을 시작 위치, 마지막 위치인 `END`, `DP`와 `GQ` 같은 품질 값으로 적은 한 줄의 기록이다. Hail 0.2.134부터는 VDS 파일에 `END` 대신 block의 길이인 `LEN`을 저장하고 읽을 때 `END`를 계산해 함께 보여 준다 ([Hail 2026, Change Log](https://hail.is/docs/0.2/change_log.html)). 이 block은 GVCF에서 온다. GVCF는 한 샘플의 변이와 참조 구간을 함께 적은 VCF이고 VDS는 여러 샘플의 GVCF를 `hl.vds.new_combiner`로 합쳐 만든다. GVCF에 있던 block을 그대로 옮기므로 VDS에서는 변이가 없는 위치에서도 샘플마다 참조로 판정했는지 확인할 수 있다.
 
-![그림 9-2. 같은 네 샘플을 저장한 project VCF와 VDS](../assets/figures/ch09_fig02_pvcf-vds.png)
+![그림 9-2. 같은 네 샘플을 저장한 project VCF와 VDS](../assets/figures/ch09_fig02_pvcf-vds_v2.png)
 
 **그림 9-2. 같은 네 샘플을 저장한 project VCF와 VDS.** (a) Project VCF에는 변이가 나온 두 위치의 행만 있고 행마다 네 샘플의 genotype이 모두 있다. (b) VDS의 `reference_data`는 샘플별 reference block을, `variant_data`는 변이가 나온 샘플의 genotype을 저장한다. 막대 안에는 `GQ`와 `END`를 적었고 `variant_data`의 빈 칸은 저장하지 않은 값이며 그 샘플이 참조로 판정되었는지는 `reference_data`에서 확인한다. S4는 9~12번 위치에 리드가 없다. (c) gnomAD v4.0의 엑솜 955,213개를 VDS로 저장한 용량과 project VCF로 저장했을 때의 추정 용량. (a)와 (b)는 가상의 GVCF 네 개를 Hail로 합쳐 얻은 결과다.
 
@@ -48,7 +48,7 @@ Hail의 `MatrixTable`은 변이를 행, 샘플을 열로 둔 행렬이다(**그�
 
 많은 사람을 모으면 한 위치에서 여러 allele이 발견된다. VCF의 `AD`는 allele마다 값을 하나씩 적고 `PL`은 가능한 이배체 genotype마다 리드와 얼마나 맞는지를 나타내는 값을 하나씩 적는다. Allele이 n개일 때 `PL` 값은 n(n+1)/2개이므로 allele이 2개이면 3개, 10개이면 55개, 100개이면 5,050개가 된다(**그림9-3b**). 한 사람은 그 가운데 많아야 두 종류를 가지므로 배열의 값 대부분은 그 사람에게 없는 allele을 가리킨다. 코호트에서 발견된 allele에 차례로 붙인 번호를 전역 번호라고 하면 VDS는 샘플마다 필요한 allele의 전역 번호만 `LA`에 적는다. `LA` 안에서의 순서가 그 샘플의 지역 번호이고 VDS는 지역 번호에 맞춘 `LGT`, `LAD`, `LPL`을 저장한다. 예를 들어 A, AA, AAA, AAAA, AAAAA가 발견된 위치에서 AA와 AAAA를 가진 샘플은 `LA=[0,1,3]`과 `LAD=[0,14,16]`으로 기록되고 전역 번호를 쓰면 `AD=[0,14,0,16,0]`이 된다(**그림9-3a**) ([Poterba et al. 2024](https://doi.org/10.1093/bioinformatics/btae746)). `LGT=1/2`의 1과 2는 지역 번호이므로 전역 genotype은 `1/3`이다. `hl.vds.local_to_global`은 지역 배열을 전역 배열로 펼친다. 이 변환은 정보를 더하지 않으면서 데이터를 크게 불릴 수 있으므로 project VCF를 만들 때처럼 전역 배열이 필요한 경우에만 쓴다 ([Hail 2026, local_to_global](https://hail.is/docs/0.2/vds/hail.vds.local_to_global.html)).
 
-![그림 9-3. Local allele의 번호와 PL 배열의 길이](../assets/figures/ch09_fig03_local-alleles.png)
+![그림 9-3. Local allele의 번호와 PL 배열의 길이](../assets/figures/ch09_fig03_local-alleles_v2.png)
 
 **그림 9-3. Local allele의 번호와 PL 배열의 길이.** (a) Allele 다섯 개가 발견된 위치에서 AA와 AAAA를 가진 샘플의 `AD`를 전역 번호와 지역 번호로 저장한 예. 주황색은 샘플이 가진 allele, 흰색은 참조 allele, 회색은 샘플에 없는 비참조 allele이다. (b) Allele 수에 따라 샘플 하나에 저장하는 값의 수. 가로축과 세로축은 로그 눈금이고 회색 점은 `PL`, 남색 점은 `LPL`이다. 두 선의 간격은 `LPL`을 써서 줄어드는 비율이다. `LPL`은 지역 번호로 저장한 `PL`이고 allele이 3개 이상일 때는 참조와 비참조 allele 두 개를 저장한 경우의 값이다. Allele이 2개나 3개이면 두 값이 같다.
 

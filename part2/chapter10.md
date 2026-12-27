@@ -8,7 +8,7 @@
 
 HealthOmics는 저장(storage), 워크플로(workflows), 분석(analytics)의 세 구성 요소로 이루어지며 하나만 쓰거나 묶어서 쓸 수 있다([AWS 2026, What is AWS HealthOmics?](https://docs.aws.amazon.com/omics/latest/dev/what-is-healthomics.html)). 저장에는 시퀀싱 읽기를 담는 sequence store와 참조 유전체를 담는 reference store가 있고 FASTQ 한 쌍이나 BAM 하나처럼 함께 등록한 읽기 파일의 단위를 read set이라고 부른다. 워크플로는 Nextflow, WDL, CWL 같은 워크플로 언어를 써서 작성한 파이프라인을 받아 실행한다. 등록한 파이프라인 정의를 workflow, 그 정의를 한 번 실행한 것을 run이라고 부른다. Run은 정렬이나 변이 탐색 같은 task로 나뉘며 계산 자원은 task마다 할당된다. 분석에는 VCF를 변이 테이블로 바꾸는 variant store와 주석 파일을 테이블로 바꾸는 annotation store가 있다. 이 두 저장소는 2025년 11월 7일부터 신규 고객을 받지 않으며 기존 고객만 계속 쓴다([AWS 2026, Variant store and annotation store availability change](https://docs.aws.amazon.com/omics/latest/dev/variant-store-availability-change.html)). 같은 문서는 데이터 변환 서비스인 AWS Glue나 Amazon EMR의 Hail(9장)로 VCF를 변환해 S3 table bucket의 Iceberg 테이블에 저장하고 Amazon Athena로 질의하는 방법을 대안으로 안내한다. Iceberg는 S3에 저장한 파일을 SQL로 질의하게 해 주는 테이블 형식이다. 테이블 형식과 변환 과정은 18장에서 다룬다. 새로 시작하는 연구실이 쓸 수 있는 구성 요소는 저장과 워크플로다. **그림10-1a**에는 세 구성 요소가 담거나 만드는 데이터를 함께 그렸다.
 
-![그림 10-1. HealthOmics의 구성 요소와 리전별 분석 경로](../assets/figures/ch10_fig01_healthomics-components.png)
+![그림 10-1. HealthOmics의 구성 요소와 리전별 분석 경로](../assets/figures/ch10_fig01_healthomics-components_v2.png)
 
 **그림 10-1. HealthOmics의 구성 요소와 리전별 분석 경로.** (a) 저장은 읽기와 참조 유전체를 보관한다. 여기서는 정렬된 BAM을 read set으로 등록한 예를 그렸고 붉은 칸은 참조 유전체와 다른 염기다. 염색체 이름은 테이블에서 생략했다. 워크플로는 파이프라인 정의를 task로 나누어 실행하며 초록색 사각형 하나는 vCPU 하나다. 분석은 변이와 주석을 테이블로 바꾸지만 2025년 11월 7일부터 신규 고객을 받지 않는다. 읽기 서열과 테이블의 값은 가상의 예다. (b) 서울 리전에서는 S3의 FASTQ를 run에 바로 지정한다. 버지니아 북부 리전에서는 S3에서 바로 지정하는 방법과 sequence store에 read set으로 등록한 뒤 지정하는 방법을 모두 쓸 수 있다. 두 리전 모두 run의 결과는 S3에 저장된다. FASTQ와 read set의 색 칸은 염기를 나타낸다. 참조 유전체 입력은 생략했다.
 
@@ -140,7 +140,7 @@ process {
 
 파이프라인의 마지막 단계에서 실패한 run을 처음부터 다시 실행하면 몇 시간 걸린 정렬도 다시 계산한다. Call caching은 끝난 task의 출력을 S3에 저장해 두었다가 다음 run에서 같은 계산이 나오면 그 출력을 쓰는 기능이다([AWS 2026, How call caching works](https://docs.aws.amazon.com/omics/latest/dev/how-run-cache.html)). 기본으로 꺼져 있으며 S3 위치를 지정해 run cache를 만들고 `start-run`의 `--cache-id`로 지정해야 쓸 수 있다. HealthOmics는 Nextflow가 쓰는 비교 방식에 S3 객체의 ETag와 컨테이너 이미지의 내용으로 계산한 고유 값(digest)을 더해 앞 run과 같은 계산인지 판단한다. 실패한 run의 결과만 저장하는 방식(`CACHE_ON_FAILURE`)과 모든 run의 결과를 저장하는 방식(`CACHE_ALWAYS`)이 있다. 많은 샘플을 한꺼번에 실행할 때 뒤의 방식을 쓰면 저장량과 내보내는 시간이 늘어난다. Nextflow에서는 23.10 이후 버전에서 쓸 수 있고 컨테이너와 출력이 정의된 task만 저장된다. 실행할 때마다 바뀌는 값을 매개변수로 넘긴 task와 재시도한 task의 출력은 저장 대상에서 빠진다. 정렬이 둘째 시도에서 성공했다면 다음 run에서 정렬을 다시 계산한다. 난수나 현재 시각을 쓰는 task는 같은 입력에서도 출력이 달라질 수 있으므로 process에 `cache false`를 적어 저장 대상에서 뺀다([AWS 2026, Engine-specific caching features](https://docs.aws.amazon.com/omics/latest/dev/workflow-cache-per-engine.html)). Run 전체의 최대 실행 시간을 넘겼거나 파일시스템의 용량 부족으로 실패하면 출력이 저장되지 않는다. Run의 IAM Role에는 cache를 두는 S3 위치에 접근하는 권한도 필요하다([AWS 2026, Using the run cache](https://docs.aws.amazon.com/omics/latest/dev/workflow-cache-startrun.html)). **그림10-2**에 run 하나의 구조와 변이 탐색에서 실패한 run을 고쳐 다시 시작했을 때 계산하는 task를 그렸다.
 
-![그림 10-2. Nextflow run의 구조와 call caching](../assets/figures/ch10_fig02_run-tasks-cache.png)
+![그림 10-2. Nextflow run의 구조와 call caching](../assets/figures/ch10_fig02_run-tasks-cache_v2.png)
 
 **그림 10-2. Nextflow run의 구조와 call caching.** (a) Run 하나에서 정렬, 중복 표시, 변이 탐색 task가 차례로 실행된다. Task 사이의 화살표는 실행 순서이고 task와 run storage 사이의 화살표는 파일을 읽고 쓰는 방향이다. 나머지 화살표는 입력과 결과의 이동이다. BAM의 흰 막대는 중복으로 표시한 읽기이며 참조 유전체 입력은 생략했다. 이 예에서는 `publishDir`로 VCF만 지정해 S3 결과 버킷에 저장했으며 run storage는 run이 끝나면 지워진다. (b) 첫 run은 변이 탐색에서 메모리가 부족해 실패했고 run을 끝내는 내보내기 단계에서 정렬과 중복 표시의 출력이 run cache에 저장되었다. 메모리를 늘린 둘째 run은 저장된 두 출력을 가져와 변이 탐색부터 계산하고 VCF를 S3로 내보낸다. 두 run의 시작 시점을 왼쪽에 맞추어 그렸다. 파이프라인의 단계, vCPU 수, 막대의 길이는 가상의 예다.
 
@@ -168,7 +168,7 @@ Ready2Run은 외부 회사가 HealthOmics에 올려 둔 파이프라인을 입�
 
 FASTQ가 올라올 때마다 run을 시작하면 한 쌍의 FASTQ 가운데 첫 파일(R1)만 도착한 샘플도 분석하게 된다. 회사가 모든 파일을 올린 뒤 마지막에 메타데이터 파일을 올리기로 정하고 자동화는 이 파일이 생겼을 때만 시작한다. 첫 단계에서 목록에 적힌 파일이 모두 있는지, 체크섬이 맞는지, 샘플 ID가 연구실이 보낸 의뢰 목록과 같은지를 검사한다. 통과한 샘플은 run의 입력이 되고 sequence store를 쓰는 연구실은 이때 read set으로 등록한다. 검사에서 걸린 샘플은 분석하지 않고 담당자에게 알린다. 파일이 손상되었으면 회사에 재전송을 요청하고 회사는 그 샘플만 적은 새 메타데이터 파일을 마지막에 올린다. 샘플 ID가 다르면 담당자가 의뢰 기록을 보고 바로잡는다. 분석이 끝나면 정렬률, 평균 깊이, 중복률을 연구실의 기준과 비교해 품질을 확인한다. 샘플이 뒤바뀌었는지는 유전체 데이터로 추정한 성별을 의뢰 정보와 비교해 확인한다. 성별이 같은 샘플끼리 바뀐 경우는 이 방법으로 찾을 수 없으므로 SNP array 같은 기존 genotype 자료나 가족 관계가 있으면 함께 비교한다. 기준에 못 미친 샘플을 다시 시퀀싱할지, 분석에서 뺄지는 담당자가 정하고 이유를 기록한다. AWS는 HealthOmics의 사용자에게 결과를 사람이 검토하는 절차를 두라고 요구하며 진단이나 치료 판단에 참고할 결과도 여기에 든다([AWS 2026, What is AWS HealthOmics?](https://docs.aws.amazon.com/omics/latest/dev/what-is-healthomics.html)). **그림10-3**에 샘플 세 개 가운데 하나의 체크섬이 맞지 않는 납품의 처리 과정을 그렸다.
 
-![그림 10-3. 시퀀싱 회사의 납품에서 샘플별 결과까지](../assets/figures/ch10_fig03_delivery-to-results.png)
+![그림 10-3. 시퀀싱 회사의 납품에서 샘플별 결과까지](../assets/figures/ch10_fig03_delivery-to-results_v2.png)
 
 **그림 10-3. 시퀀싱 회사의 납품에서 샘플별 결과까지.** 시퀀싱 회사는 FASTQ를 먼저 올리고 메타데이터 파일을 마지막에 올린다. 메타데이터 파일이 도착하면 FASTQ를 읽어 계산한 체크섬을 회사가 준 값과 비교한다. 파일의 유무와 샘플 ID 검사는 그림에서 생략했다. 통과한 S01과 S02는 샘플마다 run이 하나씩 시작되고 각 run이 VCF와 QC 지표를 결과 버킷에 저장한다. 두 run이 끝나면 지표를 모아 코호트 QC를 실행하고 보고서를 저장한다. 코호트 QC 막대그래프의 점선은 연구실이 정한 최소 평균 깊이다. S03은 R2의 체크섬이 달라 run이 시작되지 않는다. 담당자의 요청을 받은 회사가 S03의 FASTQ와 새 메타데이터 파일을 다시 올리면 같은 검사를 거쳐 분석하고 코호트 QC는 S03을 넣어 다시 실행한다. 체크섬은 앞의 네 글자만 적었다. 샘플 ID, 체크섬, 평균 깊이는 가상의 예다.
 

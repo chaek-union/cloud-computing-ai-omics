@@ -8,9 +8,9 @@
 
 **그림18-1**은 샘플 하나가 지나는 경로다. 시퀀싱 센터가 FASTQ를 S3 버킷에 올리면 연구실은 파일을 샘플 정보와 함께 등록한다. 워크플로가 리드를 참조 유전체에 정렬하고 variant calling을 실행해 VCF를 만든다. 변환 작업은 VCF와 annotation을 테이블의 행으로 바꾸어 저장한다. 연구자는 Athena에서 SQL로 테이블을 질의하고 결과를 표와 그래프로 정리해 보고서를 쓴다. AWS가 공개한 변이 해석 예제는 이 가운데 VCF 이후의 순서를 보인다. S3에 올라온 VCF가 HealthOmics의 VEP 워크플로를 시작하고 annotation을 더한 VCF를 S3 Tables의 테이블로 바꾼 뒤 Athena와 AI 에이전트가 질의한다 ([AWS 2025, Accelerating genomics variant interpretation](https://aws.amazon.com/blogs/machine-learning/accelerating-genomics-variant-interpretation-with-aws-healthomics-and-amazon-bedrock-agentcore/)). 단계를 옮길 때마다 앞 단계의 식별자를 함께 넘긴다. 파일에는 HealthOmics가 등록할 때 주는 read set ID, variant calling 결과에는 워크플로를 한 번 실행할 때마다 생기는 run ID, 질의 결과에는 그 시점의 테이블을 가리키는 snapshot ID를 쓴다.
 
-![그림 18-1. 한 샘플이 납품에서 보고까지 지나는 경로](../assets/figures/ch18_fig01_sample-path.png)
+![그림 18-1. 한 샘플이 납품에서 보고까지 지나는 경로](../assets/figures/ch18_fig01_sample-path_v2.png)
 
-**그림 18-1. 한 샘플이 납품에서 보고까지 지나는 경로.** 위에서부터 단계마다 다루는 데이터, 데이터를 저장하거나 처리하는 AWS 서비스, 다음 단계로 넘기는 식별자와 기록을 보인다. CRAM의 검은 막대는 참조 서열이고 회색 막대는 리드이며 리드의 초록색 칸은 염기 A, 파란색 칸은 염기 C다. 노란색은 예로 든 변이를 가리킨다. 왼쪽 칸은 AWS 밖의 기관, 오른쪽 칸은 사람의 검토다. FASTQ를 둘 곳과 워크플로를 실행할 서비스는 위아래 둘 가운데 하나를 고른다. FASTQ를 S3에만 두면 객체의 경로와 체크섬이 read set ID를 대신한다. 변이는 실제 기록이고 샘플과 리드는 가상의 예다.
+**그림 18-1. 한 샘플이 납품에서 보고까지 지나는 경로.** 단계마다 다루는 데이터 아래에 그 데이터를 저장하거나 처리하는 AWS 서비스를 놓았다. 화살표 위의 꼬리표는 다음 단계로 넘기는 식별자와 기록이다. CRAM의 검은 막대는 참조 서열이고 회색 막대는 리드이며 리드의 초록색 칸은 염기 A, 파란색 칸은 염기 C다. 노란색은 예로 든 변이를 가리킨다. AWS Cloud 테두리의 왼쪽은 AWS 밖의 기관과 사람의 검토다. FASTQ를 둘 곳과 워크플로를 실행할 서비스는 둘 가운데 하나를 고른다. FASTQ를 S3에만 두면 객체의 경로와 체크섬이 read set ID를 대신한다. 변이는 실제 기록이고 샘플과 리드는 가상의 예다.
 
 **표18-1**에는 단계마다 확인할 질문과 보관할 산출물을 정리했다. 단계마다 나오는 기록은 그때 보관하지 않으면 나중에 다시 만들 수 없는 것이 많다. 센터가 보낸 체크섬을 보관하지 않으면 파일이 전송 중에 손상되었는지 나중에 확인할 수 없고 워크플로의 버전과 매개변수는 실행할 때 적지 않으면 나중에 추측하게 된다. 분석이 끝난 뒤 한꺼번에 정리하려고 하면 담당자가 바뀌었거나 로그가 지워진 경우가 생긴다. CRAM과 VCF를 빼면 표의 산출물은 작은 텍스트 파일이어서 차지하는 저장 공간이 거의 없다. 연구실은 샘플마다 폴더를 하나씩 만들어 이 파일들을 함께 두거나 샘플 ID를 key로 하는 관리 테이블에 위치를 적는다. 어느 방법을 쓰든 샘플 ID는 모든 단계에서 같은 표기로 쓴다. 암호화와 접근 권한은 19장에서, 원본과 중간 파일을 얼마나 보관할지는 23장에서 설명한다.
 
@@ -47,7 +47,7 @@ WGS와 유전자 패널의 전처리는 품질 확인, 정렬, 중복 리드 표
 
 VCF는 한 줄에 한 위치의 변이를 쓰는 텍스트 형식이다. 여러 샘플을 한 run에서 함께 genotyping하면 VCF 하나에 샘플마다 열이 하나씩 생긴다. 파일을 주고받거나 한 샘플의 변이를 훑어보기에는 편하지만 코호트 전체에 질문하기에는 불편하다. BRCA1의 변이를 가진 사람을 찾으려면 줄마다 `INFO` 열의 긴 문자열을 나누어 유전자 이름을 찾고 수백 개의 샘플 열을 하나씩 검사해야 한다. 샘플이 새로 들어올 때마다 VCF를 다시 합쳐야 하는 문제도 있다. **그림18-2a**처럼 샘플과 변이의 조합마다 행 하나를 만들면 두 문제가 모두 풀린다. VCF 한 줄에 샘플이 셋 있고 그중 P001과 P003만 변이를 가졌으면 테이블에는 두 행이 생긴다. 새 샘플은 기존 행을 고치지 않고 아래에 행을 더하면 된다. 샘플 ID, run ID, 염색체, 위치, `REF`, `ALT`, genotype, 리드 수는 저마다 열이 되어 SQL의 조건으로 바로 쓸 수 있다. `INFO`에 있던 유전자 이름과 아미노산 변화는 샘플이 달라도 같은 값이므로 annotation 테이블에 따로 저장한다.
 
-![그림 18-2. VCF 한 줄이 테이블의 행으로 바뀌는 과정](../assets/figures/ch18_fig02_vcf-to-rows.png)
+![그림 18-2. VCF 한 줄이 테이블의 행으로 바뀌는 과정](../assets/figures/ch18_fig02_vcf-to-rows_v2.png)
 
 **그림 18-2. VCF 한 줄이 테이블의 행으로 바뀌는 과정.** (a) VCF 한 줄에서 변이를 가진 P001과 P003만 `variants` 테이블의 행이 된다. 같은 바탕색은 VCF에서 테이블로 옮긴 같은 값이다. `run_id`는 변환 작업이 더하는 값이다. VCF의 `ID`, `QUAL`, `FILTER` 열과 `CSQ`의 일부, 테이블의 일부 열은 생략했다. (b) P001과 P004를 함께 호출한 VCF의 예다. `ALT`가 둘인 줄은 먼저 두 줄로 나눈다. 위치가 같아도 `ALT`가 다르면 ClinVar의 다른 기록과 결합한다. ClinVar VCF의 `17`은 `chr17`로 바꾼 뒤 결합하며 코돈과 아미노산 변화는 설명하려고 더했다. (b)에서 염기 칸의 색은 염기의 종류다. BRCA1은 참조 서열의 반대 가닥에 있어서 `A`가 `C`로 바뀌면 코돈은 TGT에서 GGT로, `G`로 바뀌면 CGT로 바뀐다. 같은 위치의 A>T 기록은 생략했다. 변이의 위치와 분류는 ClinVar의 실제 기록이고 샘플과 genotype은 가상의 예다.
 
@@ -63,7 +63,7 @@ HealthOmics에는 VCF를 받아 테이블로 바꾸어 주는 variant store와 a
 
 변환한 테이블은 Parquet 파일로 저장한다. Parquet는 행을 row group으로 나누고 row group 안에서는 같은 열의 값을 column chunk로 모아 쓴다 ([Apache Parquet](https://github.com/apache/parquet-format)). 그래서 질의에 필요한 열만 읽을 수 있다. 파일에는 값의 최솟값과 최댓값도 들어 있어서 조건에 맞지 않는 부분을 건너뛸 수 있다 ([AWS 2026, Use columnar storage formats](https://docs.aws.amazon.com/athena/latest/ug/columnar-storage.html)). 테이블이 커지면 Parquet 파일은 수백 개로 늘어난다. 이때 어느 파일이 지금의 테이블에 속하는지 적어 두는 형식이 Apache Iceberg다. Iceberg는 파일 목록을 manifest라는 파일에 적고(read set을 가져올 때 쓰는 manifest와는 다른 파일이다), 테이블을 고칠 때마다 그 시점의 목록을 가리키는 snapshot을 만든다. **그림18-3a**에서 P004의 행을 더하면 Parquet 파일 하나와 새 snapshot이 생기고 이전 파일은 그대로 있다. 이전 snapshot을 지정하면 P004를 더하기 전의 테이블을 다시 질의할 수 있다. 행을 고치거나 지우는 일, 열을 더하는 일도 기존 질의를 다시 쓰지 않고 할 수 있다 ([AWS 2026, Query Apache Iceberg tables](https://docs.aws.amazon.com/athena/latest/ug/querying-iceberg.html)).
 
-![그림 18-3. Iceberg 테이블의 파일과 질의가 읽는 부분](../assets/figures/ch18_fig03_iceberg-files.png)
+![그림 18-3. Iceberg 테이블의 파일과 질의가 읽는 부분](../assets/figures/ch18_fig03_iceberg-files_v2.png)
 
 **그림 18-3. Iceberg 테이블의 파일과 질의가 읽는 부분.** (a) Glue Data Catalog는 테이블의 현재 metadata 파일을 가리키고 그 파일에 snapshot의 목록이 있다. Snapshot은 manifest를 거쳐 Parquet 파일을 가리킨다. 둘 사이의 manifest list와 이전 metadata 파일은 생략했다. P004를 더하면 Parquet 파일 하나와 manifest 2, snapshot 2가 새로 생긴다. Manifest 1은 바뀌지 않으며 두 snapshot이 함께 가리킨다. 17번 염색체의 파티션만 그렸고 행은 파일마다 하나만 적었다. (b) 17번 염색체의 BRCA1 구간에서 샘플 ID를 찾는 질의가 읽는 부분을 노란색으로 표시했다. 파티션은 폴더로 나타냈지만 실제로는 manifest에 적힌 파티션 값으로 파일을 고른다. 17번 염색체의 세 파일 가운데 `file_1`의 일부 열만 확대했다. Row group 옆의 숫자는 그 안에 든 `pos`의 최솟값과 최댓값이다. 샘플, 날짜, 파일과 row group의 수는 가상의 예다.
 

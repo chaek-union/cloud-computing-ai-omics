@@ -31,7 +31,7 @@ ImmunoScape는 싱가포르와 샌디에이고에서 TCR 세포치료제를 개�
 
 Goldfinch Bio는 신장 질환 환자 수천 명의 전장 유전체에서 구조적 변이를 찾으려고 Broad Institute의 GATK-SV를 AWS로 옮겼다. 개발은 AWS 파트너사인 Loka와 함께 했다. GATK-SV는 Cromwell로 실행하는 워크플로이며 1000 Genomes 샘플 156개를 처리할 때 AWS Batch 작업이 약 12,500개 실행되고 파일이 수백만 개 생긴다. 처음에는 작업마다 S3에서 입력을 내려받고 결과를 다시 올렸으며 이 전송 때문에 실행이 크게 느려졌다. 모든 작업이 FSx for Lustre를 함께 마운트하도록 바꾸자 같은 조건의 실행 시간이 60시간 53분에서 30시간으로 줄었다(**그림22-1c**). 여기에는 CRAM을 BAM으로 바꾼 시간이 S3 실행에 8시간, FSx 실행에 4시간 들어 있다. 여러 샘플의 증거 파일을 모으는 GatherBatchEvidence 단계의 차이가 24시간 31분과 6시간 53분으로 가장 컸다. FSx 결과를 S3 결과와 비교한 precision은 0.95, recall은 0.96이었다 ([AWS 2022, Using Structural Variant Analysis on AWS with Amazon FSx for Lustre in Novel Therapeutic Discovery](https://aws.amazon.com/blogs/industries/using-structural-variant-analysis-on-aws-with-amazon-fsx-for-lustre-in-novel-therapeutic-discovery/)). 파일을 적게 만드는 파이프라인이라면 S3만으로 충분할 수 있으므로 작업 시간에서 파일 전송이 차지하는 비율부터 잰다. Goldfinch Bio는 자금을 더 구하지 못해 2023년 1월 폐업했다 ([BioSpace 2023, Karuna Plucks Goldfinch's TRPC4/5 Assets for Anxiety, Mood Disorders](https://www.biospace.com/karuna-plans-to-repurpose-goldfinch-s-trpc4-5-candidates-for-anxiety-mood-disorders)). 회사가 공개한 [코드 저장소](https://github.com/goldfinchbio/aws-gatk-sv)도 더 관리하지 않으며 Loka의 저장소를 쓰라고 안내한다.
 
-![그림 22-1. 세 회사의 처리량과 실행 시간](../assets/figures/ch22_fig01_scale-out-cases.png)
+![그림 22-1. 세 회사의 처리량과 실행 시간](../assets/figures/ch22_fig01_scale-out-cases_v2.png)
 
 **그림 22-1. 세 회사의 처리량과 실행 시간.** (a) Takeda가 하루에 처리한 RNA-seq 샘플 수. 점 하나가 샘플 100개다. 아래 막대는 20,000개를 분석한 기간이며 모두 회사가 발표한 값이다. (b) ImmunoScape가 공개한 Nextflow 실행 기록 하나. 막대는 작업 하나이고 아래 그래프는 동시에 실행된 작업 수다. 시작 시각은 원문의 그림에서 읽은 근삿값이며 1분 안팎의 작업은 아래 그래프에서 뺐다. 분홍 영역은 가장 바쁠 때의 6개와 비교한 차이이며 작업마다 쓰는 메모리는 다르다. (c) Goldfinch Bio의 GATK-SV 실행. S3만 쓸 때는 작업마다 파일을 내려받고 올리며 FSx for Lustre를 쓸 때는 모든 작업이 같은 파일시스템을 마운트한다. 막대는 1000 Genomes 샘플 156개를 MELT 없이 처리한 단계별 시간이다.
 
@@ -53,7 +53,7 @@ Seven Bridges는 자기 플랫폼에서 계산을 실행한다. 이 회사는 20
 
 Relevance Lab의 Research Gateway는 기관의 전산팀이 여러 연구실에 AWS를 나누어 줄 때 쓴다. 과제마다 AWS 계정을 따로 두어 권한과 자원 사용을 나눈다. 연구자는 AWS Service Catalog로 만든 목록에서 S3 버킷, RStudio, Nextflow 환경을 골라 직접 만든다. 유전체 파이프라인은 nf-core와 GATK에서 고를 수 있고 계산은 AWS Batch나 AWS ParallelCluster로 만든 Slurm 클러스터에서 실행한다. 과제의 공용 파일은 S3에 두고 사용량 추적과 한도 관리는 AWS Budgets로 과제, 연구자, 파이프라인별로 집계한다. 설정한 한도에 이르면 과제의 자원을 멈추거나 종료할 수 있다 ([AWS 2022, Accelerating Genomics and High Performance Computing on AWS with Relevance Lab Research Gateway Solution](https://aws.amazon.com/blogs/apn/accelerating-genomics-and-high-performance-computing-on-aws-with-relevance-lab-research-gateway-solution/)). AWS Marketplace에서 구독해 도입할 수 있으며 기관 조건에 맞는 이용 방식은 제품 안내 페이지에서 확인한다. Relevance Lab이 운영하는 SaaS로 쓰거나 기관의 AWS 환경에 직접 설치할 수 있다 ([AWS Marketplace 2026, RLCatalyst Research Gateway](https://aws.amazon.com/marketplace/pp/prodview-m62pzs2sjsqpi)).
 
-![그림 22-2. 데이터와 계산이 있는 계정](../assets/figures/ch22_fig02_data-brokers.png)
+![그림 22-2. 데이터와 계산이 있는 계정](../assets/figures/ch22_fig02_data-brokers_v2.png)
 
 **그림 22-2. 데이터와 계산이 있는 계정.** (a) Basepair는 고객이 만든 IAM Role의 임시 자격 증명으로 고객 계정의 S3와 HealthOmics를 쓴다. (b) Seven Bridges는 고객 버킷의 파일을 가리키는 alias를 프로젝트에 만들고 플랫폼에서 계산한 뒤 결과를 버킷으로 내보낸다. (c) Research Gateway는 과제마다 AWS 계정을 나누고 연구자가 목록에서 고른 자원을 그 계정에 만들며 사용량 한도를 확인한다. 과제 이름, 과제별 자원, 한도 막대의 길이는 가상의 예다.
 
@@ -73,7 +73,7 @@ Helical의 `Bio Foundation Model Platform for In-Silico Labs`는 유전체 found
 
 교토대 센터는 기관 서버, 교토대와 도쿄대의 슈퍼컴퓨터, 학술 클라우드 mdx, AWS를 학술망 SINET으로 연결했다. 여기서 11,238명의 전장 유전체를 모아 변이를 함께 판정하는 joint genotyping을 실행했다. 유전체를 3,169개 구간으로 나누면 구간마다 따로 계산할 수 있지만 구간 하나의 데이터베이스가 파일 4,506~9,314개로 되어 있다. 모든 작업이 한 파일시스템을 쓰면 약 3,000만 개의 파일에 한꺼번에 접근하게 된다. 교토대 슈퍼컴퓨터에서는 초당 파일 접근이 200,000회를 초과해 관리자가 50,000회 미만으로 제한했고 그곳의 작업은 다른 시스템으로 옮겼다. 도쿄대 슈퍼컴퓨터는 작업 시간이 이틀로 제한되어 이 단계에 쓰지 못했다. AWS로 보낸 구간은 기관 서버에서 파일을 압축해 하나로 묶고 EC2 인스턴스마다 붙인 EBS에서 풀어 계산했다(**그림22-3a**). 인스턴스가 서로 다른 디스크를 쓰므로 동시에 실행하는 작업을 늘려도 파일 접근이 한곳에 몰리지 않는다. 센터는 AWS에서 `r5.large` Spot 인스턴스를 최대 320대까지 써서 3,169개 가운데 2,371개 구간을 처리했다(**그림22-3b**). 구간당 평균 시간은 기관 서버에서 307시간, mdx에서 95시간, AWS에서 19시간이었다. 기관 서버와 mdx에서는 파일 접근이 몰리지 않도록 동시에 실행하는 작업 수를 제한했는데도 구간 하나에 걸린 시간이 더 길었다. Spot 인스턴스가 중단되면 이미 계산한 부분을 건너뛰고 이어서 계산하도록 스크립트를 만들었고 2,371개 가운데 968개 구간이 한 번 이상 다시 시작했다 ([Nagasaki et al. 2023, *Human Genome Variation*](https://doi.org/10.1038/s41439-023-00231-2)). 같은 분석을 여러 시스템에서 실행하려고 프로그램은 Singularity 컨테이너로 고정했다. AWS에서도 기관 서버와 같은 Slurm을 써서 파이프라인을 거의 고치지 않고 옮겼다.
 
-![그림 22-3. 교토대의 joint genotyping 작업 분배](../assets/figures/ch22_fig03_hybrid-cloud.png)
+![그림 22-3. 교토대의 joint genotyping 작업 분배](../assets/figures/ch22_fig03_hybrid-cloud_v2.png)
 
 **그림 22-3. 교토대의 joint genotyping 작업 분배.** (a) 구간별 데이터베이스를 기관 서버에서 파일 하나로 압축해 AWS로 보낸다. EC2 인스턴스는 맡은 구간의 파일을 자기 EBS에서 풀어 계산하고 결과를 기관 서버로 보낸다. 구간은 세 개만 그렸다. (b) 시스템마다 처리한 구간 수와 구간당 평균 시간. 세 시스템의 합은 3,169개다. 자료는 Nagasaki et al. 2023의 표 2에서 가져왔다.
 

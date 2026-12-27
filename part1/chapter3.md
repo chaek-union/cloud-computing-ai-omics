@@ -24,7 +24,7 @@ AWS 데이터센터에는 CPU 코어가 백 개를 넘고 메모리가 수 테�
 
 EC2에서 빌릴 서버의 사양 조합을 인스턴스 유형(instance type)이라 하며 이름은 시리즈, 세대, 옵션, 크기를 차례로 적은 규칙을 따른다 ([AWS 2026, Amazon EC2 instance type naming conventions](https://docs.aws.amazon.com/ec2/latest/instancetypes/instance-type-names.html)). **그림3-1a**의 `c8gd.8xlarge`에서 첫 글자 `c`는 계산 비중이 큰 작업에 맞춘 compute optimized 시리즈이고 숫자 `8`은 8세대다. 세대 뒤에 붙는 옵션 글자 `g`는 AWS Graviton 프로세서를, `d`는 물리 서버 본체에 장착된 고속 로컬 NVMe SSD가 있음을 뜻한다. 점(`.`) 뒤의 `8xlarge`는 서버 크기를 가리키며 32 vCPU를 의미하고 `c` 시리즈에서 이 크기의 메모리는 64 GiB다. 점 앞의 시리즈, 세대, 옵션을 합친 `c8gd` 같은 묶음을 인스턴스 패밀리(instance family)라 부른다. 시리즈 글자는 용도에 따라 나뉘어 `m`은 범용, `c`는 계산 최적화, `r`은 메모리 최적화, `i`와 첫 글자 `d`는 로컬 저장 장치 최적화에 해당한다. 가속기 계열에서는 `g`가 그래픽과 추론 및 중규모 딥러닝 모델 학습에 쓰는 GPU, `p`가 대규모 딥러닝 학습에 쓰는 GPU, `f`가 FPGA를 갖춘 유형이고 `hpc`는 노드 사이의 통신이 잦은 고성능 계산에 맞춘 유형이다. 오믹스 분석에서 정렬, variant calling, 품질 관리(QC), 대화형 노트북처럼 소프트웨어를 직접 설치해 실행하는 작업은 이 이름 규칙을 읽어 하드웨어 구성을 빠르게 가늠할 수 있다.
 
-![그림 3-1. EC2 인스턴스 이름과 크기](../assets/figures/ch03_fig01_instance-name.png)
+![그림 3-1. EC2 인스턴스 이름과 크기](../assets/figures/ch03_fig01_instance-name_v2.png)
 
 **그림 3-1. EC2 인스턴스 이름과 크기.** (a) `c8gd.8xlarge`의 각 글자가 가리키는 서버의 구성. 시리즈는 vCPU 하나당 메모리를 정하고 크기는 vCPU, 메모리, 로컬 SSD의 양을 정한다. 메모리 막대 하나는 8 GiB이다. (b) `c8gd` 패밀리에서 `xlarge`부터 `8xlarge`까지 크기가 두 배씩 커질 때 함께 늘어나는 vCPU(물리 코어), 메모리(막대 하나 8 GiB), 로컬 NVMe SSD 용량.
 
@@ -56,7 +56,7 @@ EC2에서 빌릴 서버의 사양 조합을 인스턴스 유형(instance type)�
 
 분석 작업을 느리게 만들거나 중단시키는 가장 부족한 하드웨어 자원을 병목(bottleneck)이라 한다. 인스턴스 시리즈는 분석 단계에서 먼저 포화되는 자원을 가장 효율적으로 갖춘 유형으로 고른다. **그림3-2b**는 대표적인 오믹스 작업 네 가지의 CPU, 메모리, 디스크 입출력, GPU 점유 양상과 대응 시리즈를 나란히 보인다. 리드를 기준 유전체에 맞추는 `bwa-mem2` 정렬(alignment)과 샘플 단위 variant calling은 여러 스레드로 계산을 나눌 수 있고 CPU 연산이 대부분을 차지하므로 메모리가 충분한 범위에서 `c` 시리즈를 우선 시험한다. 여러 샘플의 변이를 합치는 joint genotyping, 대형 annotation 표의 결합, 사람 유전체 인덱스가 약 31 GB에 이르는 STAR 정렬, 대규모 genotype 분석 도구인 Hail의 집계처럼 메모리가 먼저 차오르는 단계에는 vCPU당 8 GiB 메모리를 제공하는 `r` 시리즈를 쓴다. BAM 파일의 리드를 유전체 좌표순으로 정렬(sort)하는 `samtools sort`는 전체 리드를 메모리에 담지 못하면 부분별로 정렬한 임시 BAM 파일을 디스크에 기록한 뒤 마지막에 병합한다. `samtools sort`의 스레드당 메모리 사용량은 `-m` 옵션으로 정하며 기본값은 768 MiB다 ([Samtools 2026, samtools-sort](https://www.htslib.org/doc/samtools-sort.html)). 수백 GB 규모의 임시 파일을 빠르게 읽고 쓰는 단계에는 `i` 시리즈나 `c8gd`처럼 로컬 NVMe SSD가 달린 유형이 알맞다. GPU가 필요한 딥러닝 기반 유전체 서열 모델, 단백질 구조 예측, single-cell 표현 학습에는 `g` 시리즈나 `p` 시리즈를 고르며 관리형 머신러닝 학습 환경은 15장에서 다룬다. `f` 시리즈는 FPGA 전용으로 개발된 소프트웨어가 있을 때 선택하며 Illumina DRAGEN은 `f2` 인스턴스에서 실행할 수 있다 ([AWS 2025, Enabling Rapid Genomic and Multiomic Data Analysis with Illumina DRAGEN v4.4 on Amazon EC2 F2 Instances](https://aws.amazon.com/blogs/hpc/enabling-rapid-genomic-and-multiomic-data-analysis-with-illumina-dragen-v4-4-on-amazon-ec2-f2-instances/)). `hpc` 시리즈는 여러 노드가 계산 도중 MPI 통신으로 데이터를 계속 주고받는 시뮬레이션에 쓰며 샘플마다 독립적으로 돌리는 유전체 정렬에는 별도 통신망이 필요하지 않다. **표3-2**에 시리즈별 특징과 먼저 시험할 오믹스 작업을 정리했다.
 
-![그림 3-2. 물리 서버의 가상화와 오믹스 병목별 시리즈 선택](../assets/figures/ch03_fig02_virtualization-bottlenecks.png)
+![그림 3-2. 물리 서버의 가상화와 오믹스 병목별 시리즈 선택](../assets/figures/ch03_fig02_virtualization-bottlenecks_v2.png)
 
 **그림 3-2. 물리 서버의 가상화와 오믹스 병목별 시리즈 선택.** (a) 한 가용 영역 안의 물리 서버가 AWS Nitro Hypervisor를 통해 서로 격리된 EC2 인스턴스 세 대로 나뉘는 구조. 각 인스턴스는 리전과 아키텍처에 맞는 AMI에서 부팅되어 고유한 vCPU, 메모리, 로컬 디스크 자원을 할당받는다. (b) 대표적인 오믹스 작업 네 가지에서 먼저 포화되는 하드웨어 자원과 우선 시험하는 인스턴스 시리즈. 막대의 길이는 작업별 병목 자원의 상대적인 점유 양상을 나타낸 개념도다.
 
@@ -88,7 +88,7 @@ EC2 인스턴스를 생성할 때 하드웨어 유형 외에 처음 접하는 �
 
 EC2 인스턴스는 생성 요청 직후 준비 단계인 `pending` 상태를 거쳐 실제 운영체제가 켜진 `running` 상태가 되며 사용을 잠시 멈출 때는 `stopping`을 지나 `stopped` 상태로, 영구 삭제할 때는 `shutting-down`을 지나 `terminated` 상태로 이동한다 ([AWS 2026, Amazon EC2 instance state changes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-lifecycle.html)). **그림3-3a**가 이 상태 전이와 각 단계에서의 하드웨어 할당 및 데이터 유지 여부를 함께 정리한다. 인스턴스가 물리 호스트의 vCPU와 메모리를 실제로 점유하고 계정 vCPU 한도에서 차감되는 단계는 `running` 상태이며 터미널에 접속하지 않은 채 켜 두기만 해도 할당 자원이 계속 점유된다. `pending`, `stopping`, `stopped`, `shutting-down`, `terminated` 상태에서는 실행 중인 계산 자원 점유가 해제된다(메모리 상태를 루트 EBS에 저장하는 hibernation 중의 `stopping` 단계는 전환 완료까지 시간이 더 걸린다). 중지(`stopped`) 상태에서는 물리 호스트의 vCPU 할당이 풀리지만 물리 메모리와 로컬 NVMe instance store의 데이터는 모두 지워지고 자동 할당 퍼블릭 IPv4 주소도 반납된다. 연결된 Amazon EBS 볼륨의 데이터는 그대로 보존되며 다음 날 인스턴스를 다시 시작할 때 같은 디스크로 이어서 작업한다(EBS 볼륨 관리 원리는 4장, `DeleteOnTermination` 설정과 중지 및 종료 실습은 6장에서 다룬다). 종료(`terminated`)한 인스턴스는 다시 켤 수 없으며 instance store와 기본 설정의 루트 EBS 볼륨이 함께 삭제되고 보존하도록 설정한 데이터 EBS 볼륨만 연결 해제(`available`) 상태로 유지된다. 분석을 마친 뒤 다음 날 같은 환경으로 이어서 작업할 서버는 `stopped`로 두고 결과를 S3에 모두 옮겼다면 `terminated`로 정리한 뒤 불필요한 EBS 볼륨까지 지워 유휴 자원 누적을 막는다.
 
-![그림 3-3. EC2 상태 전이와 실행 옵션의 비교](../assets/figures/ch03_fig03_lifecycle-pricing.png)
+![그림 3-3. EC2 상태 전이와 실행 옵션의 비교](../assets/figures/ch03_fig03_lifecycle-pricing_v2.png)
 
 **그림 3-3. EC2 상태 전이와 실행 옵션의 비교.** (a) EC2 인스턴스의 상태 전이와 상태별 vCPU 할당, RAM과 로컬 NVMe 데이터, EBS 볼륨, 자동 퍼블릭 IPv4 주소의 유지 여부. (b) On-Demand, Spot Instance, 약정형(Savings Plans, Reserved Instances) 세 실행 옵션의 용량 할당 방식, 약정 조건, 중단 위험과 적합한 오믹스 작업 패턴.
 

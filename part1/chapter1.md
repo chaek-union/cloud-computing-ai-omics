@@ -14,7 +14,7 @@
 
 온프레미스(on-premises) 서버는 연구실이나 기관이 사서 직접 운영하는 계산 장비다. 서버를 살 때 용량이 정해지므로 샘플이 적은 달에는 서버가 비고 많은 달에는 샘플이 기다린다. **그림1-1**은 1년 동안 샘플 760개가 들어올 때 두 방식을 비교한 가상의 예이며 서버 한 대가 한 달에 20개를 처리한다고 가정했다. 서버가 4대인 연구실은 한 달에 80개까지 처리한다. 4월에 240개가 들어오자 160개가 다음 달로 밀렸고 그 뒤에 들어온 샘플도 차례로 밀려 7월에야 기다리는 샘플이 없어졌다. 9월에 200개가 들어온 뒤에도 샘플이 밀려 12월이 되어서야 모두 처리했다. 반대로 1월, 2월, 3월, 8월에는 서버 4대 가운데 2~3대를 쓰지 않았다. AWS에서는 Amazon EC2(Elastic Compute Cloud)로 가상 서버를 필요한 수만큼 켜며 이렇게 켠 가상 서버 하나를 인스턴스(instance)라고 부른다. 같은 샘플을 처리하려고 4월에는 12대, 9월에는 10대를 켜고 나머지 달에는 1~3대만 켜면 다음 달로 밀리는 샘플이 없다. 서버 한 대를 한 달 쓴 양을 1로 세면 1년 동안 샘플 처리에 쓴 양은 두 방식 모두 38이다.
 
-![그림 1-1. 고정된 서버와 필요할 때 켜는 서버](../assets/figures/ch01_fig01_fixed-elastic-capacity.png)
+![그림 1-1. 고정된 서버와 필요할 때 켜는 서버](../assets/figures/ch01_fig01_fixed-elastic-capacity_v2.png)
 
 **그림 1-1. 고정된 서버와 필요할 때 켜는 서버.** 가상의 예이며 서버 한 대가 한 달에 샘플 20개를 처리한다고 가정했다. (a) 달마다 들어온 샘플 수. (b) 서버 4대를 갖춘 연구실의 가동 서버와 빈 서버, 월말까지 처리하지 못한 샘플 수. (c) AWS에서 달마다 켠 EC2 인스턴스 수. 파일 하나는 샘플 20개다. 회색 파일은 그달에 들어온 샘플, 주황색 파일은 다음 달로 밀린 샘플이다. 초록색은 샘플을 처리하는 서버, 흰색은 빈 서버다.
 
@@ -55,7 +55,7 @@ AWS에서 켤 수 있는 서버 수에도 한도가 있다. AWS는 계정마다 
 
 **그림1-2**는 시퀀싱 센터에서 받은 WGS 파일을 변이 테이블로 만들고 해석할 때 쓰는 AWS 서비스를 나타낸다. AWS DataSync가 시퀀싱 센터나 병원의 저장소에서 S3로 FASTQ를 옮긴다. EC2 인스턴스는 FASTQ를 읽어 참조 유전체에 정렬하고 CRAM을 만든 뒤 variant calling으로 VCF를 만든다. 샘플이 많으면 AWS Batch에 샘플마다 작업을 하나씩 등록하고 Batch가 작업 수에 맞추어 인스턴스를 켜고 끈다 ([AWS 2026, What is AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/what-is-batch.html)). AWS HealthOmics는 Nextflow, WDL, CWL로 쓴 워크플로를 받아 필요한 서버를 준비해 실행한다 ([AWS 2026, What is AWS HealthOmics](https://docs.aws.amazon.com/omics/latest/dev/what-is-healthomics.html)). 여러 사람의 변이를 합쳐 분석하는 코호트(cohort, 함께 분석하는 사람들의 집단) 분석에는 Amazon EMR을 쓸 수 있으며 EMR은 Apache Spark로 계산을 여러 서버에 나눈다. 이때 변이가 없는 샘플과 읽힌 리드가 없는 샘플을 구분하려면 변이가 없는 구간의 정보까지 적은 gVCF로 joint genotyping을 한다 ([Google 2023, DeepVariant gVCF support](https://github.com/google/deepvariant/blob/r1.6/docs/deepvariant-gvcf-support.md)). 변이를 행과 열이 있는 테이블로 바꾸어 S3에 저장하면 Amazon Athena에서 SQL로 질의하고 AWS Quick(옛 Amazon QuickSight)에서 그래프로 그릴 수 있다. Amazon SageMaker AI로는 이 데이터를 써서 머신러닝 모델을 학습하고 Amazon Bedrock으로는 Claude처럼 많은 데이터로 미리 학습한 범용 모델(foundation model)을 호출해 변이를 해석할 때 참고할 답변을 받는다. 정렬, variant calling, 코호트 계산은 S3에서 입력을 읽고 S3에 결과를 쓰므로 한 단계의 서비스를 바꾸어도 다른 단계의 파일은 그대로 쓸 수 있다. 각 서비스가 S3의 어느 경로를 읽고 쓸 수 있는지는 IAM Role로 정한다.
 
-![그림 1-2. WGS 분석 단계와 AWS 서비스](../assets/figures/ch01_fig02_services-by-step.png)
+![그림 1-2. WGS 분석 단계와 AWS 서비스](../assets/figures/ch01_fig02_services-by-step_v2.png)
 
 **그림 1-2. WGS 분석 단계와 AWS 서비스.** 시퀀싱 센터의 FASTQ가 DataSync를 거쳐 S3에 들어온다. S3 상자의 네 칸은 왼쪽부터 FASTQ의 리드, 참조 유전체에 정렬한 리드(CRAM), 변이를 한 줄씩 적은 VCF, 여러 샘플의 변이를 합친 테이블이다. 겹친 카드는 샘플마다 하나씩 있는 VCF를 뜻한다. EC2, Batch, HealthOmics는 정렬과 variant calling을 실행하는 세 가지 방법이며 하나를 고른다. 어느 방법이든 FASTQ를 읽어 CRAM을 쓰고 CRAM을 읽어 VCF를 쓴다. 아래 상자의 서비스는 테이블의 데이터를 읽거나 요청에 담아 받는다. 그 옆의 막대그래프, 신경망, 문서는 각 서비스에서 얻는 결과의 예다. IAM Role의 점선은 접근 권한을 뜻하고 다른 서비스에도 Role이 필요하다. EC2와 EBS 사이의 선은 디스크 연결이다. FASTQ의 회색 막대는 염기마다의 품질 점수이며 높을수록 정확하다. CRAM 칸의 화살표 모양은 리드와 그 방향이다. 참조 유전체는 비교하려고 함께 그렸고 분홍색은 참조 유전체와 다른 염기다. VCF의 REF는 참조 염기, ALT는 변이 염기, GT는 genotype이다. 테이블은 이해를 돕기 위해 변이를 행, 샘플을 열로 나타낸 행렬이며 색은 샘플이 가진 변이 allele의 수(연한 파란색 1개, 남색 2개, 흰색은 없거나 기록되지 않음)다. 염기 서열과 genotype은 가상의 예다.
 
